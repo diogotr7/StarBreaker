@@ -687,7 +687,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube map read by a direction is a read of the image of its faces. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -1507,6 +1507,12 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   the face. The game filters across the edge of a face; the graph does not.
   Only BC6H cube maps, which is every room picture in the game. Another format
   keeps the refusal "texture with 3 coordinates".
+- **Point samplers (WOR-4623).** Blender filters each image. For an image that
+  only the samplers in `point_samplers` of the binding table read (`RoomLayoutMap`
+  of `HardSurface`: two bits for each size of a room, one texel for each cell of
+  the window), the graph reads the centre of the texel. An 8-bit linear channel
+  is rounded back to the stored number. The image is exported at full size
+  whatever mip the export asks for, and its size is in the graph.
 - **Image arrays.** The `LayerBlend_V2` shader reads the images of its layers
   from three image arrays (diffuse, normal, gloss) that the game makes at
   run time, at an index from a packed word of the material
@@ -2186,7 +2192,8 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - **Surface values.** They are the values before the G-buffer encode where
   the translator finds a known encode and proves it on numbers. If not, the
   graph holds the encode and the decode: it is larger, not wrong.
-- **Refused.** A graph with a bit operation or an unsigned compare on a
+- **Refused.** A graph with a bit operation (other than a mask of low bits or
+  a signed right shift by a constant) or an unsigned compare on a
   value that is not a constant, a screen derivative that is not
   the detail level of a texture read, a logarithm, a constant that is not
   finite, or a texture that is read with three coordinates and is no volume

@@ -93,10 +93,10 @@ pub(crate) struct MaterialTextures {
     /// no engine default of the slot is known ([`EmptySlot::Unknown`]): why. The assumed value has
     /// no image size, so a size query refuses with this reason.
     pub no_default: BTreeMap<String, String>,
-    /// Textures whose slot file is a cube map: the source file. A read by a
-    /// direction binds its six faces (`Shared::engine_texture`), not the
-    /// exported image of the slot.
-    pub cubes: BTreeMap<String, String>,
+    /// The source file in the slot of a texture of the material. A read by a
+    /// direction or by a point sampler binds an image that is made for it at
+    /// full size (`Shared::engine_texture`), not the exported image of the slot.
+    pub sources: BTreeMap<String, String>,
 }
 
 /// The engine's default texture of an empty slot, as a constant: what the
@@ -207,6 +207,7 @@ fn failed_layer_texture(
         margin: [0.5 / replacement.size.0 as f32, 0.5 / replacement.size.1 as f32],
         volume: None,
         cube: None,
+        points: None,
         layer: Some(layer.to_owned()),
     };
     out.inputs.insert(name.clone(), input);
@@ -244,6 +245,7 @@ fn resolve(
             margin: [0.0, 0.0],
             volume: None,
             cube: None,
+            points: None,
             layer: layer.map(str::to_owned),
         };
         out.inputs.insert(name.clone(), input);
@@ -268,6 +270,7 @@ fn resolve(
             margin: [0.0, 0.0],
             volume: None,
             cube: None,
+            points: None,
             layer: layer.map(str::to_owned),
         };
         out.inputs.insert(name.clone(), input);
@@ -278,8 +281,8 @@ fn resolve(
         let real = slot.get("is_virtual").and_then(|v| v.as_bool()) == Some(false);
         text(slot, "source_path").filter(|source| real && !source.is_empty())
     });
-    if let Some(source) = own_file.filter(|source| !rule.attached && info(source).is_ok_and(|info| info.cube)) {
-        out.cubes.insert(name.clone(), source);
+    if let Some(source) = own_file.filter(|_| !rule.attached) {
+        out.sources.insert(name.clone(), source);
     }
     let substitute_layer = layer.filter(|_| replace_missing);
     let file = slots.into_iter().flatten().find_map(|slot| {
@@ -363,7 +366,7 @@ fn resolve(
     // A repacked normal/gloss image needs channel-level proof: the main
     // file header does not establish the range of its attached alpha.
     let input =
-        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, layer };
+        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, points: None, layer };
     out.inputs.insert(name.clone(), input);
     out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);

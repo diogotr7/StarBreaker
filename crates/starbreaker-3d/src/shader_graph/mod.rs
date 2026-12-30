@@ -188,6 +188,9 @@ struct EngineTexture {
     cube: bool,
 }
 
+/// `DXGI_FORMAT_R8G8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
+const DXGI_R8G8_UNORM: u32 = 49;
+
 /// The output files of an export, shared by the worker threads.
 type Files<'a, 'b> = Mutex<&'a mut OutputFiles<'b>>;
 
@@ -842,7 +845,8 @@ impl Shared {
             let size = (header.header.width, header.header.height);
             let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
                 | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
-                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb));
+                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
+                || header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM);
             Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
         };
         let info = read();
@@ -1140,6 +1144,8 @@ impl Shared {
         // its read becomes the `view` input `view_dither` (`plain_reads`).
         let mut read: BTreeSet<String> = BTreeSet::new();
         let mut by_direction: BTreeSet<String> = BTreeSet::new();
+        // The textures that a point sampler reads, and those that a filter reads.
+        let (mut by_point, mut filtered) = (BTreeSet::new(), BTreeSet::new());
         for n in variant.graph.live(&surface.roots()) {
             if let Op::Tex(tex) = &variant.graph.node(n).op {
                 if !table.dither_textures.contains_key(&tex.image) {
@@ -1147,6 +1153,8 @@ impl Shared {
                     if tex.coords == 3 {
                         by_direction.insert(tex.image.clone());
                     }
+                    let point = tex.coords == 2 && table.point_samplers.contains(&tex.sampler);
+                    if point { &mut by_point } else { &mut filtered }.insert(tex.image.clone());
                 }
             }
         }
@@ -1190,6 +1198,7 @@ impl Shared {
                 margin: if own { [0.0, 0.0] } else { [0.5 / t.size[0] as f32, 0.5 / t.size[1] as f32] },
                 volume: t.depth.map(|depth| [t.size[0], t.size[1], depth]),
                 cube: t.cube.then_some(t.size[0]),
+                points: None,
                 layer: None,
             };
             textures.inputs.insert(image.clone(), input);
@@ -1198,7 +1207,10 @@ impl Shared {
         // The material's own cube maps that the graph reads by a direction
         // (the room pictures of an interior window, WOR-4623).
         for image in &by_direction {
-            let Some(source) = textures.cubes.get(image) else { continue };
+            let Some(source) = textures.sources.get(image) else { continue };
+            if !self.format(p4k, source).is_ok_and(|info| info.cube) {
+                continue;
+            }
             let t = self.engine_texture(files, p4k, &texture_p4k_path(source))?;
             if !t.cube {
                 continue;
@@ -1212,9 +1224,26 @@ impl Shared {
                 margin: [0.0, 0.0],
                 volume: None,
                 cube: Some(t.size[0]),
+                points: None,
                 layer: None,
             };
             textures.inputs.insert(image.clone(), input);
+            textures.paths.insert(image.clone(), t.path);
+        }
+        // The material's own images that only point samplers read (the packed
+        // room layout of an interior window): one texel for each read, at full
+        // size, because a smaller mip or a filter mixes packed numbers.
+        for image in by_point.difference(&filtered) {
+            let Some(source) = textures.sources.get(image) else { continue };
+            let Ok(info) = self.format(p4k, source) else { continue };
+            if info.cube {
+                continue;
+            }
+            let t = self.engine_texture(files, p4k, &texture_p4k_path(source))?;
+            let Some(input) = textures.inputs.get_mut(image).filter(|_| t.depth.is_none()) else { continue };
+            input.unorm = info.unorm;
+            input.encoding = t.encoding;
+            input.points = Some(t.size);
             textures.paths.insert(image.clone(), t.path);
         }
         textures.inputs.retain(|image, _| read.contains(image));

@@ -25,6 +25,7 @@ fn texture(name: &str) -> TextureInput {
         margin: [0.0, 0.0],
         volume: None,
         cube: None,
+        points: None,
         layer: None,
     }
 }
@@ -302,6 +303,54 @@ fn a_cube_map_is_one_read_of_the_face_that_the_direction_points_at() {
         }
     }
     assert_eq!(out.len(), 36);
+}
+
+/// A packed number (the room layout of an interior window) must arrive as it
+/// is stored, also near the edge of its texel and with a filter that is a
+/// rounding error off.
+#[test]
+fn a_point_sampler_gives_the_stored_number_of_one_texel() {
+    const SIZE: [i64; 2] = [16, 8];
+    struct Layout {
+        uv: [f32; 2],
+        error: f32,
+    }
+    fn stored(x: i64, y: i64) -> f32 {
+        (x.rem_euclid(SIZE[0]) * 16 + y.rem_euclid(SIZE[1]) * 2 + 1) as f32
+    }
+    impl Inputs for Layout {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            self.uv[(name == "v") as usize].to_bits()
+        }
+        fn texture(&mut self, _: &TexRead, uv: &[f32], _: Option<f32>) -> [f32; 4] {
+            let (x, y) = (uv[0] * SIZE[0] as f32 - 0.5, uv[1] * SIZE[1] as f32 - 0.5);
+            let (x0, y0) = (x.floor(), y.floor());
+            let (fx, fy) = (x - x0, y - y0);
+            let at = |dx, dy| stored(x0 as i64 + dx, y0 as i64 + dy) / 255.0;
+            let mix = (at(0, 0) * (1.0 - fx) + at(1, 0) * fx) * (1.0 - fy) + (at(0, 1) * (1.0 - fx) + at(1, 1) * fx) * fy;
+            [mix + self.error; 4]
+        }
+    }
+    let mut g = Graph::new();
+    let uv = ["u", "v"].map(|name| g.leaf(Kind::F, name));
+    let room = g.tex(read("Layout", "point", 2), &uv, None);
+    let x = g.tex_channel(room, 0);
+    let steps = g.float(255.0);
+    let x = g.op(ScalarOp::Mul, &[x, steps]);
+    let number = g.op(ScalarOp::Floor, &[x]);
+    let input = TextureInput { unorm: true, points: Some(SIZE.map(|n| n as u32)), ..texture("Layout") };
+    let (g, roots) = plain_reads(&g, &[number], &BTreeMap::from([("Layout".to_owned(), input)]), &[], &[]).unwrap();
+    for x in -SIZE[0]..2 * SIZE[0] {
+        for y in 0..SIZE[1] {
+            for (dx, dy) in [(0.02, 0.02), (0.5, 0.5), (0.98, 0.3), (0.4, 0.98)] {
+                for error in [0.0, -1e-4, 1e-4] {
+                    let uv = [(x as f32 + dx) / SIZE[0] as f32, (y as f32 + dy) / SIZE[1] as f32];
+                    let got = f32::from_bits(g.evaluate(&roots, &mut Layout { uv, error })[0]);
+                    assert_eq!(got, stored(x, y), "texel {x}, {y} at {dx}, {dy}, error {error}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

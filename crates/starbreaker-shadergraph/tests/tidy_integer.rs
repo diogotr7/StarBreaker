@@ -398,3 +398,40 @@ fn a_mask_that_is_not_low_bits_is_refused() {
     let result = vectorize(&g, &Surface { smoothness: Some(result), ..Surface::default() }, &bindings());
     assert!(result.is_err(), "{result:?}");
 }
+
+/// The room layout of an interior window packs 2-bit numbers in one byte:
+/// `(int(floor(x)) >> k) & 3`. The shift is the floor of a division, also
+/// for a negative number.
+#[test]
+fn a_right_shift_by_a_constant_is_kept_exactly() {
+    for (low, high) in [(0.0, 255.0), (-16_777_216.0, 16_777_216.0)] {
+        for by in [0, 2, 4, 31] {
+            let mut g = Graph::new();
+            let x = bounded(&mut g, low, high);
+            let x = g.op(S::Floor, &[x]);
+            let x = g.op(S::F2S, &[x]);
+            let by = g.int(by);
+            let shifted = g.op(S::Sar, &[x, by]);
+            accepted(&g, shifted);
+            let three = g.int(3);
+            let field = g.op(S::BAnd, &[shifted, three]);
+            accepted(&g, field);
+        }
+    }
+}
+
+#[test]
+fn a_right_shift_with_no_bounds_or_by_a_value_is_refused() {
+    let mut g = Graph::new();
+    let x = g.leaf(Kind::F, "x");
+    let x = g.op(S::F2S, &[x]);
+    let two = g.int(2);
+    let shifted = g.op(S::Sar, &[x, two]);
+    refused(&g, shifted, "integer_range");
+    let mut g = Graph::new();
+    let x = bounded(&mut g, 0.0, 4.0);
+    let by = g.op(S::F2S, &[x]);
+    let sixteen = g.int(16);
+    let shifted = g.op(S::Sar, &[sixteen, by]);
+    refused(&g, shifted, "integer_range");
+}

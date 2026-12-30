@@ -28,7 +28,8 @@ fn an_interior_window_with_no_room_picture_has_a_graph() {
 }
 
 /// Each room picture is the six faces of its cube map in one image, which the
-/// graph reads as a plain 2-D image.
+/// graph reads as a plain 2-D image. The room of each cell comes from a map
+/// of packed numbers, which no filter and no smaller mip may change.
 #[test]
 fn an_interior_window_with_a_room_picture_reads_the_faces_of_its_cube_map() {
     let Some(p4k) = open() else { return };
@@ -45,6 +46,9 @@ fn an_interior_window_with_a_room_picture_reads_the_faces_of_its_cube_map() {
             .map(|(_, path)| path.as_str().unwrap())
             .collect();
         assert!(!rooms.is_empty(), "{file}: {graph}");
+        // The packed layout is an image of its own, at full size, with point reads.
+        let layout = graph["textures"]["RoomLayoutMap"].as_str().unwrap();
+        assert!(files.iter().any(|(path, bytes)| path == layout && !bytes.is_empty()), "{file}: no file {layout}");
         for room in rooms {
             assert!(room.ends_with(".exr"), "{file}: {room}");
             assert!(files.iter().any(|(path, bytes)| path == room && !bytes.is_empty()), "{file}: no file {room}");

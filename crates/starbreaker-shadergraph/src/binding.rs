@@ -774,6 +774,9 @@ pub struct Table {
     /// Names of the samplers that do not repeat the image.
     #[serde(default)]
     pub clamp_samplers: Vec<String>,
+    /// Names of the samplers that give one texel, with no filter.
+    #[serde(default)]
+    pub point_samplers: Vec<String>,
     /// Texture name to why its texel fetch is the `view` input
     /// `view_dither`: a texture of noise that the game gives for each pixel
     /// and frame ([`crate::reads::plain_reads`]). The note starts with

@@ -229,6 +229,7 @@
     "envMapCUBE": {"channels": [0.0, 0.0, 0.0, 1.0], "assumed": "assumed: black, no planet around the object. The engine renders the environment probe of the planet for the scene (register SRV_PlanetProbe in the shader include Interior), so the game data has no file for it, and an export has no planet. Only %INTERIOR_MAPPING reads it: GetInteriorEmissive multiplies the room picture by roomTint * (emissive + ambient), ambient = envMapCUBE * LightAmbientMultiplier. Black leaves the room with its own lights only: a room with no light is dark."}
   },
   "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "point_samplers": ["PointWrapSampler"],
   "lighting_models": {
     "0": "standard",
     "1": "standard",

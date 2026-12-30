@@ -17,6 +17,10 @@
 //! - **Cube map.** Blender has no cube image. The image is the six faces, one
 //!   below the other in the order of the file (+X, -X, +Y, -Y, +Z, -Z). A read
 //!   by a direction becomes one read in the face that the direction points at.
+//! - **Point sampler.** Blender filters each image. A read of an image with
+//!   [`TextureInput::points`] is a read at the centre of the texel, and an
+//!   8-bit linear channel is rounded back to the stored number, so that the
+//!   shader can unpack bits from it.
 //! - **Dither.** A texel fetch of a dither texture (a texture of noise that
 //!   the game gives for each pixel and frame) is one random number from 0 to
 //!   1. It becomes the leaf [`VIEW_DITHER`], the `view` input of that name.
@@ -72,6 +76,9 @@ pub struct TextureInput {
     /// The shader's texture is a cube map with faces of this many pixels. The
     /// image is the six faces, one below the other (+X, -X, +Y, -Y, +Z, -Z).
     pub cube: Option<u32>,
+    /// The width and height of the image, if every read of the texture uses a
+    /// point sampler: a read gives one texel, with no filter.
+    pub points: Option<[u32; 2]>,
     /// The material layer that the texture belongs to.
     pub layer: Option<String>,
 }
@@ -121,6 +128,10 @@ fn plain<'a>(
         (None, &[u, v]) if t.cube.is_none() => {
             let clamp = clamp_samplers.contains(&read.sampler);
             let (u, v) = if clamp { (inside(g, u, t.margin[0]), inside(g, v, t.margin[1])) } else { (u, v) };
+            let (u, v) = match t.points {
+                Some([width, height]) if width > 0 && height > 0 => (texel_centre(g, u, width), texel_centre(g, v, height)),
+                _ => (u, v),
+            };
             Ok(Plain::One(g.tex(flat, &[u, v], extra), t))
         }
         (Some([width, height, depth]), &[u, v, w]) if width > 0 && height > 0 && depth > 0 => {
@@ -146,6 +157,26 @@ fn plain<'a>(
         }
         _ => Err(unsupported(format!("texture with {} coordinates: {}", coords.len(), read.image))),
     }
+}
+
+/// The centre of the texel that has the coordinate `x`, in an image of `size` texels.
+fn texel_centre(g: &mut Graph, x: NodeId, size: u32) -> NodeId {
+    let (size, half) = (g.float(size as f32), g.float(0.5));
+    let x = g.op(ScalarOp::Mul, &[x, size]);
+    let x = g.op(ScalarOp::Floor, &[x]);
+    let x = g.op(ScalarOp::Add, &[x, half]);
+    g.op(ScalarOp::Div, &[x, size])
+}
+
+/// The stored number of an 8-bit linear channel: a filter at the centre of a
+/// texel can be a rounding error away from it, and `floor(x * 255)` of the
+/// shader would then give the number below.
+fn stored(g: &mut Graph, x: NodeId) -> NodeId {
+    let (steps, half) = (g.float(255.0), g.float(0.5));
+    let x = g.op(ScalarOp::Mul, &[x, steps]);
+    let x = g.op(ScalarOp::Add, &[x, half]);
+    let x = g.op(ScalarOp::Floor, &[x]);
+    g.op(ScalarOp::Div, &[x, steps])
 }
 
 /// The point of the image of a cube map ([`TextureInput::cube`]) that the
@@ -243,12 +274,17 @@ fn texel_index(g: &mut Graph, i: NodeId) -> NodeId {
 
 /// Channel `channel` of the shader's texture, from the read of the image.
 fn channel(g: &mut Graph, tex: NodeId, t: &TextureInput, channel: u8) -> NodeId {
+    let exact = t.points.is_some() && t.unorm && t.encoding == Encoding::Linear;
+    let texel = |g: &mut Graph, c: u8| {
+        let x = g.tex_channel(tex, c);
+        if exact { stored(g, x) } else { x }
+    };
     match t.channels[channel as usize % 4] {
-        Channel::Color(c) => g.tex_channel(tex, c % 3),
-        Channel::Alpha => g.tex_channel(tex, 3),
+        Channel::Color(c) => texel(g, c % 3),
+        Channel::Alpha => texel(g, 3),
         Channel::Constant(v) => g.float(v),
         Channel::Premultiplied(c) => {
-            let (colour, alpha) = (g.tex_channel(tex, c % 3), g.tex_channel(tex, 3));
+            let (colour, alpha) = (texel(g, c % 3), texel(g, 3));
             g.op(ScalarOp::Mul, &[colour, alpha])
         }
     }
