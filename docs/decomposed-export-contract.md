@@ -2148,6 +2148,7 @@ The current sidecar contract is now substantially closer to the raw `.mtl` XML s
 ### Texture Export Rules
 
 - Decomposed exports now write source textures as `.png` using the original `Data/...` filename with only the extension changed.
+- A texture `.png` whose pixels are all grey (R = G = B) and opaque (alpha 255) has one 8-bit grey channel. A reader must take that value for R, G and B, and 1.0 for alpha. A texture `.png` with a colour or an alpha has four channels. The rule looks at the pixels only, so the same source texture always gives the same kind of file. It does not apply to the images that the export makes itself: UI screens, mip levels and the white placeholder.
 ### Optional compressed texture container
 
 `ExportOptions::texture_container` is `TextureContainer::Png` by default. This

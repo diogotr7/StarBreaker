@@ -444,10 +444,7 @@ fn screen_emission(table: &Table, variant: &Variant, sub: &SubMaterial, flags: &
 }
 
 fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
-    let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("the image has the wrong size")?;
-    let mut out = Vec::new();
-    image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(out)
+    crate::pipeline::encode_png_rgba(width, height, rgba).ok_or_else(|| "the image has the wrong size".to_owned())
 }
 
 /// The shader family that the game draws only as a projector. Its shader's

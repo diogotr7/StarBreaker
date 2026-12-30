@@ -193,14 +193,20 @@ pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
         .map(|image| image.to_rgba8())
 }
 
+/// The PNG file of `image`. A picture that is grey and opaque in every pixel has
+/// one channel in the file: Blender then keeps one byte per pixel on the GPU, not
+/// four, and shows the same picture.
 pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     let mut png_buf = Vec::new();
-    image
-        .write_to(
-            &mut std::io::Cursor::new(&mut png_buf),
-            image::ImageFormat::Png,
-        )
-        .ok()?;
+    let mut out = std::io::Cursor::new(&mut png_buf);
+    if image.pixels().all(|pixel| matches!(pixel.0, [r, g, b, 255] if r == g && g == b)) {
+        let grey = image.pixels().map(|pixel| pixel.0[0]).collect();
+        image::GrayImage::from_raw(image.width(), image.height(), grey)?
+            .write_to(&mut out, image::ImageFormat::Png)
+            .ok()?;
+    } else {
+        image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    }
     Some(png_buf)
 }
 
@@ -1153,15 +1159,9 @@ pub(crate) fn take_cached_load_keyed(
     }
 }
 
+/// [`encode_png`] of the pixels `rgba`. `None` also when their count is not that of the size.
 pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
-    let img = image::RgbaImage::from_raw(width, height, rgba)?;
-    let mut png_buf = Vec::new();
-    img.write_to(
-        &mut std::io::Cursor::new(&mut png_buf),
-        image::ImageFormat::Png,
-    )
-    .ok()?;
-    Some(png_buf)
+    encode_png(&image::RgbaImage::from_raw(width, height, rgba)?)
 }
 
 /// PNG signature + IHDR chunk (length, type, 13 data bytes, CRC).
@@ -1694,6 +1694,30 @@ mod tests {
             // A valid PNG (chunk CRC included) whose pixels are the stored values.
             let decoded = decode_png(&tagged).expect("tagged PNG decodes");
             assert_eq!(decoded.into_raw(), pixels);
+        }
+    }
+
+    #[test]
+    fn only_a_grey_and_opaque_picture_is_a_grey_png() {
+        // The colour type is the tenth byte of the IHDR data: 0 is grey, 6 is RGBA.
+        let color_type = |png: &[u8]| png_chunks(png)[0].1[9];
+        let grey = vec![0, 0, 0, 255, 77, 77, 77, 255, 255, 255, 255, 255];
+        let png = encode_png_rgba(3, 1, grey.clone()).unwrap();
+        assert_eq!(color_type(&png), 0);
+        assert_eq!(decode_png(&png).unwrap().into_raw(), grey);
+        for srgb in [true, false] {
+            let tagged = tag_png_color_encoding(png.clone(), srgb);
+            assert!(has_png_color_encoding(&tagged));
+            assert_eq!(color_type(&tagged), 0);
+            assert_eq!(decode_png(&tagged).unwrap().into_raw(), grey);
+        }
+        // One channel of the last pixel is not as in a grey and opaque one.
+        for channel in 8..12 {
+            let mut pixels = grey.clone();
+            pixels[channel] = 254;
+            let png = encode_png_rgba(3, 1, pixels.clone()).unwrap();
+            assert_eq!(color_type(&png), 6, "channel {channel}");
+            assert_eq!(decode_png(&png).unwrap().into_raw(), pixels);
         }
     }
 
