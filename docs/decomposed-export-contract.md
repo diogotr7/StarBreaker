@@ -4043,10 +4043,10 @@ The air, compared in WOR-4664 with the game's near view of microTech, same camer
 - Crusader's disc is too pale with its clouds switched off.
 - The numbers above were measured when light rays from the ground still met the shell of the air, which gave the ground a part of the light of the sky two
   times. WOR-4802 ended that. Method: Cycles renders (64 samples, half size) of the same view before and after. On the lit disc (cosine of the sun above 0.1, of the
-  viewer above 0.2) the light goes down by 3.6, 4.0 and 2.2 % on microTech, 2.6, 3.0 and 3.1 % on Daymar and 1.1, 0.5 and 0.3 % on Hurston (red, green, blue).
+  viewer above 0.2) the light goes down by 3.6, 4.0 and 2.2 % on microTech, 2.6, 3.0 and 3.1 % on Daymar and 1.0, 0.4 and 0.2 % on Hurston (red, green, blue).
 - After that change and with the cloud layer in the light that the air scatters many times (WOR-4803), with the clouds in the package, the mean light of the lit disc against that of a
-  GPU frame, same camera and same sun, is 1.07, 1.03 and 0.98 on microTech and 0.96, 1.00 and 1.00 on Hurston. Without that layer it was 1.06, 1.04 and 1.11, and 1.20, 1.13 and 1.07.
-  The sea of Hurston is too dark with it: 0.88, 0.88 and 0.91, before 1.05, 0.98 and 0.99. The cause is not known. The frame of Daymar has no air. Against a screenshot with air, with the exposure that fits
+  GPU frame, same camera and same sun, is 1.07, 1.03 and 0.98 on microTech and 0.96, 1.00 and 1.01 on Hurston. Without that layer it was 1.06, 1.04 and 1.11, and 1.21, 1.14 and 1.08.
+  The sea of Hurston alone is 1.03, 1.04 and 1.05 with it, before 1.18, 1.14 and 1.13 (WOR-4830). The frame of Daymar has no air. Against a screenshot with air, with the exposure that fits
   the mean, the mean error of its disc is 6.1 of 255, as before.
 - EEVEE has no such rays: its picture did not change.
 - Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
