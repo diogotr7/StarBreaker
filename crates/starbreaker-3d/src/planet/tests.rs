@@ -198,6 +198,7 @@ fn a_body_keeps_its_values_and_source_paths() {
         humidity_influence: 64.0,
         temperature_influence: 32.0,
         bedrock_slope: 0.2,
+        v5: None,
     });
     assert_eq!(planet.atmosphere.rayleigh.beta, [0.1, 0.2, 0.3]);
     assert_eq!(planet.atmosphere.absorption.layer_thickness, 12.0);

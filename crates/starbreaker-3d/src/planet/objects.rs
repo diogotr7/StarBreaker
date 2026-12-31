@@ -14,7 +14,7 @@
 //! `plan` says which of them a package gets, and stops when they are too many: [`plan_objects`].
 //!
 //! What is not here: the presets along rivers with their cliffs and banks, which need the rivers in the ground; decals,
-//! animals and what players can harvest. A body with an older or another kind of ground is an error of [`Ground::load`].
+//! animals and what players can harvest. The objects of a tech v5 body follow other files and are an error.
 
 mod areas;
 mod cells;
@@ -45,6 +45,7 @@ use self::presets::Presets;
 use self::spawn::Stand;
 use self::surface::SurfaceGroups;
 use super::far_colors::NO_PRESET;
+use super::ground::check_v4;
 use super::{Area, Ground, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, Planet, planet_error, planet_text};
 use crate::Error;
 
@@ -201,6 +202,7 @@ struct Dressing {
 
 impl ObjectRules {
     pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
+        check_v4(planet)?;
         let lacks = |reason: String| planet_error(&planet.container, reason);
         let (file, json) = planet_text(p4k, &planet.container)?.ok_or_else(|| lacks("holds no planet data".into()))?;
         let Data { general, ground_kinds, areas, ocean, surface_table, surfaces } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;

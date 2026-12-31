@@ -477,7 +477,20 @@ impl DdsFile {
         self.decode_bc5_floats(mip_level, DxgiFormat::BC5Snorm)
     }
 
+    /// The channel of an unsigned BC4 mip as floats from 0 to 1, 1 per pixel, with no rounding to 8 bits. Returns
+    /// `None` when the texture has another format.
+    pub fn decode_bc4_to_float(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
+        let mip = self.block_mip(mip_level, DxgiFormat::BC4Unorm)?;
+        Ok(mip.map(|(data, w, h)| crate::decode::decode_bc4_to_float(data, w, h)))
+    }
+
     fn decode_bc5_floats(&self, mip_level: usize, wanted: DxgiFormat) -> Result<Option<Vec<f32>>, DdsError> {
+        let mip = self.block_mip(mip_level, wanted)?;
+        Ok(mip.map(|(data, w, h)| crate::decode::decode_bc5_to_float_rg(data, w, h, wanted == DxgiFormat::BC5Snorm)))
+    }
+
+    /// The bytes, the width and the height of a mip that has all its blocks, or `None` when the texture is not `wanted`.
+    fn block_mip(&self, mip_level: usize, wanted: DxgiFormat) -> Result<Option<(&[u8], u32, u32)>, DdsError> {
         if !resolve_format(&self.header.pixel_format, self.dxt10_header.as_ref()).is_ok_and(|format| format == wanted) {
             return Ok(None);
         }
@@ -486,14 +499,14 @@ impl DdsFile {
             max: self.mip_data.len().saturating_sub(1),
         })?;
         let (w, h) = self.dimensions(mip_level);
-        let expected = w.div_ceil(4) as usize * h.div_ceil(4) as usize * 16;
+        let expected = w.div_ceil(4) as usize * h.div_ceil(4) as usize * wanted.block_size();
         if data.len() < expected {
             return Err(DdsError::UnsupportedFormat(format!(
-                "BC5 mip {mip_level} has {} bytes; {w}x{h} needs {expected}",
+                "{wanted:?} mip {mip_level} has {} bytes; {w}x{h} needs {expected}",
                 data.len()
             )));
         }
-        Ok(Some(crate::decode::decode_bc5_to_float_rg(data, w, h, wanted == DxgiFormat::BC5Snorm)))
+        Ok(Some((data, w, h)))
     }
 
     /// Decode a BC6H gobo (projector texture) to float RGB preserving HDR values.

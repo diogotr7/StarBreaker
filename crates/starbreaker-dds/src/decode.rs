@@ -148,6 +148,24 @@ pub fn decode_bc5_to_float_rg(data: &[u8], width: u32, height: u32, is_snorm: bo
     out
 }
 
+/// Decode unsigned BC4 to its stored channel with no rounding, 1 float `[0..1]` per pixel in row-major order.
+pub fn decode_bc4_to_float(data: &[u8], width: u32, height: u32) -> Vec<f32> {
+    let (w, h) = (width as usize, height as usize);
+    let (bw, bh) = (w.div_ceil(4), h.div_ceil(4));
+    let mut out = vec![0f32; w * h];
+    for (block, bytes) in data.chunks_exact(8).take(bw * bh).enumerate() {
+        let mut texels = [0f32; 4 * 4];
+        bcdec_rs::bc4_float(bytes, &mut texels, 4, false);
+        for (index, texel) in texels.into_iter().enumerate() {
+            let (x, y) = (block % bw * 4 + index % 4, block / bw * 4 + index / 4);
+            if x < w && y < h {
+                out[y * w + x] = texel;
+            }
+        }
+    }
+    out
+}
+
 /// Calls `visit(row-major pixel index, [red, green])` for each pixel of a BC5 image.
 fn for_each_bc5_pixel(data: &[u8], width: u32, height: u32, is_snorm: bool, mut visit: impl FnMut(usize, [f32; 2])) {
     let (w, h) = (width as usize, height as usize);
@@ -335,6 +353,18 @@ mod tests {
             let rgba = decode_block_compressed(&bc5_block(end0, end1), 4, 4, BlockFormat::BC5, false).unwrap();
             let signed = |byte: u8| f64::from(byte) / 127.5 - 1.0;
             assert_rounded_once(&rgba, palette(signed(end0), signed(end1)));
+        }
+    }
+
+    #[test]
+    fn bc4_floats_are_the_palette_itself() {
+        // One channel of a BC5 block is a BC4 block. 3 x 4 pixels: the last column of the block is no part of the image.
+        let texels = decode_bc4_to_float(&bc5_block(200, 60)[..8], 3, 4);
+        let palette = palette(200.0 / 255.0, 60.0 / 255.0);
+        assert_eq!(texels.len(), 12);
+        for (index, texel) in texels.iter().enumerate() {
+            let wanted = palette[(index / 3 * 4 + index % 3) % 8];
+            assert!((f64::from(*texel) - wanted).abs() < 1e-6, "{index}: {texel} is not {wanted}");
         }
     }
 
