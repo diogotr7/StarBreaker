@@ -519,7 +519,7 @@ mod tests {
         // The objects of an area find the planet and the sun at the shell of the air. With no area there is no haze for them.
         let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()]] };
         let look = SoilLook { ground: [0.5; 4], bedrock: [0.5; 4], cover: None };
-        let tree = PlacedObject { kind: ObjectKind::Tree, model: 0, position: DVec3::Z, rotation: Quat::IDENTITY, size: 1.0, climate: [0; 2] };
+        let tree = PlacedObject { kind: ObjectKind::Tree, model: 0, position: DVec3::Z, rotation: Quat::IDENTITY, size: 1.0, climate: [0; 2], number: 1 };
         let placed = PlacedObjects {
             models: vec![ObjectModel { geometry: "oak.cgf".into(), material: None, cover: None }], objects: vec![tree], soils: [([0; 2], look)].into(),
         };
