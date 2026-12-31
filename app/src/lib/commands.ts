@@ -339,6 +339,16 @@ export interface PlanetPlace {
   longitude: number;
 }
 
+/** Where a player is on a body. */
+export interface PlanetPlayerPlace {
+  /** Id of the body. */
+  body: string;
+  /** Name of the body. */
+  name: string;
+  latitude: number;
+  longitude: number;
+}
+
 /** What the choice of an area needs to know of a body. Lengths are in metres. */
 export interface PlanetAreaBody {
   radius: number;
@@ -409,6 +419,11 @@ export async function planetAreaCost(body: string, area: PlanetArea): Promise<Pl
 /** Count the objects of an area of the open body. A new count stops the one before it; null when no kind is chosen. */
 export async function planetAreaObjects(body: string, area: ChosenArea): Promise<PlanetObjectCount | null> {
   return invoke<PlanetObjectCount | null>("planet_area_objects", { body, area });
+}
+
+/** The place of a player in the position text of the game. It can be on another body than `body`. */
+export async function planetAreaPlayer(body: string, text: string): Promise<PlanetPlayerPlace> {
+  return invoke<PlanetPlayerPlace>("planet_area_player", { body, text });
 }
 
 /** A body of an export job; `area` is null for the whole body. */

@@ -4,7 +4,7 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips
 //! when it is absent.
 
-use starbreaker_3d::planet::{Body, BodyKind, ColorTable, Planet, PlanetTech, all_planets, far_colors, find_planet, middle_colors, planet_tree};
+use starbreaker_3d::planet::{Body, BodyKind, ColorTable, Planet, PlanetTech, all_planets, far_colors, find_planet, find_player, middle_colors, planet_tree};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
@@ -156,4 +156,25 @@ fn the_tree_has_every_sun_and_every_body_once() {
     ]);
     let unplaced: Vec<&str> = systems.iter().flat_map(|system| &system.bodies).filter(|body| !body.placed).map(|body| body.id.as_str()).collect();
     assert_eq!(unplaced, ["ellis3"]);
+}
+
+/// The positions are from the captures of the game that say the latitude and longitude too.
+#[test]
+fn a_position_of_the_game_is_its_place_on_the_body() {
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
+    let start = std::time::Instant::now();
+    let systems = planet_tree(&p4k, &Database::from_bytes(&dcb).unwrap()).unwrap();
+    eprintln!("tree: {:?}", start.elapsed());
+    let check = |open: &str, text: &str, body: &str, latitude: f64, longitude: f64, off: f64| {
+        let found = find_player(&systems, open, text).unwrap();
+        assert_eq!(found.body, body);
+        assert!((found.latitude - latitude).abs() < off && (found.longitude - longitude).abs() < off, "{found:?}");
+    };
+    // The game shows Nyx I while the user has microTech open.
+    check("stanton4", "Zone: nyx1 Pos: -611.9963km 600.8405km 517.6280km", "nyx1", 31.113, 135.527, 0.0006);
+    check("stanton4", "-509332.59 -857421.76 -78160.95 m", "stanton4", -4.4813, -120.7115, 0.00006);
+    check("nyx1", "Zone: OOC_Stanton_4_Microtech Pos: -509332.59m -857421.76m -78160.95m", "stanton4", -4.4813, -120.7115, 0.00006);
+    // In the system file, so not near the ground.
+    assert!(find_player(&systems, "stanton4", "22462085.252km 37185744.964km 0km").is_err());
 }

@@ -5,6 +5,7 @@
 //! [`planet_area_globe`] draws the body, [`planet_area_preview`] one area from above, and [`planet_area_cost`] says what
 //! the export of an area costs, with the function that the exporter uses. [`planet_area_objects`] does the same for its
 //! rocks, trees and plants. That count can take minutes, so the next one or the close stops it.
+//! [`planet_area_player`] finds the place of a player from the text that the game shows. It needs no open body.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use starbreaker_3d::planet::{
-    Area, AreaCost, GroundView, OBJECTS_NOTE, ObjectChoice, ObjectCount, Picture, Planet, direction, find_planet, named_places, plan_area, plan_objects,
+    Area, AreaCost, GroundView, OBJECTS_NOTE, ObjectChoice, ObjectCount, Picture, Planet, PlayerPlace, direction, find_planet, find_player, named_places, plan_area,
+    plan_objects, planet_tree,
 };
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
@@ -174,6 +176,14 @@ pub async fn planet_area_objects(state: State<'_, AppState>, body: String, area:
         Ok(Some(plan.count().clone()))
     })
     .await
+}
+
+/// The place of a player in `text`, the position that the game shows. It can be on another body than `body`.
+#[tauri::command]
+pub async fn planet_area_player(state: State<'_, AppState>, body: String, text: String) -> Result<PlayerPlace, AppError> {
+    let p4k = state.p4k.lock().as_ref().cloned().ok_or_else(|| AppError::Internal("P4K not loaded".into()))?;
+    let dcb = database_bytes(&state)?;
+    blocking(move || Ok(find_player(&planet_tree(&p4k, &Database::from_bytes(&dcb)?)?, &body, &text)?)).await
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, AppError> + Send + 'static) -> Result<T, AppError> {
