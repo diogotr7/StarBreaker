@@ -167,8 +167,22 @@ impl Area {
 
     /// Whether a point in the direction `up` is inside, or at most `margin` metres outside.
     pub(in crate::planet) fn contains(&self, up: DVec3, margin: f64) -> bool {
+        self.width_to(up) <= self.width + 2.0 * margin
+    }
+
+    /// The width that a square with this centre needs to have a point in the direction `up` inside. No square has a point
+    /// of the other side of the body.
+    pub(in crate::planet) fn width_to(&self, up: DVec3) -> f64 {
         let ahead = up.dot(self.centre);
-        ahead > 0.0 && [self.east, self.north].into_iter().all(|axis| (up.dot(axis) / ahead).atan().abs() * self.radius <= self.width / 2.0 + margin)
+        if ahead <= 0.0 {
+            return f64::INFINITY;
+        }
+        2.0 * [self.east, self.north].map(|axis| (up.dot(axis) / ahead).atan().abs() * self.radius).into_iter().fold(0.0, f64::max)
+    }
+
+    /// The square `width` metres wide around the same centre. Its grid has the same number of steps.
+    pub(in crate::planet) fn with_width(&self, width: f64) -> Self {
+        Self { width, ..self.clone() }
     }
 
     /// `answer` for each point.

@@ -11,6 +11,8 @@
 //! `tests/planet_objects.rs` has some of them. That place has no coast, no area that keeps objects away, no ice and no
 //! model that leans, so those parts are only as the program says.
 //!
+//! `plan` says which of them a package gets, and stops when they are too many: [`plan_objects`].
+//!
 //! What is not here: the presets along rivers with their cliffs and banks, which need the rivers in the ground; decals,
 //! animals and what players can harvest. A body with an older or another kind of ground is an error of [`Ground::load`].
 
@@ -19,6 +21,7 @@ mod cells;
 mod chance;
 mod choice;
 mod ground_cover;
+mod plan;
 mod presets;
 mod spawn;
 mod surface;
@@ -37,6 +40,7 @@ use self::cells::{CELL, Cell, TablePoint, cells_near, point_table};
 use self::chance::point_seed;
 use self::choice::{GroundKind, Site};
 use self::ground_cover::Grid;
+pub use self::plan::{ObjectChoice, ObjectCount, ObjectPlan, plan_objects};
 use self::presets::Presets;
 use self::spawn::Stand;
 use self::surface::SurfaceGroups;

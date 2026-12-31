@@ -1,9 +1,12 @@
-//! Writes the package of a body: [`export_planet`], and [`export_planet_area`] with the relief of one [`Area`].
+//! Writes the package of a body: [`export_planet`], and [`export_planet_area`] with the relief of one [`Area`] and the
+//! objects of an [`ObjectPlan`].
 //! [`insert_package`] is also for the package of a star.
 //!
 //! `scene.blend` opens and renders in Blender with no add-on. `scene.json` has the numbers behind
 //! it, in metres. The contract is the chapter "Planet packages" in
 //! `docs/decomposed-export-contract.md`.
+
+use std::path::Path;
 
 use glam::DVec3;
 use serde_json::{Value as Json, json};
@@ -17,10 +20,11 @@ use super::air_images::{AirImages, image_inside};
 use super::area_export::{AreaGround, area_package, euler};
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
+use super::object_export::ObjectFiles;
 use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
-use super::{ColorMip, Planet, far_colors, planet_error};
+use super::{ColorMip, ObjectPlan, Planet, far_colors, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::DecomposedExport;
@@ -50,18 +54,26 @@ pub(super) fn package_file(id: &str, file: &str) -> String {
 /// It fails for a body whose system folder has no sky, no star or no placement of the body: the
 /// package has no made-up light.
 pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<DecomposedExport, Error> {
-    export(p4k, db, planet, None)
+    export(p4k, db, planet, None, None)
 }
 
 /// The files of the package of a body with the real height of `area`. It is a package of its own, beside that of the
 /// body.
 ///
-/// It fails too for a body whose ground is not known ([`super::Ground`]) and for an area with too many points.
-pub fn export_planet_area(p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area) -> Result<DecomposedExport, Error> {
-    export(p4k, db, planet, Some(area))
+/// `objects` are the rocks, trees and plants of the area, with the export root: the models share its index of shader graphs with
+/// the packages that are there. `None`: the area has only its ground.
+///
+/// It fails too for a body whose ground is not known ([`super::Ground`]), for an area with too many points, and for too many
+/// objects or those of another area.
+pub fn export_planet_area(
+    p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, objects: Option<(&ObjectPlan, &Path)>,
+) -> Result<DecomposedExport, Error> {
+    export(p4k, db, planet, Some(area), objects)
 }
 
-fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) -> Result<DecomposedExport, Error> {
+fn export(
+    p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>, objects: Option<(&ObjectPlan, &Path)>,
+) -> Result<DecomposedExport, Error> {
     let sources = GroundSources::of(p4k, planet)?;
     let sky = Sky::of(p4k, db, planet)?;
     let mut files = OutputFiles::new();
@@ -71,6 +83,9 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
     let level = sea.as_ref().map(|sea| sea.sea.level);
     let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
+    let objects = area.as_ref().zip(objects)
+        .map(|((_, area), (plan, root))| ObjectFiles::of(p4k, db, planet, area.area, package, plan, root).map(|files| (files, area.origin())))
+        .transpose()?;
     let air = Air::new(&planet.atmosphere, planet.air_radius())
         .and_then(|air| match &planet.volume_clouds {
             Some(clouds) if planet.atmosphere.clouds_in_air => air.under(clouds, planet.air_radius()),
@@ -131,7 +146,7 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
         picture: PICTURE,
         sky: sky_image,
         sky_strength,
-        placed: None,
+        placed: objects.as_ref().and_then(|(objects, origin)| objects.scene(*origin, Place { rotation: body.rotation, ..Place::default() })),
     };
     let blend = scene.write()?;
     let mut record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
@@ -142,8 +157,15 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
         record["area"] = area.record(&area_object(&planet.id));
         record["air"]["inside"] = light_inside.as_deref().into();
     }
+    if let Some((objects, _)) = &objects {
+        record["objects"] = objects.record();
+    }
     insert_package(&mut files, package, &planet.id, "planet", blend, world, record);
-    Ok(files.into_export())
+    let export = files.into_export();
+    match objects {
+        Some((objects, _)) => objects.add_to(export),
+        None => Ok(export),
+    }
 }
 
 /// The image and the strength of a sky record. `container` is the body, for the error.

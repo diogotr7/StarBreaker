@@ -255,6 +255,22 @@ fn an_area_is_a_grid_around_its_centre() {
     assert!(reason.contains("8 km wide with a point each 1.00 m has 64 million points, and at most 16 million fit. Take a detail of 2.00 m or more"), "{reason}");
 }
 
+#[test]
+fn a_point_says_which_width_has_it() {
+    let (_archive, planet) = planet(|_| {}, &[]);
+    let area = Area::new(&planet, CENTRE, 2000.0, 1000.0).unwrap();
+    let up = |east: f64, north: f64| area.at([east, north].map(|metres| metres / f64::from(planet.radius)));
+    for (point, wanted) in [(up(300.0, -400.0), 800.0), (up(-700.0, 0.0), 1400.0), (up(0.0, 0.0), 0.0)] {
+        assert!((area.width_to(point) - wanted).abs() < 1e-6, "{}", area.width_to(point));
+    }
+    assert_eq!(area.width_to(-up(0.0, 0.0)), f64::INFINITY);
+
+    let point = up(1200.0, 0.0);
+    assert_eq!([0.0, 199.0, 201.0].map(|margin| area.contains(point, margin)), [false, false, true]);
+    let wide = area.with_width(2401.0);
+    assert!(wide.contains(point, 0.0) && wide.centre() == area.centre() && !wide.contains(up(0.0, 1201.0), 0.0));
+}
+
 /// A wide step takes the mean of the colours: the slope of a tile is steep on one half of it, and in the mean it is not.
 #[test]
 fn a_wide_step_keeps_its_share_of_bedrock() {

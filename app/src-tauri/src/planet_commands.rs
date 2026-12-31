@@ -158,7 +158,7 @@ pub(crate) fn export_bodies(
 fn export_body(p4k: &MappedP4k, db: &Database, id: &str, area: Option<&AreaChoice>, output_root: &Path, writing: &dyn Fn()) -> Result<(), AppError> {
     let export = if let Some(area) = area {
         let planet = find_planet(p4k, id)?;
-        export_planet_area(p4k, db, &planet, &area.plan(p4k, &planet)?.0)?
+        export_planet_area(p4k, db, &planet, &area.plan(p4k, &planet)?.0, None)?
     } else if let Some(star) = find_star(p4k, db, id)? {
         export_star(p4k, &star)?
     } else {

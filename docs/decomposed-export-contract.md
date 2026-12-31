@@ -3829,11 +3829,12 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
 
 ### Placed objects
 
-No command writes these yet (WOR-4757): `scene.blend` can have them, `scene.json` has no record of them.
+`planet export` writes them for an area with `--objects`, see [Objects of an area](#objects-of-an-area). A package without them is as above.
 
-- Each kind (rocks, trees, plants) is one object, `<body> Rocks` and so on, whose mesh has one point for each placed object and
+- Each kind is one object: `<body> Rocks`, `<body> Trees`, `<body> Plants` and `<body> Other Objects` (icebergs, piles of snow, junk). Its mesh has one point for each placed object and
   no face. A kind with no object is not in the file.
-- The points are in metres from the location of that object, which stands near them, and the object has the scale 0.001. So the
+- The points are in metres from the location of that object, which stands near them, in the axes of the body: `starbreaker_rotation` too.
+  The object has the turn from these axes to those of the scene, and the scale 0.001. So the
   points keep single precision over an area, not over the body.
 - Three point attributes: `starbreaker_rotation` (quaternion), `starbreaker_size` (a factor) and `starbreaker_model` (the number
   of the model, from 0). A material can read them with the type `Instancer` of the Attribute node.
@@ -3867,8 +3868,8 @@ No command writes these yet (WOR-4757): `scene.blend` can have them, `scene.json
 ### Area of the ground
 
 `starbreaker planet export <body> <output> --at <place> --width <km> [--detail <m>]` writes a package with the real height and
-colour of one square area of the ground (WOR-4737). It has the ground only: no buildings, rocks or plants. A package with no area
-is as above: nothing in it changes.
+colour of one square area of the ground (WOR-4737). It has the ground only: no buildings, and rocks, trees and plants only with
+`--objects`. A package with no area is as above: nothing in it changes.
 
 - `--at` is the name of a place on the star map, such as `"New Babbage"`, or `latitude,longitude` in degrees, such as
   `36.21,-146.98`. North and east are positive. The longitude 0 is at +X of the body and 90 at +Y.
@@ -3954,6 +3955,40 @@ the sun of a GPU frame 1 km above the ground, against the depth and the colour b
 - At the edges of the bedrock the colour can be that of the other side. So the mean error on microTech is 5 to 17 of 255.
 - The lit ground of microTech is 15 to 25 % too bright near the camera. The game has shadows of trees and rocks there and air in front of it; how much comes from what is not measured. On Daymar it is 0 to 11 % off.
 - In views from 1 km, 10 km, a quarter of the radius and 1.5 radii above the ground no edge of the area, of a ring or of the smooth rest shows.
+
+### Objects of an area
+
+`--objects rocks,trees,plants` adds the objects of the game to the package of an area (WOR-4760). It takes one or more of the three words.
+Without it, the package is the one of the chapter above. A body whose ground or object rules are not known is an error.
+
+- `rocks` also has the kind that is no rock and does not grow: icebergs, piles of snow and junk. They are an object of their own in the scene.
+- Each object stands where the game has it, with its size and turn. There is no random scatter and no setting for the density.
+- `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
+  is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
+- **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says how
+  many objects there are, the largest width that fits, and the largest ground cover that fits in the area as it is. It never leaves out a part of the objects.
+  `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits, and the app can call it too.
+
+**Package.** The models are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
+each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
+and the object has the turn from the axes of the body to `area.axes`.
+
+**The record `objects`** (in `planet`; only with `--objects`)
+
+| Field | Meaning |
+| --- | --- |
+| `kinds` | The number of objects for each chosen kind: `Rocks`, `Trees`, `Plants`, `Other Objects`. The object in the scene is `<body> <kind>`, and a kind with 0 has none. |
+| `ground_cover_width` | Width of the square with ground cover, in metres. `null`: there is no ground cover. |
+| `models_file` | The `.blend` with the models, from the export root. `null`: no object stands in the area. |
+| `models` | For each model, in the order of the numbers `starbreaker_model`: `geometry` and `material` as the game's preset has them, `cover` (the material that lies on it) and `objects`, how many show it. |
+
+**Not in the package**
+
+- Objects along rivers, and on cliffs and river banks: they need the rivers in the ground.
+- Plants and minerals that players harvest, creatures, and decals.
+
+**Not compared with the game:** coasts, the areas that keep objects away (around outposts), ice, and models with a random lean. They follow the
+game's program. The objects of one forest on microTech were compared one by one (WOR-4746).
 
 ### Refused bodies
 
