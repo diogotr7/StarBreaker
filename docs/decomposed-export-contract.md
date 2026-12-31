@@ -2701,13 +2701,15 @@ written again. The colour itself stays in `Color`.
 
 A material with the rule `pictures` of a binding table (`Vegetation` with `%OCTAHEDRAL_HEMI`) draws a grid of pictures of the object, one for
 each direction. The mesh in the game is one face. Its vertex shader reads only the box of the mesh and turns the face to the viewer.
-The `.blend` mesh asset has that box (8 vertices, 12 triangles, each side looks out) in place of the face, with two attributes
-in the point domain:
+The `.blend` mesh asset has that box (8 vertices, 12 triangles, each side looks out) in place of the face, with these attributes
+in the point domain. The pictures are in the axes of the game's model, and the exporter turns the mesh of a model that it places, so the
+mesh says where those axes are:
 
 | Attribute | Type | Value |
 | --- | --- | --- |
 | `starbreaker_box_point` | `FLOAT_VECTOR` | The vertex from the centre of the box, in metres. |
 | `starbreaker_box_size` | `FLOAT_VECTOR` | The size of the box, the same at each vertex. |
+| `starbreaker_box_x`, `starbreaker_box_y`, `starbreaker_box_z` | `FLOAT_VECTOR` | The axes of the game's model in the axes of the mesh, length 1, the same at each vertex. The two values above are along them. |
 
 The box is that of the packed positions of the mesh (`MeshInvBounds` of the shader). The material draws only the side where a ray comes
 in. The image of a texture array has the pictures in one grid, along each row from the top left, with the name `<texture>_atlas.png`.

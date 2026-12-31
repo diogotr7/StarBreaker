@@ -572,7 +572,7 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   `screen_position` (output `Window` of a Texture Coordinate node, in the
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
   White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
-  vector from camera to world, of (1, 0, 0)), for `view_object` (the same node from world to object, of `Incoming` times `View Distance`, the other way round for a shadow ray), for `object_x`, `object_y` and `object_z` (from object to world, normalised), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
+  vector from camera to world, of (1, 0, 0)), for `view_object` (the same node from world to object, of `Incoming` times `View Distance`, the other way round for a shadow ray, then its parts along the mesh attributes `starbreaker_box_x`, `_y` and `_z`), for `object_x`, `object_y` and `object_z` (those attributes from object to world, normalised), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture, and to turn a length from the camera into
   metres in a scene with another unit (the objects of a planet). An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock

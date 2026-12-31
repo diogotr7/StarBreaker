@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use serde_json::{json, Map};
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::PtrAlloc;
-use starbreaker_nodes::{lit_by_normal_alone, Library, MaterialInputs, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE};
+use starbreaker_nodes::{lit_by_normal_alone, Library, MaterialInputs, BOX_AXIS_ATTRIBUTES, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE};
 use starbreaker_shadergraph::{parse_graph, ShaderGraph};
 
 fn graph(on_box: bool) -> ShaderGraph {
@@ -49,7 +49,7 @@ fn the_pictures_read_the_box_the_viewer_and_the_axes_of_the_object() {
     assert!(group.tree.nodes().iter().any(|node| node.idname() == "ShaderNodeLightPath"));
     let mut bytes = Vec::new();
     group.tree.write_embedded(&mut bytes, 1, 2).expect("the tree has no error");
-    for attribute in [BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE] {
+    for attribute in [BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE].into_iter().chain(BOX_AXIS_ATTRIBUTES) {
         let name = format!("{attribute}\0");
         assert!(bytes.windows(name.len()).any(|part| part == name.as_bytes()), "no node reads {attribute}");
     }

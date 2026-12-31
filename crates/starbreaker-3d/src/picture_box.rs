@@ -7,7 +7,7 @@
 //! its graph finds the picture for each ray (`starbreaker_shadergraph::picture`).
 //!
 //! - [`draw_pictures_on_box`]: puts the box in place of the face.
-//! - [`box_attributes`]: the two values of the box that the graph reads.
+//! - [`box_attributes`]: the values of the box that the graph reads.
 
 use crate::mtl::MtlFile;
 use crate::shader_graph::pass_opacity::binding_table;
@@ -17,9 +17,24 @@ use crate::types::{Mesh, SubMesh};
 /// corner is the most x, bit 1 the most y and bit 2 the most z.
 const SIDES: [[usize; 4]; 6] = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
 
+/// The corners in the first faces of the box, up to the last one of [0, 1, 2, 4]:
+/// the corner with the least of all and the next one along each axis.
+const AXIS_CORNERS: [usize; 7] = [0, 4, 6, 0, 6, 2, 1];
+
 fn has_pictures(part: &SubMesh, materials: &MtlFile) -> bool {
     let sub = materials.materials.get(part.material_id as usize);
     sub.and_then(binding_table).is_some_and(|table| table.pictures.is_some())
+}
+
+/// What the graph reads of the box ([`box_attributes`]).
+pub(crate) struct PictureBox {
+    /// Each vertex of the mesh from the centre of the box, in the axes of the
+    /// game's model.
+    pub points: Vec<[f32; 3]>,
+    /// The size of the box along those axes.
+    pub size: [f32; 3],
+    /// Those axes in the axes of the mesh.
+    pub axes: [[f32; 3]; 3],
 }
 
 /// The box of a mesh in the game: the one of the packed positions of its
@@ -70,16 +85,20 @@ pub(crate) fn draw_pictures_on_box(mesh: &mut Mesh, materials: &MtlFile) {
     mesh.indices = indices;
 }
 
-/// For each vertex of a mesh with pictures the point from the centre of the box,
-/// and the size of the box. `None`: no part of the mesh draws pictures.
-pub(crate) fn box_attributes(mesh: &Mesh, materials: &MtlFile) -> Option<[Vec<[f32; 3]>; 2]> {
-    if !mesh.submeshes.iter().any(|part| has_pictures(part, materials)) {
-        return None;
-    }
-    let [least, most] = bounds(mesh);
-    let point = |p: &[f32; 3]| std::array::from_fn(|axis| p[axis] - (least[axis] + most[axis]) / 2.0);
-    let size: [f32; 3] = std::array::from_fn(|axis| most[axis] - least[axis]);
-    Some([mesh.positions.iter().map(point).collect(), vec![size; mesh.positions.len()]])
+/// The box of a mesh whose faces [`draw_pictures_on_box`] made. The exporter turns
+/// some meshes after that (`convert_mesh_geometry_to_scene_axes`), and the pictures
+/// are in the axes of the game's model: its corners say where those axes are now.
+/// `None`: no part of the mesh draws pictures.
+pub(crate) fn box_attributes(mesh: &Mesh, materials: &MtlFile) -> Option<PictureBox> {
+    let part = mesh.submeshes.iter().find(|part| has_pictures(part, materials))?;
+    let corners = mesh.indices.get(part.first_index as usize..)?.get(..AXIS_CORNERS.len())?;
+    let corner = |index: usize| glam::Vec3::from(mesh.positions[corners[index] as usize]);
+    let at = |k: usize| corner(AXIS_CORNERS.iter().position(|&c| c == k).expect("a side has the corner"));
+    let edges = [1, 2, 4].map(|k| at(k) - at(0));
+    let (size, centre) = (edges.map(glam::Vec3::length), at(0) + (edges[0] + edges[1] + edges[2]) / 2.0);
+    let axes = edges.map(glam::Vec3::normalize);
+    let points = mesh.positions.iter().map(|p| axes.map(|axis| axis.dot(glam::Vec3::from(*p) - centre))).collect();
+    Some(PictureBox { points, size, axes: axes.map(Into::into) })
 }
 
 #[cfg(test)]
@@ -132,9 +151,25 @@ mod tests {
     fn a_vertex_of_the_box_has_its_place_from_the_centre_and_the_size() {
         let (materials, mut mesh) = (materials(), mesh(&[1]));
         draw_pictures_on_box(&mut mesh, &materials);
-        let [point, size] = box_attributes(&mesh, &materials).unwrap();
-        assert_eq!((point.len(), size.len()), (mesh.positions.len(), mesh.positions.len()));
-        assert_eq!([point[3], point[10], size[3]], [[-2.0, -2.0, -5.0], [2.0, 2.0, 5.0], [4.0, 4.0, 10.0]]);
+        let picture = box_attributes(&mesh, &materials).unwrap();
+        assert_eq!(picture.points.len(), mesh.positions.len());
+        assert_eq!([picture.points[3], picture.points[10], picture.size], [[-2.0, -2.0, -5.0], [2.0, 2.0, 5.0], [4.0, 4.0, 10.0]]);
+        assert_eq!(picture.axes, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        let listed: Vec<usize> = SIDES[..2].iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).take(AXIS_CORNERS.len()).collect();
+        assert_eq!(listed, AXIS_CORNERS);
+    }
+
+    /// The pictures of a plant stand up also when the exporter turned the mesh:
+    /// (x, y, z) to (x, -z, y), as it places a model.
+    #[test]
+    fn a_turned_mesh_keeps_the_box_of_the_model_and_says_where_its_axes_are() {
+        let (materials, mut mesh) = (materials(), mesh(&[1]));
+        draw_pictures_on_box(&mut mesh, &materials);
+        let before = box_attributes(&mesh, &materials).unwrap();
+        mesh.transform(glam::Affine3A::from_mat3(glam::Mat3::from_cols(glam::Vec3::X, glam::Vec3::Z, -glam::Vec3::Y)));
+        let turned = box_attributes(&mesh, &materials).unwrap();
+        assert_eq!((turned.points, turned.size), (before.points, before.size));
+        assert_eq!(turned.axes, [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]);
     }
 
     #[test]

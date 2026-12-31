@@ -33,7 +33,7 @@ use starbreaker_blend::{
     build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
-use starbreaker_nodes::{BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
+use starbreaker_nodes::{BOX_AXIS_ATTRIBUTES, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
 use starbreaker_shadergraph::binding::MeshSteps;
 use starbreaker_shadergraph::unpack_color;
 
@@ -160,6 +160,7 @@ pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec
     }
     if has_pictures(mesh, materials) {
         names.extend([BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE]);
+        names.extend(BOX_AXIS_ATTRIBUTES);
     }
     names
 }
@@ -328,8 +329,9 @@ impl MeshStepLayers {
             let mask = unpacked.iter().flat_map(|v| v[3].to_le_bytes()).collect();
             values.push((UNPACKED_COLOR_ALPHA_ATTRIBUTE, ATTR_TYPE_FLOAT, mask));
         }
-        if let Some([point, size]) = materials.as_ref().and_then(|mtl| box_attributes(mesh, mtl)) {
-            values.extend([vectors(BOX_POINT_ATTRIBUTE, point), vectors(BOX_SIZE_ATTRIBUTE, size)]);
+        if let Some(picture) = materials.as_ref().and_then(|mtl| box_attributes(mesh, mtl)) {
+            values.extend([vectors(BOX_POINT_ATTRIBUTE, picture.points), vectors(BOX_SIZE_ATTRIBUTE, vec![picture.size; mesh.positions.len()])]);
+            values.extend((0..3).map(|k| vectors(BOX_AXIS_ATTRIBUTES[k], vec![picture.axes[k]; mesh.positions.len()])));
         }
         if values.is_empty() {
             return None;

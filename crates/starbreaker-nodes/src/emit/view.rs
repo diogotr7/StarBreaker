@@ -7,6 +7,7 @@ use starbreaker_blend::node_tree::{DriverVariable, SocketRef};
 use starbreaker_shadergraph::bind::{OBJECT_AXES, VIEW_OBJECT};
 use starbreaker_shadergraph::{GraphInput, InputClass, MeshAttribute, ValueType};
 
+use super::attributes::BOX_AXIS_ATTRIBUTES;
 use super::{number, Body, Setting, CAMERA, GEOMETRY};
 use crate::builder::Constant;
 use crate::scene_value::SceneValue;
@@ -139,15 +140,28 @@ impl Body<'_, '_> {
         let side = self.math("MULTIPLY_ADD", &[shadow.into(), number(-2.0), number(1.0)], "Away From The Light");
         let length = self.math("MULTIPLY", &[distance.into(), side.into()], "");
         let to_viewer = self.scaled(incoming, length, "To The Viewer");
-        let node = self.transform_node("Viewer, axes of the object", "WORLD", "OBJECT");
+        let node = self.transform_node("Viewer, axes of the mesh", "WORLD", "OBJECT");
         self.builder.link(to_viewer, (node, 0));
-        (node, 0)
+        let combine = self.node("ShaderNodeCombineXYZ", "Viewer, axes of the object");
+        for axis in 0..3 {
+            let direction = self.box_axis(axis);
+            let part = self.dot((node, 0), direction, "");
+            self.builder.link(part, (combine, axis));
+        }
+        (combine, 0)
+    }
+
+    /// An axis of the game's model in the axes of the Blender object.
+    fn box_axis(&mut self, axis: usize) -> SocketRef {
+        let node = self.attribute_node("Axis Of The Box", "GEOMETRY", BOX_AXIS_ATTRIBUTES[axis]);
+        self.builder.output(node, "Vector")
     }
 
     /// An axis of the object in the world, length 1 also for an object with a scale.
     fn object_axis(&mut self, axis: u8) -> SocketRef {
         let node = self.transform_node("Axis of the object", "OBJECT", "WORLD");
-        self.builder.set_input((node, 0), Constant::Vector(std::array::from_fn(|i| f64::from(i == usize::from(axis)))));
+        let direction = self.box_axis(axis.into());
+        self.builder.link(direction, (node, 0));
         let unit = self.vector_node("NORMALIZE", 1, "");
         self.builder.link((node, 0), (unit, 0));
         (unit, 0)
