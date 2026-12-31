@@ -68,8 +68,8 @@ impl Body<'_, '_> {
             return *socket;
         }
         let socket = match view {
-            View::Distance => self.shared_output(CAMERA, "View Distance"),
-            View::Depth => self.shared_output(CAMERA, "View Z Depth"),
+            View::Distance => self.camera_length("View Distance"),
+            View::Depth => self.camera_length("View Z Depth"),
             View::Tangent => self.view_tangent(),
             View::ScreenPosition => self.screen_position(),
             View::Dither => self.dither(),
@@ -86,6 +86,12 @@ impl Body<'_, '_> {
         socket
     }
 
+    /// This length of the Camera Data node, in metres.
+    fn camera_length(&mut self, identifier: &str) -> SocketRef {
+        let length = self.shared_output(CAMERA, identifier);
+        self.library.in_meters(&mut self.builder, length)
+    }
+
     /// A direction of the camera, in world axes.
     fn camera_direction(&mut self, text: &str, axis: [f64; 3]) -> SocketRef {
         self.once(CAMERA); // made for each input of the camera
@@ -98,11 +104,11 @@ impl Body<'_, '_> {
         (node, 0)
     }
 
-    /// The vector to the camera, in the tangent frame.
+    /// The vector to the camera, in the tangent frame and in metres.
     fn view_tangent(&mut self) -> SocketRef {
         self.once(CAMERA);
         let incoming = self.shared_output(GEOMETRY, "Incoming");
-        let distance = self.shared_output(CAMERA, "View Distance");
+        let distance = self.view(View::Distance);
         let to_camera = self.scaled(incoming, distance, "To Camera");
         let combine = self.node("ShaderNodeCombineXYZ", "View Vector, tangent frame");
         for (index, axis) in [MeshAttribute::Tangent, MeshAttribute::Bitangent, MeshAttribute::Normal].into_iter().enumerate() {
@@ -120,7 +126,7 @@ impl Body<'_, '_> {
         self.once(CAMERA);
         let window = self.shared_output("ShaderNodeTexCoord", "Window");
         let flipped = self.multiply_add(window, SCREEN_FLIP, "Screen position");
-        let depth = self.shared_output(CAMERA, "View Z Depth");
+        let depth = self.view(View::Depth);
         self.scaled(flipped, depth, "Screen Position Times Depth")
     }
 

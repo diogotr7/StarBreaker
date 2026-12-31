@@ -180,6 +180,18 @@ impl Area {
         2.0 * [self.east, self.north].map(|axis| (up.dot(axis) / ahead).atan().abs() * self.radius).into_iter().fold(0.0, f64::max)
     }
 
+    /// No point within `angle` (less than a quarter turn) of the direction `up` needs a narrower square than this: [`Self::width_to`].
+    pub(in crate::planet) fn least_width_to(&self, up: DVec3, angle: f64) -> f64 {
+        let widths = [(self.east, self.north), (self.north, self.east)].map(|(axis, across)| {
+            // The square counts the turn around the axis `across`. A step turns more the nearer it is to that axis.
+            let turn = up.dot(axis).atan2(up.dot(self.centre)).abs();
+            let from_axis = (1.0 - up.dot(across).powi(2)).max(0.0).sqrt();
+            let step = if angle.sin() < from_axis { (angle.sin() / from_axis).asin() } else { std::f64::consts::PI };
+            2.0 * (turn - step).max(0.0) * self.radius
+        });
+        widths[0].max(widths[1])
+    }
+
     /// The square `width` metres wide around the same centre. Its grid has the same number of steps.
     pub(in crate::planet) fn with_width(&self, width: f64) -> Self {
         Self { width, ..self.clone() }

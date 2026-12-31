@@ -143,10 +143,10 @@ impl PlanetCommand {
                     let plan = match &area {
                         Some(area) if !objects.is_empty() => {
                             let plan = plan_objects(&p4k, &planet, area, object_choice(&objects, ground_cover_width), &AtomicBool::new(false))?;
-                            eprintln!("{}", objects_line(plan.count()));
                             if let Some(reason) = &plan.count().blocked {
                                 return Err(CliError::InvalidInput(reason.clone()));
                             }
+                            eprintln!("{}", objects_line(plan.count()));
                             Some(plan)
                         }
                         _ => None,

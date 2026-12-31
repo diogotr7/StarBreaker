@@ -7,12 +7,11 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use starbreaker_p4k::MappedP4k;
 
 use super::body::{BodyObjects, Layer, Part, Squares};
-use super::tally;
+use super::outward::{Counted, TooMany, count_outward};
 use crate::Error;
 use crate::planet::{Area, ObjectKind, PlacedObject, PlacedObjects, Planet, planet_error};
 
@@ -22,11 +21,6 @@ const MOST_OBJECTS: u64 = 5_000_000;
 /// The widest square of ground cover, in metres. It has 180 million cells to look at, also where nothing grows. A choice, not
 /// game data.
 const WIDEST_GROUND_COVER: f64 = 50_000.0;
-/// The width that fits is a multiple of this, in metres.
-const WIDTH_STEP: f64 = 10.0;
-/// The first square that is searched for the width that fits, in metres.
-const FIRST_WIDTH: f64 = 1000.0;
-
 /// What a package with objects does not have, for the user. The command line and the app show it.
 pub const OBJECTS_NOTE: &str = "Not in the package: objects along rivers and on cliffs and river banks, plants and minerals to harvest, creatures and decals.
 Not compared with the game: coasts, places that the game keeps free (around outposts) and ice. On bodies of planet tech V4 also models with a random lean, on those of V5 also rocks in snow.";
@@ -79,7 +73,8 @@ fn memory_per_object(kind: ObjectKind) -> u64 {
     }
 }
 
-/// How many objects a package would have.
+/// How many objects a package would have. If they are blocked, the count stopped early: the numbers and the memory are those of the
+/// objects until there, and there are more.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ObjectCount {
     /// The number for each chosen kind, by [`ObjectKind::plural`].
@@ -93,7 +88,7 @@ pub struct ObjectCount {
     /// If blocked, the largest width of the area that fits, in metres. The ground cover is then at most as wide.
     pub largest_width: Option<f64>,
     /// If blocked, the largest width of the ground cover that fits in the area as it is. `None`: the large objects alone are
-    /// too many, or there is no ground cover.
+    /// too many, at least if they stand as close everywhere as near the centre, or there is no ground cover.
     pub largest_ground_cover_width: Option<f64>,
 }
 
@@ -110,8 +105,9 @@ pub struct ObjectPlan {
 /// Counts the objects of `choice` in `area`. It fails for a body whose ground or objects are not known and for a ground cover that
 /// does not fit the area. Too many objects are no error here: [`ObjectCount::blocked`] says so.
 ///
-/// It looks at each point where an object can stand: a forest of 6 km takes about a second, after the ground tiles are read, and
-/// an area of hundreds of kilometres takes minutes. When `stop` is set, it ends soon and fails.
+/// It looks at each point where an object can stand, from the centre outward, until more objects than fit are certain: a forest of 6 km takes
+/// about a second, after the ground tiles are read, and a hundred kilometres with few objects take minutes. When `stop` is set, it ends
+/// soon and fails.
 pub fn plan_objects(p4k: &MappedP4k, planet: &Planet, area: &Area, choice: ObjectChoice, stop: &AtomicBool) -> Result<ObjectPlan, Error> {
     let body = BodyObjects::load(p4k, planet)?;
     let cover = if body.has_cover() { choice.ground_cover(area).map_err(|reason| planet_error(&planet.container, reason))? } else { None };
@@ -155,81 +151,37 @@ impl ObjectPlan {
     /// More than `most` objects are blocked. After `stop` is set, the parts that are left have no objects, so the numbers are too
     /// small.
     pub(super) fn counted(&self, area: &Area, most: u64, stop: &AtomicBool) -> ObjectCount {
-        let numbers = tally(self.body.parts(&self.squares), |part, add| {
+        let large_only = Squares { cover: None, ..self.squares.clone() };
+        let parts = self.body.parts(&self.squares).into_iter().map(|part| (self.body.least_width(area, &part), part)).collect();
+        let Counted { numbers, too_many } = count_outward(most as usize, area.width(), parts, |part, cover, add| {
             if !stop.load(Ordering::Relaxed) {
-                self.fill(&self.squares, part, &mut |layer, object| add((layer, object.kind)));
+                self.body.find(if cover { &self.squares } else { &large_only }, part, &mut |layer, kind, up| {
+                    if self.choice.has(kind) {
+                        add(layer, kind, area.width_to(up));
+                    }
+                });
             }
         });
         let kinds: BTreeMap<_, _> = ObjectKind::ALL.into_iter()
             .filter(|kind| self.choice.has(*kind))
             .map(|kind| (kind.plural(), [Layer::Large, Layer::Cover].iter().filter_map(|layer| numbers.get(&(*layer, kind))).sum()))
             .collect();
-        let memory = numbers.iter().map(|((_, kind), number)| number * memory_per_object(*kind)).sum();
-        let of = |layer: Layer| numbers.iter().filter(|((of, _), _)| *of == layer).map(|(_, number)| number).sum::<u64>();
-        let [large, cover] = [of(Layer::Large), of(Layer::Cover)];
-        let objects = large + cover;
-        let (mut blocked, mut largest_width, mut largest_ground_cover_width) = (None, None, None);
-        if objects > most {
-            let widest_area = widest(most as usize, area.width(), |width| {
-                let cover = self.squares.cover.as_ref().map(|cover| cover.with_width(width.min(cover.width())));
-                self.widths(area, &Squares { large: Some(area.with_width(width)), cover }, stop)
-            });
-            let square = self.squares.cover.as_ref().filter(|_| large < most);
-            largest_ground_cover_width = square.map(|cover| {
-                widest((most - large) as usize, cover.width(), |width| self.widths(area, &Squares { large: None, cover: Some(cover.with_width(width)) }, stop))
-            });
-            largest_width = Some(widest_area);
-            let cover = self.ground_cover_width().map(|width| (cover, width));
-            blocked = Some(too_many(large, area.width(), cover, most, widest_area, largest_ground_cover_width));
+        ObjectCount {
+            kinds,
+            objects: numbers.values().sum(),
+            memory: numbers.iter().map(|((_, kind), number)| number * memory_per_object(*kind)).sum(),
+            blocked: too_many.map(|widths| reason(area.width(), most, widths)),
+            largest_width: too_many.map(|widths| widths.width),
+            largest_ground_cover_width: too_many.and_then(|widths| widths.cover_width),
         }
-        ObjectCount { kinds, objects, memory, blocked, largest_width, largest_ground_cover_width }
-    }
-
-    /// For each object of `squares` the width that a square around the centre of `area` needs to have it.
-    fn widths(&self, area: &Area, squares: &Squares, stop: &AtomicBool) -> Vec<f64> {
-        self.body.parts(squares).par_iter()
-            .flat_map_iter(|part| {
-                let mut widths = Vec::new();
-                if !stop.load(Ordering::Relaxed) {
-                    self.fill(squares, part, &mut |_, object| widths.push(area.width_to(object.position.normalize())));
-                }
-                widths
-            })
-            .collect()
     }
 }
 
-/// The largest width, a multiple of [`WIDTH_STEP`], at which a square has at most `most` objects. `widths_in` gives for each
-/// object of a square of this width the width that it needs. The squares grow until one has too many, so the work and the memory do
-/// not grow with `width`. If the square of `width` has not too many, the answer is `width`.
-fn widest(most: usize, width: f64, widths_in: impl Fn(f64) -> Vec<f64>) -> f64 {
-    let mut square = FIRST_WIDTH.min(width);
-    loop {
-        let mut widths = widths_in(square);
-        if widths.len() > most {
-            // The first object that is one too many must stay outside.
-            let (_, too_many, _) = widths.select_nth_unstable_by(most, f64::total_cmp);
-            return ((*too_many / WIDTH_STEP).ceil() - 1.0) * WIDTH_STEP;
-        }
-        if square >= width {
-            return width;
-        }
-        square = (2.0 * square).min(width);
-    }
-}
-
-/// Widths are in metres. `cover` has the number and the width of the ground cover.
-fn too_many(large: u64, width: f64, cover: Option<(u64, f64)>, most: u64, largest_width: f64, largest_cover: Option<f64>) -> String {
+/// Why an area `width` metres wide is refused.
+fn reason(width: f64, most: u64, TooMany { width: fits, cover_width }: TooMany) -> String {
     let km = |metres: f64| metres / 1000.0;
-    let (all, parts) = match cover {
-        Some((cover, cover_width)) => (large + cover, format!(" ({large} large ones and {cover} of the ground cover, which is {} km wide)", km(cover_width))),
-        None => (large, String::new()),
-    };
-    let area = largest_cover.map(|width| format!(". Or keep the area and take a ground cover at most {} km wide", km(width))).unwrap_or_default();
-    format!(
-        "an area {} km wide has {all} objects{parts}, and at most {} million fit. The largest width that fits is {} km{area}",
-        km(width), most as f64 / 1e6, km(largest_width),
-    )
+    let cover = cover_width.map(|width| format!(". Or keep the area and take a ground cover at most {} km wide", km(width))).unwrap_or_default();
+    format!("an area {} km wide has more than {} million objects, and no more fit. The largest width that fits is {} km{cover}", km(width), most as f64 / 1e6, km(fits))
 }
 
 #[cfg(test)]
@@ -270,30 +222,16 @@ mod tests {
         assert_eq!(width(60_000.0, Some(50_000.0)), Ok(Some(50_000.0)));
     }
 
-    /// One object needs each multiple of 7 m.
     #[test]
-    fn the_widest_square_has_the_most_objects_that_fit() {
-        let squares = std::cell::RefCell::new(Vec::new());
-        let widths_in = |width: f64| {
-            squares.borrow_mut().push(width);
-            (1_u32..).map(|number| f64::from(number) * 7.0).take_while(|needed| *needed <= width).collect::<Vec<_>>()
-        };
-        // Object 301 needs 2107 m.
-        assert_eq!(widest(300, 1e6, widths_in), 2100.0);
-        assert_eq!(squares.take(), [1000.0, 2000.0, 4000.0]);
-        // Object 310 needs 2170 m, so a square of 2170 m has one too many.
-        assert_eq!(widest(309, 1e6, widths_in), 2160.0);
-        assert_eq!(widest(300, 2050.0, widths_in), 2050.0);
-        assert_eq!(widest(10, 500.0, widths_in), 70.0);
-    }
-
-    #[test]
-    fn too_many_objects_say_how_many_and_what_fits() {
+    fn too_many_objects_say_what_fits() {
         assert_eq!(
-            too_many(3_000_000, 10_000.0, Some((9_000_000, 9000.0)), MOST_OBJECTS, 6420.0, Some(4100.0)),
-            "an area 10 km wide has 12000000 objects (3000000 large ones and 9000000 of the ground cover, which is 9 km wide), and at most 5 million fit. \
-             The largest width that fits is 6.42 km. Or keep the area and take a ground cover at most 4.1 km wide",
+            reason(10_000.0, MOST_OBJECTS, TooMany { width: 6420.0, cover_width: Some(4100.0) }),
+            "an area 10 km wide has more than 5 million objects, and no more fit. The largest width that fits is 6.42 km. \
+             Or keep the area and take a ground cover at most 4.1 km wide",
         );
-        assert_eq!(too_many(6_000_000, 10_000.0, None, MOST_OBJECTS, 9000.0, None), "an area 10 km wide has 6000000 objects, and at most 5 million fit. The largest width that fits is 9 km");
+        assert_eq!(
+            reason(10_000.0, MOST_OBJECTS, TooMany { width: 9000.0, cover_width: None }),
+            "an area 10 km wide has more than 5 million objects, and no more fit. The largest width that fits is 9 km",
+        );
     }
 }

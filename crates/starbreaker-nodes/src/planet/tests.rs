@@ -63,6 +63,9 @@ pub(crate) struct Reader<'a> {
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
     /// The way from the camera, and if the ray comes from there.
     pub(crate) view_distance: f64,
+    /// The part of that way along the axis of the camera, and the place in the picture from its lower left corner.
+    pub(crate) view_depth: f64,
+    pub(crate) window: [f64; 2],
     pub(crate) is_camera_ray: bool,
     /// The groups of the tree, and for the tree of a group the values of its inputs.
     pub(crate) library: Option<&'a Library>,
@@ -75,7 +78,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
             tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
-            view_distance: f64::NAN, instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
+            view_distance: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
         }
     }
 
@@ -116,6 +119,7 @@ impl<'a> Reader<'a> {
         let is = |operation: &str| has_setting(data, "operation", operation);
         let [a, b, c] = [0, 1, 2].map(|index| move || self.input(node, index));
         match data.idname() {
+            "ShaderNodeTexCoord" if data.outputs().nth(output).unwrap().name == "Window" => [self.window[0], self.window[1], 0.0],
             "ShaderNodeTexCoord" => {
                 assert_eq!(data.outputs().nth(output).unwrap().name, "Object");
                 match (data.id_ptr, AIR.sun_axes.iter().position(|axis| *axis == data.id_ptr)) {
@@ -153,6 +157,7 @@ impl<'a> Reader<'a> {
                 match &*data.outputs().nth(output).unwrap().name {
                     "Incoming" => self.incoming,
                     "Position" => self.point,
+                    "Normal" => MESH_AXES[2],
                     "Backfacing" => [f64::from(self.is_back); 3],
                     name => panic!("{name}"),
                 }
@@ -165,9 +170,14 @@ impl<'a> Reader<'a> {
                 }
             }
             "ShaderNodeCameraData" => {
-                assert_eq!(data.outputs().nth(output).unwrap().name, "View Distance");
-                [self.view_distance; 3]
+                match &*data.outputs().nth(output).unwrap().name {
+                    "View Distance" => [self.view_distance; 3],
+                    "View Z Depth" => [self.view_depth; 3],
+                    name => panic!("{name}"),
+                }
             }
+            "ShaderNodeTangent" => MESH_AXES[0],
+            "ShaderNodeNormalMap" => MESH_AXES[1],
             "NodeGroupInput" => self.group_inputs[output],
             "ShaderNodeGroup" => {
                 let values = self.work_out_group(node);
@@ -238,6 +248,9 @@ impl<'a> Reader<'a> {
         }
     }
 }
+
+/// The tangent, Blender's bitangent and the normal of the mesh at the point.
+const MESH_AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
     std::array::from_fn(|axis| value(a[axis], b[axis]))

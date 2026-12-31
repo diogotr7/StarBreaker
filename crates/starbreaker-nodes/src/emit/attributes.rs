@@ -6,7 +6,7 @@
 use starbreaker_blend::node_tree::{SocketRef, SocketValue};
 use starbreaker_shadergraph::MeshAttribute;
 
-use super::{number, uv_layer, Body, Setting, CAMERA, GEOMETRY, V_FLIP};
+use super::{number, uv_layer, Body, Setting, View, GEOMETRY, V_FLIP};
 use crate::builder::Constant;
 
 /// The exporter writes the mesh colour with this name.
@@ -95,10 +95,10 @@ impl Body<'_, '_> {
         (node, 0)
     }
 
-    /// The position from the camera, in world axes.
+    /// The position from the camera, in world axes and in metres.
     fn position(&mut self) -> SocketRef {
         let incoming = self.shared_output(GEOMETRY, "Incoming");
-        let distance = self.shared_output(CAMERA, "View Distance");
+        let distance = self.view(View::Distance);
         let node = self.vector_node("SCALE", 2, "Position From Camera");
         self.builder.link(incoming, (node, 0));
         let factor = self.math("MULTIPLY", &[distance.into(), number(-1.0)], "");

@@ -289,6 +289,7 @@ impl<'s> Body<'_, 's> {
         if has_close || has_far {
             let camera = self.builder.add("ShaderNodeCameraData");
             let distance = self.builder.output(camera, "View Distance");
+            let distance = self.library.in_meters(&mut self.builder, distance);
             if has_close {
                 let near = self.smoothstep(distance, close_start, close_start + close_end);
                 factors.push(self.number("POWER", &[near.into(), falloff.into()], "Close Fade"));

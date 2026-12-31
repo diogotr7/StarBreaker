@@ -8,7 +8,7 @@ use glam::{DVec2, DVec3};
 
 use super::super::mapping::Spot;
 use super::super::{TILE_HEIGHT_RANGE, tile_value};
-use super::GroundV5;
+use super::{GroundV5, MiddleImage};
 use super::settings::MIDDLE_LAYERS;
 
 /// Metres from the lowest to the highest value of an image of the middle layer, before its own scale. It is in no file that was
@@ -120,6 +120,24 @@ fn mix(from: f64, to: f64, part: f64) -> f64 {
     from + (to - from) * part
 }
 
+/// One of the four images of the middle layer that a point mixes.
+struct MiddlePart<'a> {
+    image: &'a MiddleImage,
+    height_scale: f64,
+    /// In the image, 1 over all of it.
+    place: [f64; 2],
+    /// How often the image repeats from a point to the next one.
+    repeats: f64,
+    weight: f64,
+}
+
+impl MiddlePart<'_> {
+    fn relief(&self) -> f64 {
+        let map = &self.image.height;
+        self.weight * (map.read_average(self.place, self.repeats * map.rows() as f64)[0] - 0.5) * self.height_scale
+    }
+}
+
 impl GroundV5 {
     /// Metres of a cell of the middle grid.
     pub(super) fn cell(&self) -> f64 {
@@ -164,6 +182,14 @@ impl GroundV5 {
         std::f64::consts::PI * self.mapping.radius / rows as f64
     }
 
+    /// [`Shape::height`] over that of the global map. It leaves out what only the soil needs.
+    pub(super) fn local_height(&self, up: DVec3, step: f64) -> f64 {
+        let base = self.base(up, step);
+        let mut relief = 0.0;
+        self.each_middle(up, step, |part| relief += part.relief());
+        self.compose(&base, relief * MIDDLE_RELIEF).0 - base.global
+    }
+
     fn base(&self, up: DVec3, step: f64) -> Base {
         let spot = self.mapping.spot(up);
         let global = self.global(spot.global, step);
@@ -174,25 +200,14 @@ impl GroundV5 {
 
     /// The nearest texel has the numbers. The part of the beach is a smooth mix of the 9 texels around.
     fn kinds(&self, uv: [f64; 2]) -> Kinds {
-        let [width, height] = self.types.size;
-        let at = DVec2::new(uv[0] * width as f64, uv[1] * height as f64);
-        let near = (at + 0.5).floor();
-        let texel = |right: f64, down: f64| {
-            let (column, row) = ((near.x + right).rem_euclid(width as f64) as usize, (near.y + down).clamp(0.0, (height - 1) as f64) as usize);
-            self.types.texels[row * width + column]
-        };
-        let parts = |off: f64| [0.5 * (0.5 - off).powi(2), 0.75 - off * off, 0.5 * (0.5 + off).powi(2)];
-        let (across, below) = (parts(at.x - near.x), parts(at.y - near.y));
+        let (texels, nearest) = self.types.around(uv);
         let mut beach = 0.0;
-        for (row, below) in below.into_iter().enumerate() {
-            for (column, across) in across.into_iter().enumerate() {
-                let [_, soil] = texel(column as f64 - 1.0, row as f64 - 1.0);
-                if self.settings.soils.get(soil).is_some_and(|soil| soil.beach) {
-                    beach += across * below;
-                }
+        for ([_, soil], part) in texels {
+            if self.settings.soils.get(soil).is_some_and(|soil| soil.beach) {
+                beach += part;
             }
         }
-        let [rock, soil] = texel(0.0, 0.0);
+        let [rock, soil] = self.types.texels[nearest];
         Kinds { rock, soil, beach: beach.clamp(0.0, 1.0) }
     }
 
@@ -218,6 +233,20 @@ impl GroundV5 {
         if !self.settings.sphere.middle_layer {
             return (0.0, [0.5; 2]);
         }
+        let (mut height, mut data) = (0.0, [0.0; 2]);
+        self.each_middle(up, step, |part| {
+            height += part.relief();
+            let values = part.image.data.read_average(part.place, part.repeats * part.image.data.rows() as f64);
+            data.iter_mut().zip(values).for_each(|(sum, value)| *sum += part.weight * value);
+        });
+        (height * MIDDLE_RELIEF, data)
+    }
+
+    /// Gives the four images of the middle layer at a point to `add`, if the body has the layer.
+    fn each_middle(&self, up: DVec3, step: f64, mut add: impl FnMut(MiddlePart)) {
+        if !self.settings.sphere.middle_layer {
+            return;
+        }
         let page = Page::of(up, self.mapping.radius);
         let at = page.cells(self.cell());
         let cell = at.floor();
@@ -226,7 +255,6 @@ impl GroundV5 {
         let scale = self.middle_scale();
         let place = from_above(up) * (self.units() * scale);
         let repeats = step / self.repeat(up, scale);
-        let (mut height, mut data) = (0.0, [0.0; 2]);
         for ((right, down), corner) in CORNERS.into_iter().zip(corners) {
             let [x, y] = random(((cell + DVec2::new(right as f64, down as f64)) / 2.0).trunc());
             let moved = place + DVec2::new(x, y) * 0.5;
@@ -239,12 +267,8 @@ impl GroundV5 {
             };
             let side = |far: usize, part: f64| if far == 1 { part } else { 1.0 - part };
             let weight = side(right, part.x) * side(down, part.y);
-            let image = &self.middle_images[corner.image];
-            height += weight * (image.height.read_average(turned, repeats * image.height.rows() as f64)[0] - 0.5) * corner.height_scale;
-            let values = image.data.read_average(turned, repeats * image.data.rows() as f64);
-            data.iter_mut().zip(values).for_each(|(sum, value)| *sum += weight * value);
+            add(MiddlePart { image: &self.middle_images[corner.image], height_scale: corner.height_scale, place: turned, repeats, weight });
         }
-        (height * MIDDLE_RELIEF, data)
     }
 
     /// The images at the corners of a cell. Each point of the cell needs them, so the last cells are kept.

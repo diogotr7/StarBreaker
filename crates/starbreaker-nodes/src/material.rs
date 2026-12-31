@@ -29,6 +29,8 @@ const INSTANCE_GLOW: &str = "Instance Glow";
 const INSTANCE_GLOW_PROPERTY: &str = "starbreaker_instance_glow_rgb";
 /// The surface value that is not an input of the lighting group (`translucent.rs`).
 const TRANSLUCENCY: &str = "translucency";
+/// The other one: the share of the grass lighting.
+const GRASS: &str = "grass";
 /// The label of the lighting node of a [`compatibility_class`].
 const COMPATIBILITY_LABEL: &str = "Compatibility graph, not a translation";
 /// On an Image Texture node: its texture slot, and the control, the group and the two images of a pattern.
@@ -209,12 +211,18 @@ impl Library {
         if compatibility_class(graph).is_some() {
             body.builder.tree.node_mut(lighting).label = COMPATIBILITY_LABEL.into();
         }
-        let mut sheet = None;
+        let (mut sheet, mut blade) = (None, None);
         for (name, source) in &plan.outputs {
             if *name == TRANSLUCENCY {
                 let colour = body.builder.vector_math("MULTIPLY", 2, "Albedo x Translucency");
                 body.connect(self, *source, (colour, 1));
                 sheet = Some(colour);
+                continue;
+            }
+            if *name == GRASS {
+                let trace = body.builder.math("MULTIPLY", 2, "Trace x Grass");
+                body.connect(self, *source, (trace, 1));
+                blade = Some(trace);
                 continue;
             }
             // The group has one input for each surface value: `hair_tangent` is `Hair Tangent`.
@@ -223,6 +231,7 @@ impl Library {
             body.connect(self, *source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
         }
         let shader = sheet.map_or((lighting, 0), |colour| body.builder.light_through_sheet(lighting, colour));
+        let shader = blade.map_or(shader, |trace| body.builder.light_from_both_sides(shader, lighting, trace));
         self.surface_output(ptrs, &mut tree, shader, material.casts_no_shadow, material.cull_back);
         arrange(&mut tree);
         tree

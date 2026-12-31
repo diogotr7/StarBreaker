@@ -4023,8 +4023,8 @@ Without it, the package is the one of the chapter above. A body whose ground or 
 - The game stops drawing small plants and stones far from the camera. The package keeps them at every distance.
 - `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
   is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
-- **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says how
-  many objects there are, the largest width that fits, and the largest ground cover that fits in the area as it is. It never leaves out a part of the objects.
+- **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says
+  the largest width that fits, and the largest ground cover that fits in the area as it is, unless the large objects alone seem too many. The count stops at the limit, so it does not say how many objects there are. It never leaves out a part of the objects.
   `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
 
 **Package.** The models are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
@@ -4045,6 +4045,10 @@ haze. A copy of a model that you place by hand has none either.
 
 - Each material with haze has the Cycles setting `emission_sampling` `NONE`, as the ground. So an object that gives light itself is no lamp for Cycles.
 - The light through a leaf is a shader beside that surface. It has a second copy for the camera too (`Light Behind Air`), dimmed by the same air.
+- Grass (a graph with the output `grass`) is lit by its normal alone, as in the game: its material has a Translucent BSDF of weight 0.001, without which
+  Cycles gives a blade no light from behind its flat face, and the Cycles setting `use_bump_map_correction` off. No other material has that setting.
+- A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
+  `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
 - A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.
 
 **The record `objects`** (in `planet`; only with `--objects`)
