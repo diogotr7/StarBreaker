@@ -15,6 +15,7 @@
 mod color;
 mod relief;
 mod rock;
+mod scatter;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use rayon::prelude::*;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
+pub(in crate::planet) use scatter::ScatterSite;
 pub use settings::GroundV5Settings;
 
 use self::relief::{CellKey, Corner, Shape};

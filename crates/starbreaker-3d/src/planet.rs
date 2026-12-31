@@ -74,7 +74,7 @@ pub use far_colors::{ObjectPresets, far_colors, middle_colors};
 pub use ground::{Area, AreaCost, BodyGround, Ground, GroundColors, GroundSettings, GroundV5, GroundV5Settings, plan_area};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
-pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, plan_objects};
+pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
 pub use placed::{CoverLook, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, Season, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
