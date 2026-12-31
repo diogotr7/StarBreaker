@@ -73,6 +73,7 @@ mod planet_air;
 mod planet_air_inside;
 mod planet_clouds;
 mod planet_sea;
+mod planet_sky_light;
 mod planet_water;
 mod print;
 mod probe;

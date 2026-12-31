@@ -140,9 +140,7 @@ fn only_a_camera_in_the_air_sees_it() {
 #[test]
 fn the_shell_has_two_sides() {
     let (_, tree) = shell();
-    let end = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeOutputMaterial").unwrap();
-    let (mix, _) = tree.source((end, 0)).unwrap();
-    assert_eq!(tree.node_ref(mix).idname(), "ShaderNodeMixShader");
+    let mix = tree.nodes().iter().position(|node| node.label == "From Outside Or Inside").unwrap();
     let (side, output) = tree.source((mix, 0)).unwrap();
     assert_eq!(tree.node_ref(side).outputs().nth(output).unwrap().name, "Backfacing");
     let labels = [1, 2].map(|input| {

@@ -14,7 +14,8 @@
 //! body. Its vertices have the colours of the ground at three distances from the camera ([`GROUND_COLOR`], [`GroundFades`]) and, for
 //! a sea, its height ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
 //! The camera can be inside the air there ([`GroundAir::inside`]): then the air in front of the ground is a part of its
-//! material, because nothing else is between the two.
+//! material, because nothing else is between the two. In Cycles the shell of the air gives the ground its sky and dims its sun then, as
+//! for all that stands on it ([`crate::planet_sky_light`]), so the material has an output for Cycles without the two.
 //!
 //! A gas giant ([`Ground::Gas`]) has no climate: the green value of its cloud map is a place on the
 //! first row of its tint gradient, and the colour there is the colour of the body.
@@ -28,7 +29,8 @@ use crate::builder::{Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet_air::GroundAir;
-use crate::planet_sea::{Sea, SeaLook};
+use crate::planet_sea::{Sea, SeaLook, SeaPlace};
+use crate::planet_water::Water;
 use crate::surface::TextureFile;
 
 const SURFACE_GROUP: &str = "SB To Principled Standard";
@@ -78,6 +80,18 @@ pub enum Ground<'a> {
         /// The gradient from left to right, with linear texels. Only its first row counts.
         tint: &'a str,
     },
+}
+
+/// What the ground is, with no light yet.
+struct GroundLook<'a> {
+    smoothness: Operand,
+    reflectance: Operand,
+    water: Option<(SeaPlace, Water)>,
+    /// The address of [`Builder::up_from`].
+    body: u64,
+    air: &'a GroundAir<'a>,
+    /// The light of the air in front.
+    haze: Option<SocketRef>,
 }
 
 impl Library {
@@ -133,39 +147,49 @@ impl Library {
         });
         let light = self.air_on_ground(&mut builder, &surface.air, albedo);
 
-        let lighting = self.fixed_node(&mut builder, SURFACE_GROUP, "");
-        let geometry = builder.add("ShaderNodeNewGeometry");
-        let normal = builder.output(geometry, "Normal");
-        let input = |builder: &Builder, name: &str| {
-            let index = builder.tree.node_ref(lighting).inputs().position(|socket| socket.name == name);
-            (lighting, index.unwrap_or_else(|| panic!("{SURFACE_GROUP} has no input {name}")))
+        let water = match sea {
+            Some((place, SeaLook::Water(water))) => Some((place, water)),
+            _ => None,
         };
-        for (name, from) in [("Albedo", light.sunlit), ("Normal", normal), ("Emission", light.sky)] {
-            let to = input(&builder, name);
-            builder.link(from, to);
-        }
-        for (name, value) in [("Smoothness", smoothness), ("Reflectance", reflectance), ("Alpha", 1.0.into())] {
-            let to = input(&builder, name);
-            builder.connect(value, to);
-        }
-        let mut shader = match sea {
-            Some((place, SeaLook::Water(water))) => {
-                let sun = in_front.as_ref().map_or(light.sun, |seen| builder.vector("MULTIPLY", &[light.sun.into(), seen.through.into()], "Sun Through Both"));
-                builder.water_on_ground((lighting, 0), body, place, &water, &surface.air, sun)
-            }
-            _ => (lighting, 0),
+        let look = GroundLook { smoothness, reflectance, water, body, air: &surface.air, haze: in_front.as_ref().map(|seen| seen.light) };
+        let sun = match &in_front {
+            Some(seen) if water.is_some() => builder.vector("MULTIPLY", &[light.sun.into(), seen.through.into()], "Sun Through Both"),
+            _ => light.sun,
         };
+        let shader = self.lit_ground(&mut builder, &look, light.sunlit, light.sky.into(), sun);
         if let Some(seen) = &in_front {
-            let haze = builder.glow(seen.light);
-            let sum = builder.labelled("ShaderNodeAddShader", "Ground And Air");
-            builder.link(shader, (sum, 0));
-            builder.link(haze, (sum, 1));
-            shader = (sum, 0);
+            let in_cycles = self.lit_ground(&mut builder, &look, albedo, [0.0; 3].into(), seen.through);
+            self.cycles_output(&mut builder, in_cycles);
         }
         self.surface_output(ptrs, &mut tree, shader, false, false);
         arrange(&mut tree);
         self.mark_used(&tree);
         tree
+    }
+
+    /// The shader of the ground. `sky` is the light that it gives back by itself, and `sun` the part of the sunlight that comes
+    /// to the water and from there to the viewer. `albedo` has that part already.
+    fn lit_ground(&mut self, builder: &mut Builder, look: &GroundLook, albedo: SocketRef, sky: Operand, sun: SocketRef) -> SocketRef {
+        let lighting = self.fixed_node(builder, SURFACE_GROUP, "");
+        let geometry = builder.add("ShaderNodeNewGeometry");
+        let normal = builder.output(geometry, "Normal");
+        for (name, value) in [
+            ("Albedo", albedo.into()), ("Normal", normal.into()), ("Emission", sky), ("Smoothness", look.smoothness), ("Reflectance", look.reflectance),
+            ("Alpha", 1.0.into()),
+        ] {
+            let index = builder.tree.node_ref(lighting).inputs().position(|socket| socket.name == name);
+            builder.connect(value, (lighting, index.unwrap_or_else(|| panic!("{SURFACE_GROUP} has no input {name}"))));
+        }
+        let ground = match &look.water {
+            Some((place, water)) => builder.water_on_ground((lighting, 0), look.body, *place, water, look.air, sun),
+            None => (lighting, 0),
+        };
+        let Some(haze) = look.haze else { return ground };
+        let haze = builder.glow(haze);
+        let sum = builder.labelled("ShaderNodeAddShader", "Ground And Air");
+        builder.link(ground, (sum, 0));
+        builder.link(haze, (sum, 1));
+        (sum, 0)
     }
 
     fn rock_color(&mut self, builder: &mut Builder, uv: SocketRef, climate: &str, colors: [&str; 2]) -> SocketRef {
