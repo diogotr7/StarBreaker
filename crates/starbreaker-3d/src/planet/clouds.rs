@@ -234,12 +234,12 @@ impl CloudRule<'_> {
             .map(|(noise, tiles, volume)| (length * f64::from(tiles) * volume.width() as f64).log2() + f64::from(noise.level_bias))
     }
 
-    /// The length `kilometres` of a body with this radius in metres, on the planet of the game.
+    /// The length `kilometres` of a body whose ground of the air has this radius in metres, on the planet of the game.
     pub(super) fn game_length(kilometres: f32, radius: f64) -> f64 {
         GAME_RADIUS * f64::from(kilometres) * 1000.0 / radius
     }
 
-    /// The bottom and the top of the layer on a body with this radius in metres.
+    /// The bottom and the top of the layer for a ground of the air with this radius in metres.
     pub(super) fn layer(clouds: &VolumeClouds, radius: f64) -> [f64; 2] {
         clouds.heights.map(|height| GAME_RADIUS + Self::game_length(height, radius))
     }

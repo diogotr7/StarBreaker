@@ -1,5 +1,6 @@
 //! The air of a planet or moon, seen from outside it: [`Library::air_tree`] is the material of a
-//! shell around the body, [`Builder::air_on_ground`] the part of the air in the material of the body.
+//! shell around the body, [`Library::air_on_ground`] the part of the air in the material of the body. A camera inside
+//! the air: [`crate::planet_air_inside`].
 //!
 //! The exporter works out the light of the air (`starbreaker-3d`, `planet/air.rs` has the rule) and
 //! writes it to three images. [`AirLayout`] says what each texel is; the nodes here go the other way,
@@ -27,6 +28,7 @@ use crate::builder::{Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet::LINEAR;
+use crate::planet_air_inside::AirInside;
 use crate::surface::TextureFile;
 
 /// The size of the images: chosen, not game data. A read between the texels is then within 2 % of
@@ -122,7 +124,7 @@ fn height_at(place: f64) -> f64 {
     place * place.abs()
 }
 
-fn side_of(cosine: f64) -> f64 {
+pub(crate) fn side_of(cosine: f64) -> f64 {
     (1.0 - cosine * cosine).max(0.0).sqrt()
 }
 
@@ -151,8 +153,10 @@ pub struct GroundAir<'a> {
     pub shell: u64,
     pub sun: [f64; 3],
     /// The addresses of three empties that turn as the shell does. They stand on +X, +Y and +Z of the body, all at the
-    /// same distance. Only a sea of water reads them: 0 for a body with none.
+    /// same distance. Only a sea of water and `inside` read them: 0 for a body with none.
     pub sun_axes: [u64; 3],
+    /// The air between the ground and a camera inside it. `None`: the ground is only for a camera outside.
+    pub inside: Option<AirInside<'a>>,
 }
 
 /// The light on the ground.
@@ -166,25 +170,30 @@ pub(crate) struct GroundLight {
 }
 
 impl Library {
-    /// The material of the shell: the light of the air over what is behind it. It is for a camera
-    /// outside the air: the inner side of the shell shows nothing.
-    pub fn air_tree(&mut self, ptrs: &mut PtrAlloc, shell: &AirShell) -> NodeTree {
+    /// The material of the shell: the light of the air over what is behind it. The inner side shows the sky of `inside`, or
+    /// nothing without that.
+    pub fn air_tree(&mut self, ptrs: &mut PtrAlloc, shell: &AirShell, inside: Option<&AirInside>) -> NodeTree {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let layout = AirLayout::new(shell.top);
         let line = builder.sight_line(shell.ground_radius);
         let place = builder.sight_place(&line, None, &layout);
-        let AirSeen { through, light } = self.air_seen(&mut builder, shell, &place);
-
-        let emission = builder.add("ShaderNodeEmission");
-        builder.link(light, (emission, 0));
-        builder.set_input((emission, 1), Constant::Float(1.0));
-        let transparent = builder.add("ShaderNodeBsdfTransparent");
-        builder.link(through, (transparent, 0));
-        let sum = builder.add("ShaderNodeAddShader");
-        builder.link((emission, 0), (sum, 0));
-        builder.link((transparent, 0), (sum, 1));
-        self.surface_output(ptrs, &mut tree, (sum, 0), false, true);
+        let seen = self.air_seen(&mut builder, shell, &place);
+        let mut shader = builder.shows_air(&seen);
+        if let Some(inside) = inside {
+            let coordinates = builder.add("ShaderNodeTexCoord");
+            let position = builder.output(coordinates, "Object");
+            let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into());
+            let sky = builder.shows_air(&seen);
+            let geometry = builder.add("ShaderNodeNewGeometry");
+            let is_back = builder.output(geometry, "Backfacing");
+            let mix = builder.labelled("ShaderNodeMixShader", "From Outside Or Inside");
+            builder.link(is_back, (mix, 0));
+            builder.link(shader, (mix, 1));
+            builder.link(sky, (mix, 2));
+            shader = (mix, 0);
+        }
+        self.surface_output(ptrs, &mut tree, shader, false, inside.is_none());
         arrange(&mut tree);
         self.mark_used(&tree);
         tree
@@ -230,7 +239,7 @@ impl Library {
         GroundLight { sun, sunlit, sky }
     }
 
-    fn air_image(&mut self, builder: &mut Builder, path: &str, at: SocketRef, label: &str) -> SocketRef {
+    pub(crate) fn air_image(&mut self, builder: &mut Builder, path: &str, at: SocketRef, label: &str) -> SocketRef {
         let file = TextureFile { path: path.to_string(), color_space: LINEAR };
         let node = self.texture_node(builder, &file, ImageKind::Stored);
         builder.tree.node_mut(node).label = label.to_string().into();
@@ -275,6 +284,25 @@ pub(crate) struct SightPlace {
 }
 
 impl Builder<'_> {
+    /// A shader with the light of the air over what is behind it.
+    fn shows_air(&mut self, seen: &AirSeen) -> SocketRef {
+        let emission = self.glow(seen.light);
+        let transparent = self.add("ShaderNodeBsdfTransparent");
+        self.link(seen.through, (transparent, 0));
+        let sum = self.add("ShaderNodeAddShader");
+        self.link(emission, (sum, 0));
+        self.link((transparent, 0), (sum, 1));
+        (sum, 0)
+    }
+
+    /// A shader that gives this light.
+    pub(crate) fn glow(&mut self, light: SocketRef) -> SocketRef {
+        let emission = self.add("ShaderNodeEmission");
+        self.link(light, (emission, 0));
+        self.set_input((emission, 1), Constant::Float(1.0));
+        (emission, 0)
+    }
+
     /// `radius` is that of the sphere, in units of the mesh.
     pub(crate) fn sight_line(&mut self, radius: f64) -> SightLine {
         let coordinates = self.add("ShaderNodeTexCoord");
@@ -371,7 +399,7 @@ impl Builder<'_> {
     }
 
     /// The other way round of [`height_at`].
-    fn sun_place(&mut self, sun_height: SocketRef) -> SocketRef {
+    pub(crate) fn sun_place(&mut self, sun_height: SocketRef) -> SocketRef {
         let size = self.number("ABSOLUTE", &[sun_height.into()], "");
         let root = self.number("SQRT", &[size.into()], "");
         let sign = self.number("SIGN", &[sun_height.into()], "");
@@ -380,7 +408,7 @@ impl Builder<'_> {
     }
 
     /// From 0 to 1 between the centres of the first and the last of `texels`, in an image of `width`.
-    fn texel_center(&mut self, place: Operand, texels: usize, width: usize, label: &str) -> SocketRef {
+    pub(crate) fn texel_center(&mut self, place: Operand, texels: usize, width: usize, label: &str) -> SocketRef {
         self.number("MULTIPLY_ADD", &[place, ((texels - 1) as f64 / width as f64).into(), (0.5 / width as f64).into()], label)
     }
 
@@ -393,7 +421,7 @@ impl Builder<'_> {
     }
 
     /// The Rayleigh phase and that of Cornette and Shanks, as in `planet/air.rs`.
-    fn phases(&mut self, to_sun: SocketRef, g: f64) -> [SocketRef; 2] {
+    pub(crate) fn phases(&mut self, to_sun: SocketRef, g: f64) -> [SocketRef; 2] {
         let square = self.number("MULTIPLY_ADD", &[to_sun.into(), to_sun.into(), 1.0.into()], "");
         let rayleigh = self.number("MULTIPLY", &[square.into(), (3.0 / (16.0 * PI)).into()], "Rayleigh Phase");
         let forward = self.number("MULTIPLY_ADD", &[to_sun.into(), (-2.0 * g).into(), (1.0 + g * g).into()], "");

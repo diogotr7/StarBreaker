@@ -1,11 +1,11 @@
 //! The air of a body as three linear float EXR files: [`AirImages::of`]. [`AirImages::over_clouds`] has only the air over
-//! the clouds, as if they were the ground.
+//! the clouds, as if they were the ground. [`image_inside`] is the one image that a camera inside the air needs.
 //!
-//! Where each number goes comes from [`AirLayout`], which the nodes that read the images share.
+//! Where each number goes comes from [`AirLayout`] and [`AirInsideLayout`], which the nodes that read the images share.
 
 use glam::DVec3;
 use rayon::prelude::*;
-use starbreaker_nodes::AirLayout;
+use starbreaker_nodes::{AirInsideLayout, AirLayout};
 
 use super::air::Air;
 use crate::decomposed::rgb_to_exr;
@@ -20,9 +20,10 @@ pub(super) struct AirImages {
 }
 
 impl AirImages {
-    /// `None`: a file could not be written.
-    pub(super) fn of(air: &Air) -> Option<Self> {
-        Self::down_to(air, 1.0, |sun_height| [air.sun_light(sun_height), air.sky_light(sun_height)])
+    /// `ground`: the distance from the centre to the ground that you see, which has the light. `None`: a file could not be
+    /// written.
+    pub(super) fn of(air: &Air, ground: f64) -> Option<Self> {
+        Self::down_to(air, ground, |sun_height| [air.sun_through(ground, sun_height), air.sky_light(ground, sun_height)])
     }
 
     /// For clouds at the distance `radius` from the centre. The light image has [`Air::cloud_light`] in its two lower bands.
@@ -35,6 +36,17 @@ impl AirImages {
         let light = light(air, floor, on_floor);
         Some(Self { rayleigh: exr(AirLayout::VIEW_SIZE, &rayleigh)?, mie: exr(AirLayout::VIEW_SIZE, &mie)?, light: exr(AirLayout::LIGHT_SIZE, &light)? })
     }
+}
+
+/// The light at each height of the air: [`AirInsideLayout::SIZE`]. `None`: the file could not be written.
+pub(super) fn image_inside(air: &Air) -> Option<Vec<u8>> {
+    let layout = AirInsideLayout::new(air.top);
+    let [columns, lines] = AirInsideLayout::SIZE;
+    let texel = |index: usize| {
+        let (light, radius, sun_height) = layout.place([index % columns, index / columns]);
+        air.light_inside(light, radius, sun_height).as_vec3().to_array()
+    };
+    exr(AirInsideLayout::SIZE, (0..columns * lines).map(texel).collect::<Vec<_>>().as_flattened())
 }
 
 fn views(air: &Air, floor: f64) -> [Vec<f32>; 2] {

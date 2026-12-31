@@ -168,7 +168,7 @@ impl Builder<'_> {
     }
 
     /// `exp(-depth)`.
-    fn lets_through(&mut self, depth: SocketRef, label: &str) -> SocketRef {
+    pub(crate) fn lets_through(&mut self, depth: SocketRef, label: &str) -> SocketRef {
         let minus = self.scaled(depth.into(), (-1.0).into(), "");
         self.vector("POWER", &[[E; 3].into(), minus.into()], label)
     }

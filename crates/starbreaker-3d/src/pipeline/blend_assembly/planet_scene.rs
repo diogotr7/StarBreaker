@@ -2,7 +2,7 @@
 //!
 //! It has the body (a smooth sphere around the origin), the camera and the sky of the star system as
 //! the world. A planet has its air too (a shell around it that turns with the sun) and one sun lamp, and a
-//! sea of water has three empties that turn with the sun;
+//! sea of water or an area has three empties that turn with the sun;
 //! a star has neither, its surface gives light. The clouds of a planet are in a collection of their own (`planet_clouds.rs`),
 //! and so is the air under them. Placed rocks, trees and plants: `placed_objects.rs`. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
 //! are those of the star system; the body object has the rotation of the body.
@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirShell, Camera, Ground, GroundAir, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, Camera, Ground, GroundAir, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::placed_objects::{PlacedScene, LEAF_DEPTH};
@@ -86,6 +86,8 @@ pub(crate) struct AreaScene<'a> {
     pub ground: &'a MeshData,
     /// The sphere of the body without that part, around its centre.
     pub rest: &'a MeshData,
+    /// For a camera near the ground. The path of its image is relative to the export root.
+    pub air: AirInside<'a>,
 }
 
 /// The content of the scene. Lengths are in metres, image paths are relative to the export root.
@@ -197,16 +199,20 @@ impl PlanetScene<'_> {
         if planet.clouds.is_none() {
             objects.push(shell);
         }
-        // The water finds the direction of the sun with these: see `starbreaker_nodes`, `planet_water.rs`.
+        // The water, and the air in front of the ground of an area, find the direction of the sun with these: see
+        // `starbreaker_nodes`, `planet_water.rs`.
         let sun_axes = match planet.sea {
             Some(Sea { look: SeaLook::Water(_), .. }) => self.write_sun_axes(self.body, objects[0], lamp, ptrs, blocks),
+            _ if self.area.is_some() => self.write_sun_axes(self.body, objects[0], lamp, ptrs, blocks),
             _ => [0; 3],
         };
         objects.extend(sun_axes.into_iter().filter(|axis| *axis != 0));
 
         let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
         let sunlight = sun.color.map(|channel| channel * sun.strength);
-        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes });
+        let light_inside = self.area.map(|area| self.from_package(area.air.light));
+        let inside = self.area.zip(light_inside.as_deref()).map(|(area, light)| AirInside { light, ..area.air });
+        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes, inside });
         let height = planet.sea.map(|sea| self.from_package(sea.height));
         let snow_share = planet.sea.and_then(|sea| match sea.look {
             SeaLook::Ice(ice) => Some(self.from_package(ice.snow_share)),
@@ -248,7 +254,7 @@ impl PlanetScene<'_> {
         let tree = library.air_tree(ptrs, &AirShell {
             rayleigh: &rayleigh, mie: &mie, light: &air_light, ground_radius: units(self.radius).into(), top: air.top, mie_g: air.mie_g,
             sun: sunlight,
-        });
+        }, inside.as_ref());
         let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
         material.hide_from_light_samples(ptrs);
         material.write(blocks, &air_name, air_material_ptr)?;
@@ -338,7 +344,7 @@ impl PlanetScene<'_> {
 mod tests {
     use super::*;
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::{SeaPart, Water};
+    use starbreaker_nodes::{AirPart, SeaPart, Water};
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -479,23 +485,27 @@ mod tests {
             vertices: vec![[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]], corners: vec![0, 1, 2], offsets: vec![0, 3], layers: Vec::new(),
         };
         let (ground, rest) = (one_face(0.5), one_face(-295.0));
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest };
+        let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+        let air = AirInside {
+            light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
+        };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.
         assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 1);
-        has_images(&on_ground, &["climate.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        has_images(&on_ground, &["climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
-        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Area", "Camera"]);
+        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);
         let place = |object: usize, field: &str| [0, 4, 8].map(|at| f32_at(objects[object].data, layout("Object").offset(field) + at));
-        assert_eq!([place(0, "loc"), place(3, "loc")], [[0.0, 0.0, -295.5], [0.0; 3]]);
-        assert_eq!([place(0, "rot"), place(3, "rot")], [[0.0, 0.0, 1.5]; 2]);
+        assert_eq!([place(0, "loc"), place(6, "loc")], [[0.0, 0.0, -295.5], [0.0; 3]]);
+        assert_eq!([place(0, "rot"), place(6, "rot")], [[0.0, 0.0, 1.5]; 2]);
         let points = |object: usize| {
             let mesh = file_mesh(&on_ground, ptr_at(objects[object].data, layout("Object").offset("data")));
             mesh.mesh.arrays.positions
         };
-        assert_eq!([points(0), points(3)], [rest.vertices.clone(), ground.vertices.clone()]);
+        assert_eq!([points(0), points(6)], [rest.vertices.clone(), ground.vertices.clone()]);
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

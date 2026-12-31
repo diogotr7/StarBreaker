@@ -246,6 +246,8 @@ pub(super) fn volume_clouds() -> Value {
 fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     let mut json = body_json();
     let planet = read(&json).unwrap();
+    // The sea is off, and its level is still the ground of the air.
+    assert_eq!(planet.air_radius(), f64::from(planet.radius) - 3.0);
     assert_eq!((planet.ocean, planet.cloud_layer, planet.volume_clouds), (None, None, None));
 
     let data = &mut json["data"];
@@ -255,8 +257,9 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     data["cloudParams"]["Textures"]["globalCloudsMap"] = "textures/moon/clouds.tif".into();
     data["volCloudParams"] = volume_clouds();
     let planet = read(&json).unwrap();
+    assert_eq!(planet.ocean_offset, -3.0);
     let ocean = planet.ocean.unwrap();
-    assert_eq!((ocean.material.as_str(), ocean.frozen, ocean.radius_offset), (r"Data\Textures\Moon\sea.mtl", true, -3.0));
+    assert_eq!((ocean.material.as_str(), ocean.frozen), (r"Data\Textures\Moon\sea.mtl", true));
     let layer = planet.cloud_layer.unwrap();
     assert_eq!((layer.map.as_deref(), layer.height, layer.u_slide_speed), (Some(r"Data\Textures\Moon\clouds.dds"), 4.0, 0.0001));
     let clouds = planet.volume_clouds.unwrap();

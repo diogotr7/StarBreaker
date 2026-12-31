@@ -13,7 +13,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::Area;
 use super::air::Air;
-use super::air_images::AirImages;
+use super::air_images::{AirImages, image_inside};
 use super::area_export::{AreaGround, area_package, euler};
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
@@ -24,7 +24,7 @@ use super::{ColorMip, Planet, far_colors, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::DecomposedExport;
-use crate::pipeline::blend_assembly::{AreaScene, BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, area_object};
+use crate::pipeline::blend_assembly::{AreaScene, BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, area_object, units};
 use crate::skybox::export_world;
 
 /// How far from the centre the sun lamp stands, in radii. A sun lamp lights the same from each
@@ -71,13 +71,23 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
     let level = sea.as_ref().map(|sea| sea.sea.level);
     let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
-    let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
-    let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
+    let air = Air::new(&planet.atmosphere, planet.air_radius()).map_err(|reason| planet_error(&planet.container, reason))?;
+    let no_air = || planet_error(&planet.container, "the air could not be written as EXR");
+    // The ground that you see, in radii of the ground of the air.
+    let ground = radius / planet.air_radius();
+    let air_images = AirImages::of(&air, ground).ok_or_else(no_air)?;
     let clouds = CloudImages::export(p4k, planet, &air, &mut files)?;
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
-    let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top, mie_g: air.mie_g };
+    // Only the camera of an area can be inside the air.
+    let light_inside = area.as_ref().map(|_| {
+        let image = image_inside(&air).ok_or_else(no_air)?;
+        Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, ".air_inside.exr"), image))
+    }).transpose()?;
+    let sunlight = DVec3::from_array(sky.sun.color) * sky.sun.lamp_strength();
+    let inside = light_inside.as_deref().map(|light| air.inside(light, units(planet.air_radius()).into(), sunlight));
+    let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
     // The scene of an area has the sun and the body in its own axes.
@@ -92,8 +102,8 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
         body: &planet.id,
         radius,
         body_rotation: body.rotation,
-        area: area.as_ref().map(|(_, area)| AreaScene {
-            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest,
+        area: area.as_ref().zip(inside).map(|((_, area), air)| AreaScene {
+            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, air,
         }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),
@@ -125,6 +135,7 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
     }
     if let Some((_, area)) = &area {
         record["area"] = area.record(&area_object(&planet.id));
+        record["air"]["inside"] = light_inside.as_deref().into();
     }
     insert_package(&mut files, package, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
@@ -356,6 +367,7 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, image
         "axes": { "north": [0.0, 0.0, 1.0], "map_center": [-1.0, 0.0, 0.0], "map_right": [0.0, -1.0, 0.0] },
         "surface": surface,
         "air": {
+            "ground_radius": planet.air_radius(),
             "top_radius": air.top * f64::from(planet.radius),
             "mie_g": air.mie_g,
             "rayleigh": air.rayleigh,

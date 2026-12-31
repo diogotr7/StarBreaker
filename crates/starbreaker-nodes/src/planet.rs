@@ -13,6 +13,8 @@
 //! The ground of an area ([`Library::area_tree`]) is a mesh with relief around the area, not around the centre of the
 //! body. Its vertices have the colour of the ground from close by ([`GROUND_COLOR`]) and, for a sea, its height
 //! ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
+//! The camera can be inside the air there ([`GroundAir::inside`]): then the air in front of the ground is a part of its
+//! material, because nothing else is between the two.
 //!
 //! A gas giant ([`Ground::Gas`]) has no climate: the green value of its cloud map is a place on the
 //! first row of its tint gradient, and the colour there is the colour of the body.
@@ -102,7 +104,21 @@ impl Library {
             Some((place, SeaLook::Ice(ice))) => Some(self.ice_on_ground(&mut builder, uv, place.is_sea, &ice, albedo, surface.reflectance)),
             _ => None,
         };
-        let albedo = ice.as_ref().map_or(albedo, |ice| ice.albedo);
+        let mut albedo = ice.as_ref().map_or(albedo, |ice| ice.albedo);
+        let (mut reflectance, smoothness) = match &ice {
+            Some(ice) => (Operand::from(ice.reflectance), Operand::from(ice.smoothness)),
+            None => (surface.reflectance.into(), 0.0.into()),
+        };
+        // What the air in front does not let through is taken from all that the ground gives back.
+        let in_front = surface.air.inside.as_ref().map(|inside| {
+            let position = builder.position_from(body);
+            let sight = builder.sight();
+            let sun = builder.way_to_sun(surface.air.shell, surface.air.sun_axes);
+            let seen = self.air_in_front(&mut builder, inside, position, sight, sun.into());
+            albedo = builder.vector("MULTIPLY", &[albedo.into(), seen.through.into()], "Albedo Through Air");
+            reflectance = builder.vector("MULTIPLY", &[reflectance, seen.through.into()], "").into();
+            seen
+        });
         let light = self.air_on_ground(&mut builder, &surface.air, albedo);
 
         let lighting = self.fixed_node(&mut builder, SURFACE_GROUP, "");
@@ -116,18 +132,24 @@ impl Library {
             let to = input(&builder, name);
             builder.link(from, to);
         }
-        let (smoothness, reflectance) = match ice {
-            Some(ice) => (Operand::from(ice.smoothness), Operand::from(ice.reflectance)),
-            None => (0.0.into(), surface.reflectance.into()),
-        };
         for (name, value) in [("Smoothness", smoothness), ("Reflectance", reflectance), ("Alpha", 1.0.into())] {
             let to = input(&builder, name);
             builder.connect(value, to);
         }
-        let shader = match sea {
-            Some((place, SeaLook::Water(water))) => builder.water_on_ground((lighting, 0), body, place, &water, &surface.air, light.sun),
+        let mut shader = match sea {
+            Some((place, SeaLook::Water(water))) => {
+                let sun = in_front.as_ref().map_or(light.sun, |seen| builder.vector("MULTIPLY", &[light.sun.into(), seen.through.into()], "Sun Through Both"));
+                builder.water_on_ground((lighting, 0), body, place, &water, &surface.air, sun)
+            }
             _ => (lighting, 0),
         };
+        if let Some(seen) = &in_front {
+            let haze = builder.glow(seen.light);
+            let sum = builder.labelled("ShaderNodeAddShader", "Ground And Air");
+            builder.link(shader, (sum, 0));
+            builder.link(haze, (sum, 1));
+            shader = (sum, 0);
+        }
         self.surface_output(ptrs, &mut tree, shader, false, false);
         arrange(&mut tree);
         self.mark_used(&tree);
@@ -184,10 +206,15 @@ impl Builder<'_> {
 
     /// The direction from the centre of the object at the address `body`, in its axes. 0 is the object that has the material.
     pub(crate) fn up_from(&mut self, body: u64) -> SocketRef {
+        let position = self.position_from(body);
+        self.vector("NORMALIZE", &[position.into()], "Up")
+    }
+
+    /// The point from the centre of that object, in its axes and units.
+    fn position_from(&mut self, body: u64) -> SocketRef {
         let coordinates = self.add("ShaderNodeTexCoord");
         self.tree.node_mut(coordinates).id_ptr = body;
-        let position = self.output(coordinates, "Object");
-        self.vector("NORMALIZE", &[position.into()], "Up")
+        self.output(coordinates, "Object")
     }
 
     /// Where the direction `up` from the centre goes: its x and y, and its latitude in radians.

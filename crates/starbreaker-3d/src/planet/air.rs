@@ -3,9 +3,10 @@
 //! The game has a table of the light that is scattered many times and adds the light that is
 //! scattered one time along each view ray (the `PlanetAtmospherics` shaders, WOR-4664):
 //!
-//! - Each body is a planet with a ground radius of [`GAME_RADIUS`]. The heights in the data are
-//!   scaled with the radius of the body, the coefficients are not. So the air of a body does not
-//!   change when all its lengths change by one factor.
+//! - Each body is a planet with a ground radius of [`GAME_RADIUS`]. That ground is the one of the air
+//!   ([`Planet::air_radius`](super::Planet::air_radius)), which can be under the ground that you see. The
+//!   heights in the data start there and are scaled with its radius, the coefficients are not. So the air
+//!   of a body does not change when all its lengths change by one factor.
 //! - The density of the Rayleigh and the Mie part is `exp(-height / scale)`. The absorption is a soft
 //!   layer, `exp(-6 |x|^2.5)` with `x` = -1 to 1 through its thickness.
 //! - The light to the viewer is the sum over the ray of
@@ -16,13 +17,15 @@
 //!   and `part` is how much of a light that is 1 everywhere the air scatters to that point.
 //! - The ground has the light of the sun through the air and the light of the sky.
 //!
-//! [`Air::eye`], [`Air::sun_light`] and [`Air::sky_light`] are for a sun of 1 W/m2 in front of the
-//! air. Lengths in this file are in ground radii, and a light is linear RGB.
+//! [`Air::eye`], [`Air::sun_through`] and [`Air::sky_light`] are for a sun of 1 W/m2 in front of the
+//! air. [`Air::inside`] and [`Air::light_inside`] are what the nodes need to do the sum from a camera inside it.
+//! Lengths in this file are in radii of the ground of the air, and a light is linear RGB.
 
 use std::f64::consts::PI;
 
 use glam::DVec3;
 use rayon::prelude::*;
+use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside};
 
 use super::Atmosphere;
 
@@ -111,7 +114,7 @@ pub(super) struct Eye {
 }
 
 impl Air {
-    /// The air of a body with this radius in metres. The error says which value has no meaning.
+    /// The air whose ground has this radius in metres. The error says which value has no meaning.
     pub(super) fn new(atmosphere: &Atmosphere, radius: f64) -> Result<Self, String> {
         let Atmosphere { rayleigh, mie, absorption, .. } = atmosphere;
         for (name, value) in [("AtmoHeight", atmosphere.height), ("Rayleigh.HeightScale", rayleigh.height_scale), ("Mie.HeightScale", mie.height_scale)] {
@@ -150,7 +153,7 @@ impl Air {
         Ok(air)
     }
 
-    /// The light of the air to a viewer outside it, down to the distance `floor` from the centre: 1 is the ground.
+    /// The light of the air to a viewer outside it, down to the distance `floor` from the centre: 1 is the ground of the air.
     /// `nearest`: the distance of the line of sight from the centre. The other two are at the floor that it hits, or
     /// else at the nearest point: `sun_height` is the cosine between up and the sun, and `to_sun` between the sight and the sun.
     pub(super) fn eye(&self, floor: f64, nearest: f64, hits_floor: bool, sun_height: f64, to_sun: f64) -> Eye {
@@ -170,19 +173,43 @@ impl Air {
         [self.sun_through(radius, sun_height), self.many_at(radius, sun_height)]
     }
 
-    /// The part of the sun that comes to the ground.
-    pub(super) fn sun_light(&self, sun_height: f64) -> DVec3 {
-        self.sun_through(1.0, sun_height)
+    /// The air for the nodes of a camera inside it. `light` is the image of [`Air::light_inside`], `ground_radius` is that of the
+    /// ground of the air in the unit of the mesh, and `sun` is the light of the lamp.
+    pub(super) fn inside<'a>(&self, light: &'a str, ground_radius: f64, sun: DVec3) -> AirInside<'a> {
+        let Self { rayleigh, mie, absorption, .. } = self;
+        AirInside {
+            light,
+            ground_radius,
+            top: self.top,
+            rayleigh: AirPart { scale: rayleigh.scale, scatter: rayleigh.scatter.into(), extinction: rayleigh.scatter.into() },
+            mie: AirPart { scale: mie.scale, scatter: mie.scatter.into(), extinction: (mie.scatter / MIE_ALBEDO).into() },
+            mie_g: self.mie_g,
+            mie_ramp: self.mie_ramp,
+            // A layer with no thickness absorbs nothing.
+            layer: (absorption.half_thickness > 0.0).then(|| AirLayer {
+                height: absorption.height, half_thickness: absorption.half_thickness, extinction: absorption.absorb.into(),
+            }),
+            sun: (self.tint * sun).into(),
+        }
     }
 
-    /// The light of the sky on flat ground, in W/m2.
-    pub(super) fn sky_light(&self, sun_height: f64) -> DVec3 {
+    /// The light at a point of the air that each part of it scatters.
+    pub(super) fn light_inside(&self, light: LightInside, radius: f64, sun_height: f64) -> DVec3 {
+        match light {
+            LightInside::Rayleigh => self.sun_through(radius, sun_height) + self.night * self.sun_through(radius, -sun_height),
+            LightInside::Mie => self.sun_through(radius, sun_height),
+            LightInside::Many => self.many_at(radius, sun_height),
+        }
+    }
+
+    /// The light of the sky on flat ground at the distance `radius` from the centre, in W/m2.
+    pub(super) fn sky_light(&self, radius: f64, sun_height: f64) -> DVec3 {
         let side = side_of(sun_height);
         let light: DVec3 = (0..DIRECTIONS)
             .map(|index| {
                 // More directions near the zenith: their number has the cosine in it.
                 let up = (1.0 - (index as f64 + 0.5) / DIRECTIONS as f64).sqrt();
-                let ray = self.ray(1.0, up, sun_height, up * sun_height + side_of(up) * side * turn(index).cos());
+                let ray = self.ray(radius, up, sun_height, up * sun_height + side_of(up) * side * turn(index).cos());
                 let sums = self.sums(&ray, self.ramp(ray.length));
                 (sums.rayleigh + sums.night) * rayleigh_phase(ray.to_sun) + sums.mie * mie_phase(self.mie_g, ray.to_sun) + sums.many
             })
@@ -283,7 +310,7 @@ impl Air {
     }
 
     /// The part of the sun that comes to a point, 0 behind the ground.
-    fn sun_through(&self, radius: f64, sun_height: f64) -> DVec3 {
+    pub(super) fn sun_through(&self, radius: f64, sun_height: f64) -> DVec3 {
         if is_below_horizon(radius, sun_height) {
             return DVec3::ZERO;
         }
