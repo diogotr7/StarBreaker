@@ -3927,7 +3927,7 @@ moves, turns its lens or has an animation. The points have no distance in them. 
   the kinds has its own modifier, so its own switch.
 - **Rule** (WOR-4923). Level n starts at `from[n] × size × zoom` metres, with zoom = 1 / tan(half of the vertical angle of view). An object has the last level
   that has started. `from[n]` = the number of the game's file (chunk `LODDistance` of the full model) × the ratio of the preset
-  (`nLodRatio`, tech `V5`: `LODRatio`) / 100 × `w_Scattering_LODRatioScale` (tech `V5` only) × 1080 / (2 × `e_LodFaceAreaTargetSize`). The two settings are those of
+  (`nLodRatio`, tech `V5`: `LODRatio`) / 100 × `w_Scattering_LODRatioScale` × 1080 / (2 × `e_LodFaceAreaTargetSize`). The two settings are those of
   the highest quality in the files `sys_spec_*.cfg` of the game. The 1080 is the height of the picture that the game counts with, not that of the render.
 - **Distance.** From the camera to the nearest point of a box for `V4` rocks and trees (the box around the turned model, in the axes of the body), to the
   place of the object for `V4` ground cover, and to the sphere around the box of the model for all objects of tech `V5`.
