@@ -342,6 +342,42 @@ fn palette_decal_uses_selected_container() {
     assert!(files.get(path).unwrap().starts_with(b"DDS "));
 }
 
+/// Green and blue are the masks of stencil colours 2 and 3: the sampler gives 0
+/// for them when the file has red only (WOR-4855). A material slot that names the
+/// same file keeps its grey image.
+#[test]
+fn a_one_channel_palette_decal_has_no_green_or_blue() {
+    let r8 = fixture::synthetic_dds(61, &[200; 16]);
+    let bc4 = fixture::synthetic_dds(80, &[200, 200, 0, 0, 0, 0, 0, 0]);
+    let r8g8 = fixture::synthetic_dds(49, &[200, 100].repeat(8 * 2));
+    let fixture = fixture::archive_with_extra(vec![
+        ("Data\\Test\\r8_stencil.dds", r8),
+        ("Data\\Test\\bc4_stencil.dds", bc4),
+        ("Data\\Test\\r8g8_stencil.dds", r8g8),
+    ]);
+    let p4k = &fixture.p4k;
+    for container in [TextureContainer::Png, TextureContainer::Dds] {
+        let (mut files, mut png, mut cache) = (OutputFiles::new(), PngCache::new(), HashMap::new());
+        let grey = export_texture_asset(
+            &mut files, p4k, &mut png, &mut cache, "Data/Test/r8_stencil.tif", TextureFlavor::Generic, 0, None, TextureContainer::Png,
+        );
+        let mut records = BTreeMap::new();
+        for name in ["r8", "bc4", "r8g8"] {
+            let decal_texture = Some(format!("Data/Test/{name}_stencil.tif"));
+            register_palette_with_id(&mut records, name.into(), &TintPalette { decal_texture, ..Default::default() });
+        }
+        finalize_palette_records(&mut records, &mut files, p4k, &mut png, &mut cache, 0, None, container);
+        let texel = |path: &str| image::load_from_memory(&files.get(path).unwrap()).unwrap().to_rgba8().get_pixel(1, 1).0;
+        let path = |name: &str| records[name].decal_texture_export_path.clone().unwrap();
+        assert_eq!(texel(&path("r8")), [200, 0, 0, 255], "{container:?}");
+        assert_eq!(texel(&path("bc4")), [200, 0, 0, 255], "{container:?}");
+        if container == TextureContainer::Png {
+            assert_eq!(texel(&path("r8g8")), [200, 100, 0, 255]);
+        }
+        assert_eq!(texel(&grey.unwrap()), [200, 200, 200, 255], "the slot image");
+    }
+}
+
 #[test]
 fn smoothness_size_mismatch_preserves_png_roughness_fallback() {
     let fixture = archive();

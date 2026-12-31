@@ -2504,10 +2504,10 @@ pub struct LinkedSourceNode {
     pub scale: [f32; 3],
 }
 
-/// The size of the box around these positions, three `f32` each.
-fn position_box(raw: &[u8]) -> [f32; 3] {
+/// The size of the box around these positions.
+fn position_box(positions: impl Iterator<Item = [f32; 3]> + Clone) -> [f32; 3] {
     std::array::from_fn(|axis| {
-        let values = raw.chunks_exact(12).map(|vertex| f32::from_le_bytes(vertex[axis * 4..axis * 4 + 4].try_into().unwrap()));
+        let values = positions.clone().map(|vertex| vertex[axis]);
         let (low, high) = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| (low.min(value), high.max(value)));
         if low <= high { high - low } else { 0.0 }
     })
@@ -2748,7 +2748,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 paint_lifts,
                 has_custom_normals,
                 vertex_count: mesh_info.map_or(0, |mesh| mesh.vertex_count),
-                size: position_box(positions),
+                size: position_box(positions.chunks_exact(12).map(|vertex| std::array::from_fn(|axis| starbreaker_blend::reader::f32_at(vertex, axis * 4)))),
             })
         })
         .collect();
@@ -5795,6 +5795,7 @@ mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;
 mod free_memory;
+pub(crate) mod glb_decal_lift;
 mod mesh_cuts;
 mod decal_host_cut_path;
 mod decal_host_light;

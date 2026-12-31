@@ -720,8 +720,11 @@ record"). It is not a part of the graph file.
 A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
-slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
-decal textures are one-channel masks). A palette that authors no decal (an
+slot names `$TintPaletteDecal`. The graph reads it as `linear`: its red, green
+and blue are the masks of the three decal colours. The image of a one-channel
+file (R8, BC4) has 0 in green and blue, as the game's sampler gives, and has its
+own name (`<name>_red_TEX<mip>.png`): a material slot that names the same file
+gets the grey image. A palette that authors no decal (an
 empty `decal.source_path`) gives an active material a stencil with all
 channels 0, so only the material's own textures draw. An inactive material
 (`activation_state`) with such a palette draws nothing. A decal texture that
@@ -1520,36 +1523,35 @@ has no other writer. `source.translator_version` is `tidy-33` (WOR-4781: contrac
   the archive's `ReplaceMeRelease.dds` with the sRGB encoding from its own
   header. Gloss reads the replacement's alpha. A slot with no texture name
   follows the empty-slot rule.
-- **Empty slots read the engine default (WOR-1109).** The texture
-  declaration names its engine slot (`Texture = $Opacity`). For an empty
-  slot the exporter reads the slot's default texture, by the public
-  CryEngine rule (`binding::slot_default`; Lumberyard
-  `mfCheckTextureSlotName`, `LoadMaterialTexturesSemantics`, `def` column),
-  from `Data.p4k`: its one texel value as the shader samples it, and its
-  real size for `size()`. This replaces a table's `absent` value; it is
-  not reported as assumed. Slots that only Star Engine has (`$TexSlotN`,
-  `$Custom5`) have no public rule. For these slots the declaration's `TexUsage` picks the
-  default (`binding::declaration_default`), by Star Engine's own switch,
-  read from the game executable and held whole in `binding::USAGE_DEFAULTS`
-  (WOR-1240, WOR-1287): `Normal` takes `White_ddn`, `Height`
-  `flatHeight_displ` (WOR-1242; it was the `$Height` default `White` under
-  WOR-1216), `Blend` `Grey`, `Stencil` `BlackAlpha`, `EdgeWear`
-  `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail` `GreyAlpha`,
-  `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D` `white_3D`, and
-  every other use (`Albedo`, `Specular`, `Gloss`, `Mask`, `Other`, or a name
-  the engine does not know) `White`. A default that is a 2-D image, not one
-  value (`EdgeWear_mask`, `thinfilm`), is bound as that engine texture. A
-  cube map with one value on all its faces and mips (`gray_cm`) is that
-  constant, because no direction changes the read (WOR-2577). Another cube map
-  has no 2-D image to bind: the slot keeps the table's `absent` value, or
-  refuses with "the engine default … of `$…` is a cube map with more than one
-  value". A default file that does not read refuses the same way. `$BlendDetail`
-  (Illum, declared `TexUsage = Detail`) takes `GreyAlpha` by the same switch
-  (WOR-1290, WOR-1295; it took the `$Detail` default `Grey` under WOR-1191). A declaration with no `TexUsage`
-  keeps use 0, the switch's default case, and takes `White`
-  (`binding::NO_USAGE_DEFAULT`, WOR-1239, owner's decision). Any other slot
-  keeps the table's `absent` value, or refuses with "the public engine rule
-  has no default for the engine slot `$…`".
+- **Empty slots read the engine default (WOR-1109).** When a material has no
+  entry for a texture, the exporter reads the engine's default texture from
+  `Data.p4k`: its one texel value as the shader samples it, and its real
+  size for `size()`. This replaces a table's `absent` value; it is not
+  reported as assumed. The `TexUsage` of the shader's texture declaration
+  picks the default (`binding::declaration_default`), by Star Engine's own
+  switch, read from the game executable and held whole in
+  `binding::USAGE_DEFAULTS` (WOR-1240, WOR-1287): `Normal` takes `White_ddn`,
+  `Height` `flatHeight_displ`, `Blend` `Grey`, `Stencil` `BlackAlpha`,
+  `EdgeWear` `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail`
+  `GreyAlpha`, `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D`
+  `white_3D`, and every other use (`Albedo`, `Specular`, `Gloss`, `Mask`,
+  `Other`, a name the engine does not know, or no `TexUsage`, WOR-1239)
+  `White`. The name of the engine slot does not count. Until WOR-4784 the
+  slots that the public CryEngine names (`$Diffuse`, `$Height`, `$Detail`)
+  had the defaults of the Lumberyard source, such as the grey
+  `ReplaceMeRelease` for `$Diffuse`; a capture of the running game shows the
+  switch there too (WOR-3877).
+- **An entry with no usable file.** An entry whose file is empty or not in the
+  game data reads the same default, except in `$Diffuse`: that slot reads
+  `ReplaceMeRelease` (`binding::failed_load_default`). A capture shows this
+  for a layer of `Organic` (WOR-4759); for a material slot it is not proven.
+- **Defaults that are not one value.** A default that is a 2-D image
+  (`EdgeWear_mask`, `thinfilm`) is bound as that engine texture. A cube map
+  with one value on all its faces and mips (`gray_cm`) is that constant,
+  because no direction changes the read (WOR-2577). Another cube map has no
+  2-D image to bind: the slot keeps the table's `absent` value, or refuses
+  with "the engine default … of `$…` is a cube map with more than one value".
+  A default file that does not read refuses the same way.
 - **Blended decals.** A compiled shader with the runtime flag of the table's
   `alpha_blend_flag`, or a material with the generation flag of the table's
   `decal_flag` (a technique that always blends: Eye

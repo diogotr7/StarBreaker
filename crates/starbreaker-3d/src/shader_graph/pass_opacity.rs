@@ -7,6 +7,7 @@
 //! - [`takes_cover`]: whether another material can cover a material.
 //! - [`pass_opacity`]: the material opacity when its pass blends with it,
 //!   else 1.
+//! - [`decal_colour_opacity`]: the factor that the colour of a decal fades by.
 //! - [`pass_blends`]: whether that pass blends with what is behind it.
 //! - [`cuts_only_by_alpha_test`]: whether the family's shaders cut pixels
 //!   out only for a material with an alpha test.
@@ -15,7 +16,9 @@ use std::sync::OnceLock;
 
 use starbreaker_shadergraph::binding::{Blend, Table, tables};
 
-use crate::mtl::SubMaterial;
+use crate::mtl::{ShaderFamily, SubMaterial};
+use crate::shader_graph::relief_decal::{draws_own_surface, is_relief_multiply};
+use crate::stencil_decal::has_diffuse_map;
 
 /// The binding tables built into `starbreaker-shadergraph`, parsed once.
 pub(crate) fn binding_tables() -> &'static [Table] {
@@ -60,6 +63,25 @@ pub(crate) fn pass_opacity(sub: &SubMaterial) -> f32 {
     );
     let reads_opacity = table.material_attributes.values().any(|rule| rule.attribute == "Opacity");
     if scalar_blend && reads_opacity { sub.opacity } else { 1.0 }
+}
+
+/// The factor `DecalDiffuseOpacity` on the opacity of a decal's colour, else 1.
+///
+/// `Illum` applies it to a `%DECAL` material (`IlluminationZPassPS`), `MeshDecal`
+/// to one with a colour sheet that it blends (`MeshDecalZPassPS`). A relief decal
+/// is a multiply with the opacity of the normal target, which it does not scale
+/// ([`is_relief_multiply`]). 1 is the default of the parameter in both shaders.
+pub(crate) fn decal_colour_opacity(sub: &SubMaterial) -> f32 {
+    let fades = match sub.shader_family() {
+        ShaderFamily::Illum => sub.is_decal(),
+        ShaderFamily::MeshDecal => has_diffuse_map(sub) && !draws_own_surface(sub),
+        _ => false,
+    };
+    if !fades || is_relief_multiply(sub) {
+        return 1.0;
+    }
+    // The render target and the glTF factor both hold 0 to 1.
+    sub.public_param_f32(&["DecalDiffuseOpacity"]).unwrap_or(1.0).clamp(0.0, 1.0)
 }
 
 /// Whether the pass of `sub` ([`Table::pass`]) blends with what is behind

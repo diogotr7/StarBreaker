@@ -60,7 +60,8 @@ class RequestTests(unittest.TestCase):
     def test_a_character_file_must_be_a_regular_file_on_this_computer(self) -> None:
         with tempfile.NamedTemporaryFile(suffix=".chf") as file:
             self.assertTrue(source.is_local_file(file.name))
-            self.assertFalse(source.is_local_file(os.path.relpath(file.name)))
+            # A relative path to a file that exists. Not `file`: on Windows it can be on another drive.
+            self.assertFalse(source.is_local_file(os.path.relpath(__file__)))
             self.assertFalse(source.is_local_file(os.path.dirname(file.name)))
             self.assertFalse(source.is_local_file("/" + file.name))
         for path in ("", "/", "/dev/zero", file.name, "/x\0.chf"):

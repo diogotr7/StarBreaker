@@ -1,0 +1,4 @@
+# Text files are LF in every checkout, on Windows too (Git for Windows defaults
+# to CRLF). Tests and `include_str!` data compare text with "\n".
+# Git detects binary files by content and leaves them as they are.
+* text=auto eol=lf

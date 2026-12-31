@@ -3,24 +3,29 @@
 //! difference must be a known gap in `tests/parity_allowlist.txt`, and every
 //! pattern there must still match something.
 //!
-//! Gated on `Data.p4k` being accessible; skips gracefully when absent.
+//! Needs `Data.p4k` (`SC_DATA_P4K`, or normal discovery). Without it nothing is
+//! compared, and the log says so also when the test harness hides the output of
+//! passed tests (WOR-4888).
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::io::Write;
 
 use starbreaker_3d::parity::{Allowlist, Summary, diff, from_blend, from_glb, normalize_name};
 use starbreaker_p4k::MappedP4k;
 
-const DEFAULT_P4K_PATH: &str = r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k";
 const ALLOWLIST: &str = include_str!("parity_allowlist.txt");
 
 fn p4k() -> Option<MappedP4k> {
-    let path = std::env::var("SC_DATA_P4K").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(DEFAULT_P4K_PATH));
-    if !path.exists() {
-        eprintln!("Data.p4k not found at {}, skipping", path.display());
-        return None;
+    use starbreaker_common::discover::{DiscoverError, find_p4k};
+    match find_p4k() {
+        Ok(found) => Some(MappedP4k::open(&found.path).expect("open p4k")),
+        Err(error @ DiscoverError::EnvVarNotFound { .. }) => panic!("{error}"),
+        Err(error) => {
+            // Not `eprintln!`: the harness captures that one and shows it only for a failed test.
+            writeln!(std::io::stderr(), "\nSKIPPED glb_and_blend_exports_are_in_parity: nothing was compared. {error}").expect("stderr");
+            None
+        }
     }
-    Some(MappedP4k::open(&path).expect("open p4k"))
 }
 
 /// A standalone armour `.skin`: `skin_to_glb` vs `skin_to_blend`.
