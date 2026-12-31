@@ -82,9 +82,8 @@ fn a_parameter_that_is_off_takes_the_scale_of_the_object_out_of_the_uv() {
     let square = g.op(ScalarOp::Mul, &[object, object]);
     let length = g.op(ScalarOp::Sqrt, &[square]);
     let one = g.float(1.0);
-    let more = g.op(ScalarOp::Sub, &[length, one]);
     let tiling = g.leaf(Kind::F, "MAT.WorldTiling");
-    let scale = g.op(ScalarOp::Fma, &[tiling, more, one]);
+    let scale = g.op(ScalarOp::Mix, &[one, length, tiling]);
     let base = g.op(ScalarOp::Mul, &[u, matrix]);
     let root = g.op(ScalarOp::Mul, &[base, scale]);
     let with = |tiling: f32| {

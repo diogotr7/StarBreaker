@@ -4,9 +4,10 @@
 //!
 //! A uniform that is not a matrix cell has a value here only if it is exactly
 //! 0: the parameter is then off, as in the variant of the material. Another
-//! value stays a live input of the graph, so it gives no proof. A product with
-//! an exact 0 is 0, also if the other side has no proof: `Organic` scales the
-//! UV by `lerp(1, <scale of the object>, WorldSpaceLayerTiling)` (WOR-4759).
+//! value stays a live input of the graph, so it gives no proof. A mix with the
+//! factor 0 is its first side, also if the other side has no proof: `Organic`
+//! scales the UV by `lerp(1, <scale of the object>, WorldSpaceLayerTiling)`
+//! (WOR-4759).
 //!
 //! A matrix cell that `cell` names stays a symbol (a texture matrix that
 //! the engine moves with time, WOR-1111): the proof then gives each
@@ -46,11 +47,6 @@ impl Value {
     /// No UV term, in the constant and in each cell.
     fn uv_free(&self) -> bool {
         self.base[..4].iter().chain(self.cells.values().flat_map(|v| &v[..4])).all(|v| *v == 0.0)
-    }
-
-    /// Exactly 0 for each UV value and each cell.
-    fn is_zero(&self) -> bool {
-        self.base.iter().chain(self.cells.values().flatten()).all(|v| *v == 0.0)
     }
 
     /// The product, if it stays affine in UV and in the cells. One side has
@@ -117,15 +113,10 @@ pub(super) fn uv_affine(
                 Op::Select => get(if *constants.get(&node.args[0])? != 0 { 1 } else { 2 })?,
                 Op::Scalar(ScalarOp::Neg) => get(0)?.map(|v| -v),
                 Op::Scalar(ScalarOp::Mul | ScalarOp::Fma) => {
-                    let sides = [get(0), get(1)];
-                    let product = if sides.iter().flatten().any(Value::is_zero) {
-                        Value::constant(0.0)
-                    } else {
-                        let [a, b] = sides;
-                        a?.mul(&b?)?
-                    };
+                    let product = get(0)?.mul(&get(1)?)?;
                     if node.op == Op::Scalar(ScalarOp::Fma) { product.add(&get(2)?, 1.0) } else { product }
                 },
+                Op::Scalar(ScalarOp::Mix) if constants.get(&node.args[2]).is_some_and(|t| f32::from_bits(*t) == 0.0) => get(0)?,
                 Op::Scalar(ScalarOp::Div) => {
                     let (a, b) = (get(0)?, get(1)?);
                     if !b.uv_free() || !b.cells.is_empty() || b.base[4] == 0.0 { return None }
