@@ -20,8 +20,8 @@ use super::cells::{FACES, on_face, span};
 use super::chance::{Rolls, cover_seed, own_number, percent, table};
 use super::presets::Group;
 use super::spawn::{size_between, upright};
-use super::{ObjectRules, TABLE_SIDE};
-use crate::planet::{Area, Ground, ObjectKind, PlacedObject, PlacedObjects};
+use super::{ObjectRules, TABLE_SIDE, tally};
+use crate::planet::{Area, Ground, ObjectKind, ObjectValues, PlacedObject, PlacedObjects};
 
 /// Metres of ground for one cell. A patch has as many whole cells as fit, so its cells are a little larger. The game
 /// also takes the normal and the bend of the ground from points this far away.
@@ -111,7 +111,7 @@ impl ObjectRules {
 
     /// How many objects of each kind [`Self::place_ground_cover`] gives. It does all of the work but keeps no object.
     pub fn count_ground_cover(&self, ground: &Ground, area: &Area) -> HashMap<ObjectKind, u64> {
-        self.tally(self.patches(area), |patch, add| self.fill_patch(ground, area, patch, add))
+        tally(self.patches(area), |patch, add| self.fill_patch(ground, area, patch, &mut |object| add(object.kind)))
     }
 
     /// The patches that can have objects in `area`, each with the grid.
@@ -245,8 +245,7 @@ impl ObjectRules {
                     position,
                     rotation: DQuat::from_mat3(&turn).normalize().as_quat(),
                     size: size_between(source.smallest, source.largest, table(roll)),
-                    climate: stand.climate,
-                    number: own_number(roll),
+                    values: ObjectValues::V4 { climate: stand.climate, number: own_number(roll) },
                 });
             }
         }
@@ -401,7 +400,7 @@ mod tests {
             let side = DVec3::X * away(0) - DVec3::Y * away(3);
             assert_near(object.position, (DVec3::Z * RADIUS + side).normalize() * (RADIUS + 9.0) - DVec3::Z * 0.5);
             assert!((object.size - (1.0 + 2.0 * table(roll))).abs() < 1e-6);
-            assert_eq!(object.number, own_number(roll));
+            assert_eq!(object.values, ObjectValues::V4 { climate: STAND.climate, number: own_number(roll) });
         }
     }
 

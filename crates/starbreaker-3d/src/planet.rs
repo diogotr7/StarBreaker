@@ -75,7 +75,7 @@ pub use ground::{Area, AreaCost, BodyGround, Ground, GroundSettings, GroundV5, G
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
-pub use placed::{CoverLook, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, SoilLook};
+pub use placed::{CoverLook, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};

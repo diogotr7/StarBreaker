@@ -48,7 +48,7 @@ impl ObjectRulesV5 {
             let stones = (site.ground.stones.max(0.01) - row.stones[0]).clamp(0.0, row.growth) / row.growth.max(0.001);
             mix([stones, chance(random.wrapping_add(8))], row.chance_part)
         };
-        self.stand(seat, &row.figure, place, size, None)
+        self.stand(seat, &row.figure, cover, place, size, None)
     }
 
     pub(super) fn stand_plant(&self, ground: &GroundV5, seat: &Seat, plant: Picked, cover: bool, mut place: Place) -> ScatteredObject {
@@ -65,14 +65,14 @@ impl ObjectRulesV5 {
             place.height = 0.0;
         }
         let by_chance = chance(seat.point.number.wrapping_sub(23));
-        self.stand(seat, &model.figure, place, size, Some(mix([by_chance, plant.health], row.climate.health_part)))
+        self.stand(seat, &model.figure, cover, place, size, Some(mix([by_chance, plant.health], row.climate.health_part)))
     }
 
     fn raise(&self, seat: &Seat, figure: &Figure) -> f64 {
         mix(figure.raise, chance(seat.point.random.wrapping_add(610)))
     }
 
-    fn stand(&self, seat: &Seat, figure: &Figure, place: Place, size: f64, health: Option<f64>) -> ScatteredObject {
+    fn stand(&self, seat: &Seat, figure: &Figure, cover: bool, place: Place, size: f64, health: Option<f64>) -> ScatteredObject {
         let random = seat.point.random;
         let [least, most, step] = figure.turn;
         let turn = |axis: usize, factor: u32, shift: u32| {
@@ -84,6 +84,7 @@ impl ObjectRulesV5 {
         let rotation = DQuat::from_mat3(&(axes * lean * DMat3::from_rotation_z(turn(2, 14, 19))));
         ScatteredObject {
             kind: figure.kind,
+            cover,
             model: figure.model,
             position: place.up * (self.radius + place.height),
             rotation: rotation.as_quat(),

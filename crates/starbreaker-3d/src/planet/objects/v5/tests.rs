@@ -4,6 +4,7 @@
 //! only v5 body, and never a production selector.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::AtomicBool;
 
 use glam::{DQuat, DVec2, DVec3};
 use starbreaker_p4k::MappedP4k;
@@ -11,7 +12,7 @@ use starbreaker_p4k::MappedP4k;
 use super::points::{Cell, cell_size};
 use super::rows::HistoryMode;
 use super::{ObjectRulesV5, ScatteredObject};
-use crate::planet::{Area, GroundV5, Planet, find_planet};
+use crate::planet::{Area, GroundV5, ObjectChoice, ObjectKind, PlacedObject, Planet, find_planet, plan_objects};
 
 const ROWS: &str = include_str!("../../../../tests/fixtures/planet_objects_nyx1_rows.tsv");
 const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_objects_nyx1.tsv");
@@ -179,4 +180,41 @@ fn an_area_has_its_objects_once_and_no_others() {
     let inside: Vec<_> = wide.into_iter().filter(|object| area.contains(object.position.normalize(), 0.0)).collect();
     assert_eq!(objects.len(), inside.len());
     assert!(objects.iter().all(|object| inside.contains(object)));
+}
+
+/// The plan has the objects of the rule, with the ground cover only in its own square.
+#[test]
+fn a_plan_has_the_objects_of_the_rule_in_their_squares() {
+    let Some((p4k, planet)) = body() else { return };
+    let (rules, ground) = (ObjectRulesV5::load(&p4k, &planet).unwrap(), GroundV5::load(&p4k, &planet).unwrap());
+    let centre = captured().into_values().next().unwrap()[0].at;
+    let area = Area::new(&planet, centre.to_array(), 150.0, 1.0).unwrap();
+    let small = area.with_width(40.0);
+    let all = rules.place(&ground, &area);
+    let plan = |choice| plan_objects(&p4k, &planet, &area, choice, &AtomicBool::new(false)).unwrap();
+    let every = ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: None };
+    let rocks = ObjectChoice { rocks: true, ground_cover_width: Some(0.0), ..Default::default() };
+    for choice in [every, ObjectChoice { ground_cover_width: Some(40.0), ..every }, rocks] {
+        let wanted: Vec<&ScatteredObject> = all.iter()
+            .filter(|object| choice.has(object.kind))
+            .filter(|object| !object.cover || match choice.ground_cover_width {
+                None => true,
+                Some(width) => width > 0.0 && small.contains(object.position.normalize(), 0.0),
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let plan = plan(choice);
+        println!("{choice:?}: {:?} in {:.1?}", plan.count(), start.elapsed());
+        let placed = plan.place().unwrap();
+        assert!(wanted.len() > 10 && plan.count().blocked.is_none());
+        assert_eq!((plan.count().objects, placed.objects.len()), (wanted.len() as u64, wanted.len()));
+        assert_eq!(plan.count().kinds.contains_key(ObjectKind::Plant.plural()), choice.plants);
+        for (found, object) in placed.objects.iter().zip(wanted) {
+            assert_eq!(placed.models[found.model as usize], rules.models()[object.model as usize]);
+            assert_eq!(PlacedObject { model: object.model, ..*found }, PlacedObject::from(*object));
+        }
+    }
+    // Both layers are there, and the cover is by far the denser one.
+    let cover = all.iter().filter(|object| object.cover).count();
+    assert!(cover > all.len() / 2 && cover < all.len(), "{cover} of {}", all.len());
 }

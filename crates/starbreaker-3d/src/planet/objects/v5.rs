@@ -23,12 +23,13 @@ use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
 use self::choice::Seat;
-use self::points::{Cell, DEPTHS, Lattice, cell_size, cells_near, chance};
+pub(super) use self::points::Cell;
+use self::points::{DEPTHS, Lattice, cell_size, cells_near, chance};
 use self::rows::{Names, Rows};
 use self::stand::Place;
 use crate::Error;
 use crate::planet::images::read_dds;
-use crate::planet::{Area, GroundV5, ObjectKind, ObjectModel, Planet, planet_error, planet_text};
+use crate::planet::{Area, GroundV5, ObjectKind, ObjectModel, ObjectValues, PlacedObject, Planet, planet_error, planet_text};
 
 /// The numbers of the seeds map go in steps of this many of its 256 values.
 const SEED_STEP: u8 = 64;
@@ -46,7 +47,7 @@ const SUN_PART: f64 = 0.4;
 pub struct ObjectRulesV5 {
     radius: f64,
     has_objects: bool,
-    has_cover: bool,
+    pub(super) has_cover: bool,
     has_snow: bool,
     rows: Rows,
     /// Degrees Celsius and millimetres in a year at the ends of the climate map.
@@ -69,6 +70,8 @@ pub struct ObjectRulesV5 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScatteredObject {
     pub kind: ObjectKind,
+    /// It is of the ground cover: grass, small stones and other small plants.
+    pub cover: bool,
     /// Its place in [`ObjectRulesV5::models`].
     pub model: u32,
     /// Metres from the centre of the body, in the axes of the body.
@@ -83,6 +86,13 @@ pub struct ScatteredObject {
     pub season: f32,
     /// The height of the ground at its point, in metres over the radius of the body.
     pub ground_height: f32,
+}
+
+impl From<ScatteredObject> for PlacedObject {
+    fn from(object: ScatteredObject) -> Self {
+        let ScatteredObject { kind, cover: _, model, position, rotation, size, health, season, ground_height } = object;
+        Self { kind, model, position, rotation, size, values: ObjectValues::V5 { health, season, ground_height } }
+    }
 }
 
 /// A row of the plants or of the rocks.
@@ -183,10 +193,7 @@ impl ObjectRulesV5 {
 
     /// The objects that stand in `area`, in the same order each time. `ground` is that of the same body.
     pub fn place(&self, ground: &GroundV5, area: &Area) -> Vec<ScatteredObject> {
-        if !self.has_objects {
-            return Vec::new();
-        }
-        cells_near(self.radius, area.centre().into(), area.corner()).into_par_iter()
+        self.cells(area).into_par_iter()
             .flat_map_iter(|cell| {
                 let mut objects = Vec::new();
                 self.fill(ground, cell, &mut |object| {
@@ -199,8 +206,13 @@ impl ObjectRulesV5 {
             .collect()
     }
 
+    /// The base cells that can have an object in `area`.
+    pub(super) fn cells(&self, area: &Area) -> Vec<Cell> {
+        if self.has_objects { cells_near(self.radius, area.centre().into(), area.corner()) } else { Vec::new() }
+    }
+
     /// Gives the objects of a base cell to `add`, from the largest free space to the smallest.
-    fn fill(&self, ground: &GroundV5, cell: Cell, add: &mut dyn FnMut(ScatteredObject)) {
+    pub(super) fn fill(&self, ground: &GroundV5, cell: Cell, add: &mut dyn FnMut(ScatteredObject)) {
         let centre = cell.patch_centre(self.radius);
         let lattice = Lattice::new(centre, self.radius, ground.soil_height(centre));
         let mut parents: Vec<(Spot, points::Point)> = Vec::new();
