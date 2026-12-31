@@ -106,9 +106,10 @@
 //! [`classify_with_vertex_textures`]; WOR-1335). Each output scalar that
 //! reads a texture is [`Component::VertexTexture`], whatever its probe
 //! values; every other output is named as before. A texture gather
-//! (`OpImageGather`, which no graph has) is read there as such a value. The binding has no source
-//! for such a value, so the material's own values decide whether its graph
-//! still reads it: HardSurface `%TERRAIN_BLENDING` with `BlendEcoSystemColor`
+//! (`OpImageGather`, which no graph has) is read there as such a value. The binding has a source
+//! for such a value only if the table makes it a value of the object
+//! (`vertex_texture` of `object_values`: Illum's ground colour, WOR-4759). Else
+//! the material's own values decide whether its graph still reads it: HardSurface `%TERRAIN_BLENDING` with `BlendEcoSystemColor`
 //! 0 mixes in none of the planet's ground colour.
 //!
 //! A texture that only moves the mesh is not one of those: the table names it
@@ -188,7 +189,8 @@ pub enum Component {
     /// names, sorted) for each vertex, in the last probe
     /// ([`Probed::with_vertex_textures`]): HardSurface `%TERRAIN_BLENDING`,
     /// the planet's ground colour under the vertex. The engine binds the
-    /// textures at run time, so the graph has no input for it.
+    /// textures at run time, so the graph has no input for it, unless the
+    /// table makes it a value of the object (`object_values`).
     VertexTexture(Vec<String>),
 }
 
