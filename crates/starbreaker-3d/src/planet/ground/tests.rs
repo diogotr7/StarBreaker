@@ -29,7 +29,7 @@ fn blocks(humidity: u8, temperature: u8) -> Blocks {
 fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) -> (u8, u8)) -> Ground {
     let color = |red: f32| Map::table([(1, vec![[red, 0.0, 0.0, red / 4.0]])]);
     Ground {
-        mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d, shader_longitude: false },
+        mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d },
         height_scale: 0.0,
         negative_offset: 0.0,
         tile_height_scale: 1.0 / TILE_HEIGHT_RANGE,
@@ -64,7 +64,7 @@ fn direction(u: f64, v: f64) -> DVec3 {
     let (mut low, mut high) = (-1.0, 1.0);
     for _ in 0..60 {
         let sine = (low + high) / 2.0;
-        let at = Mapping { radius: 1.0, cells: [1; 2], tiles: 1.0, offsets_in_2d: false, shader_longitude: false }.spot(DVec3::new(0.0, 0.0, sine)).global[1];
+        let at = Mapping { radius: 1.0, cells: [1; 2], tiles: 1.0, offsets_in_2d: false }.spot(DVec3::new(0.0, 0.0, sine)).global[1];
         if at > v { low = sine } else { high = sine }
     }
     let longitude = (u - 0.5) * std::f64::consts::TAU + std::f64::consts::PI;

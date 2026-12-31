@@ -177,7 +177,7 @@ impl Mapping {
         if cells[0] == 0 || !(tiles.is_finite() && tiles > 0.0) {
             return Err(planet_error(&planet.container, format!("globalSplatXY is {cells:?} and fFractalScale is {}", ground.fractal_scale)));
         }
-        Ok(Self { radius: planet.radius.into(), cells, tiles, offsets_in_2d: ground.offsets_in_2d, shader_longitude: ground.v5.is_some() })
+        Ok(Self { radius: planet.radius.into(), cells, tiles, offsets_in_2d: ground.offsets_in_2d })
     }
 }
 
