@@ -3932,6 +3932,25 @@ moves, turns its lens or has an animation. The points have no distance in them. 
 
 A package from before has no table and no switch, and opens as before.
 
+#### Smaller textures far away
+
+The game loads smaller textures for an object far from the camera. Blender reads the full image at any distance. Snow, sand and soil lie on a rock by
+the slope of its small bumps, so each far pixel was a mix of snow and rock: grey, where the rock of the game is white (WOR-4925).
+
+- **Which materials.** Each material of the package with the models that takes a cover (`cover` in the table of its shader family), with or without one.
+  All others, and all materials of other packages, read the full image.
+- **Which textures.** Each one that the first UV set moves over an area. Its node is the group `SB Mip <image>` with an image node for each size, not an Image
+  Texture node. The smaller sizes are packed PNG files in the `scene.blend` of the models (`starbreaker-nodes/src/mip_chain.rs`). A
+  texture whose file cannot be read this way stays full, and the export says so.
+- **Rule** (WOR-4923, `starbreaker-nodes/src/far_texture.rs`). `level = log2(size × pixel × √density × repeats × 1.1547) − 1`, not below 0. `size` is the width of the
+  exported image, `pixel` the length of one pixel of the picture on the surface in the metres of the model, `density` the
+  [UV density](#uv-density) and `repeats` how often the material repeats the texture. The two numbers are in the game's program.
+- The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
+  the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
+- **Distance.** That of each point. The game takes one distance for the object.
+- An image that the export made smaller (`_TEX2`) starts with that size.
+- A scene with no camera, and a panorama, read the full images.
+
 ### Sun, world and camera
 
 - The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The
