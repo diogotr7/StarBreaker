@@ -73,8 +73,8 @@ pub fn normalize_name(name: &str) -> String {
     name.to_string()
 }
 
-/// How far apart (metres, on each axis) one vertex may be in the two files: the rounding of the decal lift, which the
-/// two sides compute with other precision. Under the least lift that an export writes (`decal_lift::ITEM_LIFT_RANGE`).
+/// How far apart (metres, on each axis) one vertex may be in the two files: rounding, as the two
+/// files hold a mesh in other axes. Under the least lift that an export writes (`decal_lift::ITEM_LIFT_RANGE`).
 const POSITION_TOLERANCE: f32 = 5e-6;
 
 /// Whether each vertex of `a` has its own one of `b` at the same place, in any order.
