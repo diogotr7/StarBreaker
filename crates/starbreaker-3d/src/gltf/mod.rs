@@ -1540,7 +1540,7 @@ mod tests {
         materials.materials[0].layers[1].snapshot = layer_snapshot(1.0, 1.0, 1.0);
         let textures = crate::types::MaterialTextures {
             layered_base: vec![true],
-            layer_gloss: vec![Some(crate::types::LayerGloss { roughness: gloss_png(), large_map: 1.0 })],
+            layer_gloss: vec![Some(crate::types::LayerGloss { map: crate::types::LayerGlossMap::Picture(gloss_png()), large_map: 1.0 })],
             ..shared_textures()
         };
         let glb = write_glb(

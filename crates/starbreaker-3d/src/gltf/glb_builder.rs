@@ -20,7 +20,7 @@ use json::validation::Checked;
 use crate::error::Error;
 use crate::nmc::NodeMeshCombo;
 use crate::pipeline::tint_palette_hash;
-use crate::types::{MaterialTextures, Mesh, SubMesh, TextureTransformInfo};
+use crate::types::{LayerGlossMap, MaterialTextures, Mesh, SubMesh, TextureTransformInfo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct PackedTextureKey {
@@ -1434,7 +1434,12 @@ impl GlbBuilder {
                 let layer = materials.and_then(|m| m.materials.get(i)?.layers.first());
                 let layer_gloss = tex.layer_gloss.get(i).and_then(Option::as_ref);
                 roughness_regions.push(match layer.zip(layer_gloss) {
-                    Some((layer, gloss)) => self.pack_layer_roughness(layer, gloss, palette),
+                    Some((layer, gloss)) => match &gloss.map {
+                        LayerGlossMap::Picture(picture) => {
+                            self.pack_layer_roughness(layer, picture, gloss.large_map, palette)
+                        }
+                        LayerGlossMap::Mean(_) => None,
+                    },
                     None => pack_texture_deduped(png_opt.as_deref(), &mut self.bin, &mut self.tex_cache),
                 });
             }
@@ -2471,7 +2476,13 @@ fn hash_textures_for_reuse(textures: Option<&MaterialTextures>) -> u64 {
             textures.layered_base.hash(&mut hasher);
             textures.layer_gloss.len().hash(&mut hasher);
             for gloss in &textures.layer_gloss {
-                hash_optional_bytes(&mut hasher, gloss.as_ref().map(|gloss| gloss.roughness.as_slice()));
+                let (picture, mean) = match gloss.as_ref().map(|gloss| &gloss.map) {
+                    Some(LayerGlossMap::Picture(picture)) => (Some(picture.as_slice()), None),
+                    Some(LayerGlossMap::Mean(mean)) => (None, Some(*mean)),
+                    None => (None, None),
+                };
+                hash_optional_bytes(&mut hasher, picture);
+                hash_optional_f32(&mut hasher, mean);
                 hash_optional_f32(&mut hasher, gloss.as_ref().map(|gloss| gloss.large_map));
             }
             textures.bundled_fallbacks.len().hash(&mut hasher);
@@ -2988,8 +2999,17 @@ fn build_material(
         None
     };
 
+    // A layered paint with no roughness texture has the mean of its gloss texture.
+    let layer_gloss = texture_set.and_then(|t| t.layer_gloss.get(sub.material_id as usize)?.as_ref());
+    let layer_roughness = layered_base.zip(layer_gloss).and_then(|(layer, gloss)| match gloss.map {
+        LayerGlossMap::Picture(_) => None,
+        LayerGlossMap::Mean(mean) => {
+            let factor = crate::layer_paint::gloss(layer, palette)? * gloss.large_map;
+            Some((1.0 - mean * factor).sqrt())
+        }
+    });
     let (roughness, metallic) = mtl_sub
-        .map(|m| (m.roughness(), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
+        .map(|m| (layer_roughness.unwrap_or_else(|| m.roughness()), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
     let (roughness, metallic) = if is_relief_shade { (1.0, 0.0) } else { (roughness, metallic) };
     let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
@@ -3520,17 +3540,17 @@ impl GlbBuilder {
     fn pack_layer_roughness(
         &mut self,
         layer: &crate::mtl::MatLayer,
-        gloss: &crate::types::LayerGloss,
+        gloss: &[u8],
+        large_map: f32,
         palette: Option<&crate::mtl::TintPalette>,
     ) -> Option<TextureRegion> {
-        let factor = crate::layer_paint::gloss(layer, palette)? * gloss.large_map;
-        let picture =
-            PackedTextureKey { byte_len: gloss.roughness.len(), content_hash: hash_texture_bytes(&gloss.roughness) };
+        let factor = crate::layer_paint::gloss(layer, palette)? * large_map;
+        let picture = PackedTextureKey { byte_len: gloss.len(), content_hash: hash_texture_bytes(gloss) };
         let key = (picture, factor.to_bits());
         if let Some(&region) = self.layer_roughness_cache.get(&key) {
             return region;
         }
-        let png = super::layer_gloss::roughness_png(&gloss.roughness, factor);
+        let png = super::layer_gloss::roughness_png(gloss, factor);
         let region = pack_texture_deduped(png.as_deref(), &mut self.bin, &mut self.tex_cache);
         self.layer_roughness_cache.insert(key, region);
         region

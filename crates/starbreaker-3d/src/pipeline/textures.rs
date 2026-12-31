@@ -16,7 +16,7 @@ use crate::mtl;
 use crate::relief_shade;
 use crate::shader_graph::relief_decal::is_relief_multiply;
 use crate::stencil_decal;
-use crate::types::{LayerGloss, MaterialTextures, TextureTransformInfo};
+use crate::types::{LayerGloss, LayerGlossMap, MaterialTextures, TextureTransformInfo};
 
 use super::palette::{layer_specular_texture, srgb_to_linear};
 use super::{TextureContainer, P4kSiblingReader, datacore_path_to_p4k, try_load_mtl};
@@ -387,28 +387,39 @@ fn layer_repeat(layer: &mtl::MatLayer) -> Option<TextureTransformInfo> {
 
 /// The gloss of a layered paint: the alpha of the normal map of its layer, and the
 /// mean of that of the large normal map. The two repeat differently and glTF has
-/// one roughness texture, so the large one gives no picture.
+/// one roughness texture, so the large one gives no picture. With `include_picture`
+/// false that of the layer gives its mean too.
 fn load_layer_gloss(
     p4k: &MappedP4k,
     material: &mtl::SubMaterial,
     layer: &mtl::MatLayer,
     mip: u32,
     png_cache: &mut PngCache,
+    include_picture: bool,
 ) -> Option<LayerGloss> {
     let path = layer_normal_gloss_path(p4k, layer)?;
-    let roughness = cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
-        let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
-        Some(loaded.package_bytes)
-    })?;
-    let large_map = large_normal_map(material).and_then(|(path, _)| {
-        cached_load_keyed(p4k, &path, mip, "@gloss_mean", png_cache, |p4k, path, mip| {
+    let map = if include_picture {
+        LayerGlossMap::Picture(cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
             let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
-            loaded.smoothness_mean.map(|mean| vec![mean])
-        })
-    });
+            Some(loaded.package_bytes)
+        })?)
+    } else {
+        LayerGlossMap::Mean(mean_smoothness(p4k, &path, mip, png_cache)?)
+    };
     // A map with no gloss changes none (`MacroGlossMap` in the shader graph data).
-    let large_map = large_map.map_or(1.0, |mean| f32::from(mean[0]) / 255.0);
-    Some(LayerGloss { roughness, large_map })
+    let large_map = large_normal_map(material)
+        .and_then(|(path, _)| mean_smoothness(p4k, &path, mip, png_cache))
+        .unwrap_or(1.0);
+    Some(LayerGloss { map, large_map })
+}
+
+/// The mean smoothness (0 to 1) in the alpha of a normal map.
+fn mean_smoothness(p4k: &MappedP4k, path: &str, mip: u32, png_cache: &mut PngCache) -> Option<f32> {
+    let mean = cached_load_keyed(p4k, path, mip, "@gloss_mean", png_cache, |p4k, path, mip| {
+        let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
+        loaded.smoothness_mean.map(|mean| vec![mean])
+    })?;
+    Some(f32::from(mean[0]) / 255.0)
 }
 
 /// The layer that covers a part of the first layer on a new ship.
@@ -1112,7 +1123,7 @@ pub(crate) fn load_material_textures(
         textures.layered_base.push(used_layered_base);
         textures
             .layer_gloss
-            .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, material, layer, mip, png_cache)));
+            .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, material, layer, mip, png_cache, include_normals)));
         textures.bundled_fallbacks.push(fallback_tags);
     }
 

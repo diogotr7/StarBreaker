@@ -686,11 +686,19 @@ pub struct TextureTransformInfo {
     pub tex_coord: u32,
 }
 
+/// The gloss texture of the layer of a layered paint.
+#[derive(Debug, Clone)]
+pub enum LayerGlossMap {
+    /// The texture: a greyscale PNG of perceptual roughness.
+    Picture(Vec<u8>),
+    /// Its mean smoothness (0 to 1), for a GLB with no normal and gloss maps.
+    Mean(f32),
+}
+
 /// The gloss of a layered paint, before the gloss of the layer and of the palette.
 #[derive(Debug, Clone)]
 pub struct LayerGloss {
-    /// The gloss texture of the layer: a greyscale PNG of perceptual roughness.
-    pub roughness: Vec<u8>,
+    pub map: LayerGlossMap,
     /// The mean smoothness (0 to 1) in the large normal map of the material, by
     /// which the shader multiplies that of the layer. 1 with no such map.
     pub large_map: f32,

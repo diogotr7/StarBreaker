@@ -30,8 +30,8 @@ fn game(flags: &str) -> SyntheticArchive {
     ])
 }
 
-/// The material of the document, and the first two texels of its roughness texture.
-fn written(game: &SyntheticArchive, palette_gloss: Option<f32>) -> (serde_json::Value, [[u8; 4]; 2]) {
+/// The GLB of the hull. The live preview asks for no normal maps.
+fn hull_glb(game: &SyntheticArchive, palette_gloss: Option<f32>, include_normals: bool) -> Vec<u8> {
     let entry = TintPaletteFinishEntry { specular: None, glossiness: palette_gloss };
     let palette = TintPalette {
         primary: [1.0; 3],
@@ -40,8 +40,13 @@ fn written(game: &SyntheticArchive, palette_gloss: Option<f32>) -> (serde_json::
     };
     let materials = try_load_mtl(&game.p4k, HULL).expect("the hull material");
     // The loader does not know the palette of every instance.
-    let textures = load_material_textures(&game.p4k, &materials, None, 0, &mut PngCache::new(), true, false);
-    let glb = glb(materials, textures, Some(palette));
+    let textures = load_material_textures(&game.p4k, &materials, None, 0, &mut PngCache::new(), include_normals, false);
+    glb(materials, textures, Some(palette))
+}
+
+/// The material of the document, and the first two texels of its roughness texture.
+fn written(game: &SyntheticArchive, palette_gloss: Option<f32>) -> (serde_json::Value, [[u8; 4]; 2]) {
+    let glb = hull_glb(game, palette_gloss, true);
     let document = json(&glb);
     let material = document["materials"][0].clone();
     let texture = &material["pbrMetallicRoughness"]["metallicRoughnessTexture"];
@@ -85,4 +90,22 @@ fn a_large_normal_map_lowers_the_gloss_of_the_layer() {
     let scale = |texture: &serde_json::Value| texture["extensions"]["KHR_texture_transform"]["scale"].clone();
     assert_eq!(scale(&material["pbrMetallicRoughness"]["metallicRoughnessTexture"]), serde_json::json!([6.0, 6.0]));
     assert_eq!(scale(&material["normalTexture"]), serde_json::json!([5.0, 5.0]));
+}
+
+/// The live preview is sent again for each frame: it has the mean gloss and no picture.
+#[test]
+fn a_layered_paint_with_no_normal_maps_has_one_roughness_and_no_picture() {
+    let mean = (f32::from(LAYER_GLOSS[0]) + 15.0 * f32::from(LAYER_GLOSS[1])) / 16.0 / 255.0;
+    let large = f32::from(LARGE_GLOSS) / 255.0;
+    for (flags, palette_gloss, factor) in
+        [("", None, 0.9), ("", Some(0.5), 0.45), ("%MACRO_NORMAL_MAP", None, 0.9 * large)]
+    {
+        let document = json(&hull_glb(&game(flags), palette_gloss, false));
+        let pbr = &document["materials"][0]["pbrMetallicRoughness"];
+        assert!(pbr["metallicRoughnessTexture"].is_null(), "{pbr}");
+        assert_eq!(document["images"].as_array().map(Vec::len), Some(1), "the base colour only");
+        let roughness = pbr["roughnessFactor"].as_f64().unwrap() as f32;
+        let expected = (1.0 - mean * factor).sqrt();
+        assert!((roughness - expected).abs() < 0.005, "{flags} {palette_gloss:?}: {roughness} is not {expected}");
+    }
 }
