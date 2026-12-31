@@ -247,9 +247,16 @@ fn write_the_objects_of_captured_places() {
     let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
     for (name, camera, reach, kinds) in CAPTURED {
         let origin = DVec3::from(camera);
-        let mut placed = rules.place(&ground, &Area::new(&planet, camera, 2.0 * reach, reach).unwrap());
+        let area = Area::new(&planet, camera, 2.0 * reach, reach).unwrap();
+        let (mut placed, cover) = (rules.place(&ground, &area), rules.place_ground_cover(&ground, &area));
+        let first = placed.models.len() as u32;
+        placed.models.extend(cover.models);
+        placed.objects.extend(cover.objects.into_iter().map(|object| PlacedObject { model: first + object.model, ..object }));
+        placed.soils.extend(cover.soils);
         placed.objects.retain(|object| kinds.contains(&object.kind) && object.position.distance(origin) < reach);
-        assert!(!placed.objects.is_empty(), "{name} has objects");
+        for kind in kinds {
+            assert!(placed.objects.iter().any(|object| object.kind == *kind), "{name} has {}", kind.plural());
+        }
         let mut models = Vec::new();
         for object in &mut placed.objects {
             let model = &placed.models[object.model as usize];
