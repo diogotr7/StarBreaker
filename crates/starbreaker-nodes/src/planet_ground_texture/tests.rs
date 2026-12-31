@@ -33,7 +33,7 @@ const POINT: Point = Point { climate: [0.25, 0.25, -0.01], random: [0.5; 3], dis
 /// The value of the node with this label.
 fn value(tree: &NodeTree, at: [f64; 3], Point { climate, random, distance }: Point, pictures: &[(&str, &Picture)], label: &str) -> [f64; 3] {
     let instance = [
-        (GROUND_CLIMATE, climate), (GROUND_COLOR_BARE, BARE), ("Random For Each Sample", random), ("Pixel Size (persp, x)", [0.001; 3]), ("Pixel Size (ortho, x)", [0.0; 3]),
+        (GROUND_CLIMATE, climate), (GROUND_COLOR_BARE, BARE), ("Random For Each Sample", random), ("Pixel Size (persp, X)", [0.001; 3]), ("Pixel Size (ortho, X)", [0.0; 3]),
     ];
     let reader = Reader { near_color: [FAR[0], FAR[1], FAR[2], 1.0], close_colors: [[0.0; 3]; 2], view_distance: distance, instance: &instance, ..Reader::of_body(tree, at, pictures) };
     reader.output((reader.node(label), 0))
@@ -99,7 +99,8 @@ fn a_point_has_its_place_in_the_flat_mapping() {
             let wanted = game(std::array::from_fn(|axis| origin[axis] + at[axis]));
             for axis in 0..2 {
                 let apart = (found[axis] - wanted[axis]).rem_euclid(1.0);
-                assert!(apart.min(1.0 - apart) < 1e-6, "{origin:?} {at:?}: {found:?} is not {wanted:?}");
+                // A tenth of a texel of the game. The constants of the nodes have 32 bits.
+                assert!(apart.min(1.0 - apart) < 1e-4, "{origin:?} {at:?}: {found:?} is not {wanted:?}");
             }
         }
     }

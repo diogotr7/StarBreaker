@@ -171,7 +171,7 @@ fn an_area_of_nyx1_has_heights_colours_and_a_cost() {
 
     let up = DVec3::from(centre).normalize();
     for step in [0.0, 0.5, 30.0, 5000.0] {
-        let (height, GroundColors { close, middle, far: color }) = ground.point(up, step);
+        let (height, GroundColors { close, middle, far: color, .. }) = ground.point(up, step);
         assert_eq!((height, color), (ground.height(centre, step), ground.far_color(up, step)), "{step}");
         assert_eq!([close, middle], [color; 2], "one colour for all distances from the camera");
         assert!(color.iter().all(|channel| (0.0..=1.0).contains(channel)), "{color:?}");
