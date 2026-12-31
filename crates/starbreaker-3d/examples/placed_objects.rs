@@ -26,13 +26,13 @@ fn main() {
     let placed = if ground_cover { rules.place_ground_cover(&ground, &area) } else { rules.place(&ground, &area) };
     eprintln!("{counts:?}: counted in {counted:.1?}, placed in {:.1?}", start.elapsed() - counted);
 
-    println!("geometry\tmaterial\tkind\tx\ty\tz\tqx\tqy\tqz\tqw\tsize");
+    println!("geometry\tmaterial\tkind\tx\ty\tz\tqx\tqy\tqz\tqw\tsize\thumidity\ttemperature\tcover");
     for object in &placed.objects {
         let model = &placed.models[object.model as usize];
         let ([x, y, z], [qx, qy, qz, qw]) = (object.position.to_array(), object.rotation.to_array());
         println!(
-            "{}\t{}\t{:?}\t{x:.4}\t{y:.4}\t{z:.4}\t{qx:.7}\t{qy:.7}\t{qz:.7}\t{qw:.7}\t{}",
-            model.geometry, model.material.as_deref().unwrap_or(""), object.kind, object.size,
+            "{}\t{}\t{:?}\t{x:.4}\t{y:.4}\t{z:.4}\t{qx:.7}\t{qy:.7}\t{qz:.7}\t{qw:.7}\t{}\t{}\t{}\t{}",
+            model.geometry, model.material.as_deref().unwrap_or(""), object.kind, object.size, object.climate[0], object.climate[1], model.cover.as_deref().unwrap_or(""),
         );
     }
 }

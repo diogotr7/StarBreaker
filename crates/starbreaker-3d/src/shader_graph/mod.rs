@@ -51,6 +51,7 @@ mod per_triangle;
 pub(crate) mod relief_decal;
 pub mod stencil;
 mod texmod;
+pub(crate) use pass_opacity::takes_cover;
 pub use texmod::texture_matrix;
 pub(crate) use texmod::texture_matrix_in_time;
 pub(crate) use values::glow_factor;
@@ -112,6 +113,7 @@ use starbreaker_shadergraph::tidy::lit::{self, LitCut};
 use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant};
+use starbreaker_shadergraph::vertex::OBJECT_SIZE;
 use starbreaker_shadergraph::vertex::Assumption;
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate_pixel, unproven};
 
@@ -717,7 +719,8 @@ impl Shared {
         let uniform = |kind: Kind, leaf: &str| binding.vertex_value(kind, leaf);
         // A texture matrix cell that the material moves with time stays a
         // symbol of the affine UV proof (WOR-1111).
-        let moving = |leaf: &str| binding.moving(leaf).is_some();
+        // So does the size of the object, if the table has a rule for it.
+        let moving = |leaf: &str| binding.moving(leaf).is_some() || (leaf == OBJECT_SIZE && t.is_object_value(leaf));
         let (entry, domain) = (pixel.vertex_entry.as_deref(), t.domain_entry.as_deref());
         let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &t.still_textures, &pixel.compiled, &uniform, &moving);
         let (inputs, sources) = match again {
@@ -861,7 +864,13 @@ impl Shared {
                 | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
                 | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
                 || header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM);
-            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
+            let channels = match format {
+                Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm) => 1,
+                Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm) => 2,
+                _ if header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM) => 2,
+                _ => 4,
+            };
+            Ok(DdsInfo { unorm, channels, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());

@@ -21,18 +21,21 @@ use starbreaker_shadergraph::difftest::RandomInputs;
 use starbreaker_shadergraph::graph::{Inputs, Kind, TexMode, TexRead};
 use starbreaker_shadergraph::interp::interpret;
 use starbreaker_shadergraph::variant::{Binding, LiveValue, Variant};
+use starbreaker_shadergraph::vertex::OBJECT_SIZE;
 use starbreaker_shadergraph::{MeshAttribute, Module};
 
 use super::{ShaderGraphs, TRANSLATOR_STACK, load_material_file};
 use crate::mtl::SubMaterial;
 
-/// A bark and a rock whose vertex stage has a tessellation shader, and a bark
-/// without. The bool: the material takes a cover. `BiomeAccumulationAmount`
+/// A bark and two rocks whose vertex stage has a tessellation shader, and a
+/// bark without. The last has `WorldSpaceLayerTiling`: the size of the object
+/// scales the UV of its layers and of its cover (WOR-4758). The bool: the material takes a cover. `BiomeAccumulationAmount`
 /// raises the cover, and with 0 it stays below the surface.
-const SUBJECTS: [(&str, &str, bool); 3] = [
+const SUBJECTS: [(&str, &str, bool); 4] = [
     ("objects/planets/flora/tree/picea_mariana_01/picea_mariana_01.mtl", "bark01", true),
     ("objects/planets/flora/moss/moss_blobs_02/moss_blobs_02_green.mtl", "rock_a", false),
     ("objects/planets/flora/bush/sunset_berry_01/sunset_berry_01_green.mtl", "bark", true),
+    ("objects/planets/geology/scree/angular_01/bld_a/angular_01_default_bld_a.mtl", "1001", true),
 ];
 const COVERS: &str = "Data\\Materials\\planets\\layers\\surfacegroups\\";
 const TRIALS: u64 = 48;
@@ -52,6 +55,7 @@ fn place(shade: f32) -> Values {
         ("cover_slope_limit", [0.1, 0.0, 0.0]),
         ("cover_falloff", [0.5, 0.0, 0.0]),
         ("cover_faces_up", [1.0, 0.0, 0.0]),
+        ("size", [1.75, 0.0, 0.0]),
     ])
 }
 
@@ -70,6 +74,12 @@ struct Pixel<'a> {
 impl Pixel<'_> {
     fn random(&self, name: &str) -> f32 {
         f32::from_bits(RandomInputs { seed: self.seed }.leaf(Kind::F, name))
+    }
+
+    fn uv(&self, [u, v, u2, v2, offset]: &[f32; 5]) -> f32 {
+        let uv = |set, c| self.attribute(set, c);
+        let (a, b) = (MeshAttribute::Uv, MeshAttribute::Uv2);
+        u * uv(a, 0) + v * uv(a, 1) + u2 * uv(b, 0) + v2 * uv(b, 1) + offset
     }
 
     /// A tangent frame of the world and values from 0 to 1 for the others.
@@ -106,10 +116,10 @@ impl Inputs for Pixel<'_> {
         match self.mesh.get(name) {
             Some(MeshSource::Attribute { attribute, component }) => return self.attribute(*attribute, *component).to_bits(),
             Some(MeshSource::Constant(value)) => return value.to_bits(),
-            Some(MeshSource::UvAffine([u, v, u2, v2, offset])) => {
-                let uv = |set, c| self.attribute(set, c);
-                let (a, b) = (MeshAttribute::Uv, MeshAttribute::Uv2);
-                return (u * uv(a, 0) + v * uv(a, 1) + u2 * uv(b, 0) + v2 * uv(b, 1) + offset).to_bits();
+            Some(MeshSource::UvAffine(coefficients)) => return self.uv(coefficients).to_bits(),
+            Some(MeshSource::UvAffineCells(a)) => {
+                let size = |cell: &str| if cell == OBJECT_SIZE { self.object["size"][0] } else { panic!("no value for {cell}") };
+                return a.cells.iter().fold(self.uv(&a.base), |sum, (cell, c)| sum + size(cell) * self.uv(c)).to_bits();
             }
             Some(MeshSource::Object(value)) => {
                 let number = self.object[value.name.as_str()][usize::from(value.component.unwrap_or(0))];
@@ -208,6 +218,9 @@ fn the_graph_has_the_colour_of_the_shader_body() {
         let plain = run(bare, place(1.0));
         let snow = run(&covered, place(1.0));
         assert_eq!(plain != snow, takes_cover, "{path} {name}: the cover changes the colour");
+        let scaled = bare.public_params.iter().any(|p| p.name == "WorldSpaceLayerTiling" && p.value.parse() != Ok(0.0f32));
+        let larger = Values::from_iter(place(1.0).into_iter().chain([("size", [3.5, 0.0, 0.0])]));
+        assert_eq!(snow != run(&covered, larger), scaled, "{path} {name}: the size of the object changes the UV");
         assert_ne!(snow, run(&covered, place(0.5)), "{path} {name}: the values of the object change the colour");
     }
 }

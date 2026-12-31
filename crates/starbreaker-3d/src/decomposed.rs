@@ -1,6 +1,7 @@
 //! Shared decomposed scene, material, texture and animation package generation.
 //! GLB mesh assets retain the shared sidecar's material slot indices.
 //! Scene metadata also preserves authored projectors with explicit composition refusals.
+mod cover;
 mod native_layout;
 pub(crate) use native_layout::MeshAssetNaming;
 #[cfg(test)]
@@ -1906,7 +1907,7 @@ pub(crate) fn write_decomposed_export(
                 .as_deref()
                 .map(|path| normalize_source_path(p4k, path));
             let cache_key =
-                interior_asset_lookup_key(&normalized_cgf_path, normalized_material_path.as_deref());
+                interior_asset_lookup_key(&normalized_cgf_path, normalized_material_path.as_deref(), entry.cover.as_deref());
             PrecomputedCgf {
                 normalized_cgf_path,
                 normalized_material_path,
@@ -2988,7 +2989,7 @@ fn write_material_sidecar_with(
         mtl_cache,
     );
     let relative_path =
-        material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip);
+        cover::sidecar_path(material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip), materials);
     let source = load_mtl_cached(p4k, mtl_cache, &source_material_path);
     // Every mesh of a source .mtl shares its sidecar, unless the mesh has
     // slots past it (engine default material): that content differs, and
@@ -3022,7 +3023,7 @@ fn write_material_sidecar_with(
         files.material_sidecar_reuse_hits += 1;
         return path;
     }
-    let (sidecar_materials, sidecar_original_indices) = match slots {
+    let (mut sidecar_materials, sidecar_original_indices) = match slots {
         SidecarSlots::Projected(indices) => canonical_sidecar_materials_from_source(
             source.as_deref(), materials, indices,
         ),
@@ -3035,6 +3036,12 @@ fn write_material_sidecar_with(
             }
         }
     };
+    if let SidecarSlots::Interior { .. } = slots {
+        // The source file has no cover: it depends on the place of the object.
+        for (material, index) in sidecar_materials.materials.iter_mut().zip(&sidecar_original_indices) {
+            material.cover = materials.materials.get(*index as usize).and_then(|own| own.cover.clone());
+        }
+    }
     let extracted = sidecar_materials
         .materials
         .iter()
@@ -4800,7 +4807,7 @@ fn projected_material_sidecar_path(
         geometry_path,
         mtl_cache,
     );
-    material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip)
+    cover::sidecar_path(material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip), materials)
 }
 
 fn canonical_material_source_path(
@@ -4870,11 +4877,12 @@ fn existing_asset(
     existing_asset_paths?.get(&relative_path.to_ascii_lowercase()).cloned()
 }
 
-pub(crate) fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>) -> String {
+pub(crate) fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>, cover: Option<&SubMaterial>) -> String {
     format!(
-        "{}|{}",
+        "{}|{}{}",
         cgf_path.to_ascii_lowercase(),
-        material_path.unwrap_or("").to_ascii_lowercase()
+        material_path.unwrap_or("").to_ascii_lowercase(),
+        cover::suffix(cover)
     )
 }
 
@@ -4900,6 +4908,10 @@ fn reusable_interior_asset_paths(
     format: ExportFormat,
     existing_asset_paths: Option<&ExistingAssetPaths>,
 ) -> Option<(String, Option<String>)> {
+    if entry.cover.is_some() {
+        // Only the loaded material says whether it takes the cover, and so the name of its sidecar.
+        return None;
+    }
     let mesh_asset = mesh_asset_relative_path(p4k, &entry.cgf_path, &entry.name, lod_level, format);
     let mesh_asset = existing_asset(existing_asset_paths, &mesh_asset)?;
 

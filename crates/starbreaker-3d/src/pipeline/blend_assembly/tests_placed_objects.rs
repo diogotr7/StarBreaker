@@ -1,7 +1,7 @@
-//! Tests of `placed_objects.rs`. The last one writes scenes with models of the game for
-//! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender.
+//! Tests of `placed_objects.rs`. The last two write scenes with models of the game: one for
+//! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender, and one with the rocks of captured places.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use glam::{DQuat, DVec3, EulerRot, Quat};
 use starbreaker_blend::dna::layout;
@@ -11,7 +11,7 @@ use starbreaker_nodes::StarSurface;
 use super::placed_objects::PlacedScene;
 use super::*;
 use crate::pipeline::{export_models, ExportKind, ModelLibrary};
-use crate::planet::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
+use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, PlacedObject, PlacedObjects, SoilLook, find_planet};
 
 /// A small star: the scene that needs no image but the sky.
 fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> PlanetScene<'a> {
@@ -24,12 +24,18 @@ fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> Pla
 }
 
 fn model(geometry: &str) -> ObjectModel {
-    ObjectModel { geometry: geometry.into(), material: None }
+    ObjectModel { geometry: geometry.into(), material: None, cover: None }
 }
 
 fn object(kind: ObjectKind, model: u32, x: f64) -> PlacedObject {
-    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5 }
+    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE }
 }
+
+const CLIMATE: [u16; 2] = [1000, 2000];
+const SNOW: SoilLook = SoilLook {
+    ground: [0.5, 0.25, 0.0, 0.1], bedrock: [0.1, 0.2, 0.3, 0.4],
+    cover: Some(CoverLook { color: [0.6, 0.7, 0.8], smoothness: 0.2, slope_limit: 0.9, falloff: 0.05, faces_up: true }),
+};
 
 #[test]
 fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
@@ -39,6 +45,7 @@ fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
     let placed = PlacedObjects {
         models: ["oak.cgf", "stone.cgf", "fern.cgf"].map(model).to_vec(),
         objects: vec![object(ObjectKind::Tree, 0, 1.0), object(ObjectKind::Rock, 1, 2.0), object(ObjectKind::Tree, 0, 3.0)],
+        soils: [(CLIMATE, SNOW)].into(),
     };
     let place = Place { position: [1000.0, 2000.0, 3000.0], rotation: [0.25, 0.0, 0.5] };
     let on = PlacedScene { placed: &placed, library: &library, origin: DVec3::new(0.0, 0.0, 5000.0), place };
@@ -81,12 +88,56 @@ fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
 fn a_list_that_does_not_fit_the_models_is_an_error() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()]] };
     let refused = |models: &[&str], number: u32| {
-        let placed = PlacedObjects { models: models.iter().map(|name| model(name)).collect(), objects: vec![object(ObjectKind::Tree, number, 0.0)] };
+        let placed = PlacedObjects { models: models.iter().map(|name| model(name)).collect(), objects: vec![object(ObjectKind::Tree, number, 0.0)], soils: [(CLIMATE, SNOW)].into() };
         let on = PlacedScene { placed: &placed, library: &library, origin: DVec3::ZERO, place: Place::default() };
         scene("ball", 5000.0, Some(on)).write().unwrap_err().to_string()
     };
     assert!(refused(&["oak.cgf"], 1).contains("model 1 of 1"));
     assert!(refused(&["oak.cgf", "fern.cgf"], 0).contains("1 models"));
+}
+
+/// Each point has the values that the materials read, by name. Two models with the same objects link them one time.
+#[test]
+fn a_point_has_what_its_material_takes_from_the_ground() {
+    let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()], vec!["stone".into()]] };
+    let bare = PlacedObject { climate: [3, 4], ..object(ObjectKind::Rock, 1, 0.0) };
+    let mut placed = PlacedObjects {
+        models: vec![model("stone.cgf"); 2], objects: vec![object(ObjectKind::Rock, 0, 0.0), bare],
+        soils: [(CLIMATE, SNOW), ([3, 4], SoilLook { ground: [1.0; 4], cover: None, ..SNOW })].into(),
+    };
+    // A quarter turn around X: up is -Y in the scene.
+    let place = Place { rotation: [std::f64::consts::FRAC_PI_2, 0.0, 0.0], ..Place::default() };
+    let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, origin: DVec3::Z * 5000.0, place })).write();
+    let bytes = write(&placed).unwrap();
+    let file = BlendFile::parse(&bytes).unwrap();
+    assert_eq!(file.blocks().filter(|block| block.code == *b"ID\0\0").count(), 1);
+
+    let points = file.ids(b"OB").find(|object| object.id_name() == "ball Rocks").unwrap();
+    let mesh = file.block(ptr_at(points.data, layout("Object").offset("data"))).unwrap();
+    let heads = file.block(ptr_at(mesh.data, layout("Mesh").offset("attribute_storage.dna_attributes"))).unwrap();
+    let data = |ptr: u64| file.block(ptr).unwrap().data;
+    let values: std::collections::HashMap<&str, Vec<f32>> = heads.data.chunks(layout("Attribute").size).map(|head| {
+        let (name, array) = (data(ptr_at(head, 0)), data(ptr_at(head, 16)));
+        let numbers = data(ptr_at(array, 0));
+        (cstr(name, 0, name.len()), (0..numbers.len() / 4).map(|index| f32_at(numbers, 4 * index)).collect())
+    }).collect();
+    let near = |name: &str, wanted: &[f32]| {
+        let found = &values[name];
+        assert!(found.len() == wanted.len() && found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-3), "{name}: {found:?}");
+    };
+    near("starbreaker_ground_color", &[0.5, 0.25, 0.0, 1.0, 1.0, 1.0]);
+    near("starbreaker_ground_color_srgb", &[0.7354, 0.5371, 0.0, 1.0, 1.0, 1.0]);
+    near("starbreaker_ground_gloss", &[0.1, 1.0]);
+    near("starbreaker_bedrock_color", &[0.1, 0.2, 0.3, 0.1, 0.2, 0.3]);
+    near("starbreaker_bedrock_gloss", &[0.4, 0.4]);
+    near("starbreaker_up_direction", &[0.0, -1.0, 0.0, 0.0, -1.0, 0.0]);
+    near("starbreaker_cover_color", &[0.6, 0.7, 0.8, 0.0, 0.0, 0.0]);
+    for (name, value) in [("smoothness", 0.2), ("slope_limit", 0.9), ("falloff", 0.05), ("faces_up", 1.0)] {
+        near(&format!("starbreaker_cover_{name}"), &[value, 0.0]);
+    }
+
+    placed.soils.remove(&[3, 4]);
+    assert!(write(&placed).unwrap_err().to_string().contains("[3, 4]"));
 }
 
 /// The scenes: the name, the number of objects, and metres between two of them.
@@ -115,44 +166,55 @@ fn spiral(count: u32, distance: f64) -> Vec<PlacedObject> {
             position: DVec3::new(from_axis * cos, from_axis * sin, (RADIUS * RADIUS - from_axis * from_axis).sqrt()),
             rotation: Quat::from_euler(EulerRot::ZYX, index as f32 * 0.7, 0.1 * (index as f32 * 0.3).sin(), 0.1 * (index as f32 * 0.9).cos()),
             size: 0.75 + 0.5 * (index % 101) as f32 / 100.0,
+            climate: CLIMATE,
         }
     }).collect()
+}
+
+/// The folder `STARBREAKER_PLACED_OUT` for the scenes, and the game files.
+fn output() -> (PathBuf, MappedP4k) {
+    let folder = PathBuf::from(std::env::var_os("STARBREAKER_PLACED_OUT").expect("STARBREAKER_PLACED_OUT is a folder"));
+    (folder, MappedP4k::open(std::env::var_os("STARBREAKER_TEST_P4K").expect("STARBREAKER_TEST_P4K is Data.p4k")).unwrap())
+}
+
+fn put(folder: &Path, path: &str, bytes: &[u8]) {
+    let path = folder.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn write_models(folder: &Path, p4k: &MappedP4k, name: &str, models: &[ObjectModel], options: ExportOptions) -> ModelLibrary {
+    let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let options = ExportOptions {
+        kind: ExportKind::Decomposed, format: crate::pipeline::ExportFormat::Blend, lod_level: 0, shader_graphs: true,
+        decomposed_output_root: Some(folder.to_owned()), ..options
+    };
+    let (export, library) = export_models(&db, p4k, name, models, &options).unwrap();
+    export.files.iter().for_each(|file| put(folder, &file.relative_path, &file.bytes));
+    library
 }
 
 /// Writes [`SCENES`] and what they must hold into the folder `STARBREAKER_PLACED_OUT`.
 #[test]
 #[ignore = "writes scenes for tests/data/placed_objects_roundtrip.py; needs Data.p4k (STARBREAKER_TEST_P4K) and STARBREAKER_PLACED_OUT"]
 fn write_scenes_for_the_check_in_blender() {
-    let folder = PathBuf::from(std::env::var_os("STARBREAKER_PLACED_OUT").expect("STARBREAKER_PLACED_OUT is a folder"));
-    let p4k = MappedP4k::open(std::env::var_os("STARBREAKER_TEST_P4K").expect("STARBREAKER_TEST_P4K is Data.p4k")).unwrap();
-    let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
-    let db = Database::from_bytes(&dcb).unwrap();
-    let put = |path: &str, bytes: &[u8]| {
-        let path = folder.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
-    };
-
+    let (folder, p4k) = output();
     let models: Vec<ObjectModel> = MODELS.iter().map(|(_, path)| model(&format!("Objects/planets/{path}"))).collect();
-    let options = ExportOptions {
-        kind: ExportKind::Decomposed, format: crate::pipeline::ExportFormat::Blend, lod_level: 0, shader_graphs: true,
-        decomposed_output_root: Some(folder.clone()), ..ExportOptions::default()
-    };
-    let (export, library) = export_models(&db, &p4k, "placed models", &models, &options).unwrap();
-    export.files.iter().for_each(|file| put(&file.relative_path, &file.bytes));
-    put("models.json", &serde_json::to_vec(&library.models).unwrap());
+    let library = write_models(&folder, &p4k, "placed models", &models, ExportOptions::default());
+    put(&folder, "models.json", &serde_json::to_vec(&library.models).unwrap());
 
     let turn = DQuat::from_euler(EulerRot::ZYX, 0.4, -0.3, 0.2);
     let (z, y, x) = turn.to_euler(EulerRot::ZYX);
     let origin = DVec3::new(0.0, 0.0, RADIUS);
     let place = Place { position: (turn * origin).to_array(), rotation: [x, y, z] };
     for (name, count, distance) in SCENES {
-        let placed = PlacedObjects { models: models.clone(), objects: spiral(count, distance) };
+        let placed = PlacedObjects { models: models.clone(), objects: spiral(count, distance), soils: [(CLIMATE, SNOW)].into() };
         let start = Instant::now();
         let on = PlacedScene { placed: &placed, library: &library, origin, place };
         let blend = PlanetScene { body_rotation: [x, y, z], ..scene(name, RADIUS, Some(on)) }.write().unwrap();
         println!("{name}: {count} objects, {} bytes, {:.2} s", blend.len(), start.elapsed().as_secs_f32());
-        put(&format!("Packages/{name}/scene.blend"), &blend);
+        put(&folder, &format!("Packages/{name}/scene.blend"), &blend);
         // For each object 10 numbers of 64 bits: kind, model, then position, rotation (w, x, y, z) and size in the scene, in metres.
         let expected = placed.objects.iter().flat_map(|object| {
             let (position, rotation) = (turn * object.position, turn * object.rotation.as_dquat());
@@ -162,6 +224,41 @@ fn write_scenes_for_the_check_in_blender() {
                 f64::from(object.size),
             ]
         });
-        put(&format!("Packages/{name}/expected.bin"), &expected.flat_map(f64::to_le_bytes).collect::<Vec<_>>());
+        put(&folder, &format!("Packages/{name}/expected.bin"), &expected.flat_map(f64::to_le_bytes).collect::<Vec<_>>());
+    }
+}
+
+/// Places on microTech with a captured game frame (WOR-4772): the name, the camera in metres in the axes of the planet, and
+/// how far to go from it. Test subjects, never production selectors.
+const CAPTURED: [(&str, [f64; 3], f64); 2] = [
+    ("rocks on sand and soil", [943_078.498_17, -304_769.708, 145_672.392_7], 45.0),
+    ("rocks on snow", [445_001.335_9, 481_553.734_6, -757_139.158_2], 55.0),
+];
+
+/// Writes a scene with the rocks around each of [`CAPTURED`], with the camera at the origin of the scene.
+#[test]
+#[ignore = "writes scenes to compare with a game frame; needs Data.p4k (STARBREAKER_TEST_P4K) and STARBREAKER_PLACED_OUT"]
+fn write_the_rocks_of_captured_places() {
+    let (folder, p4k) = output();
+    let planet = find_planet(&p4k, "stanton4").unwrap();
+    let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
+    for (name, camera, reach) in CAPTURED {
+        let origin = DVec3::from(camera);
+        let mut placed = rules.place(&ground, &Area::new(&planet, camera, 2.0 * reach, reach).unwrap());
+        placed.objects.retain(|object| object.kind == ObjectKind::Rock && object.position.distance(origin) < reach);
+        assert!(!placed.objects.is_empty(), "{name} has rocks");
+        let mut models = Vec::new();
+        for object in &mut placed.objects {
+            let model = &placed.models[object.model as usize];
+            object.model = models.iter().position(|known| known == model).unwrap_or_else(|| {
+                models.push(model.clone());
+                models.len() - 1
+            }) as u32;
+            println!("{name}: {} {:?} at {:.1} m, climate {:?}", model.geometry, model.cover, object.position.distance(origin), object.climate);
+        }
+        placed.models = models;
+        let library = write_models(&folder, &p4k, &format!("{name} models"), &placed.models, ExportOptions { texture_mip: 0, ..ExportOptions::default() });
+        let on = PlacedScene { placed: &placed, library: &library, origin, place: Place::default() };
+        put(&folder, &format!("Packages/{name}/scene.blend"), &scene(name, f64::from(planet.radius), Some(on)).write().unwrap());
     }
 }

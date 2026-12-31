@@ -5,7 +5,7 @@
 //! Every place is fixed by the data of the body. `cells` has the points where an object can stand, `chance` the seed
 //! of a point, `choice` picks the group of models that stands there, and `spawn` puts each model of the group around the
 //! point. `presets` reads the groups, and `areas` has the boxes that keep objects away. The heights and the climate
-//! come from [`Ground`].
+//! come from [`Ground`]. `surface` has what lies on the objects there, and in what colour.
 //!
 //! The rule was read from the program and compared with the objects of a game frame on microTech, one by one (WOR-4746):
 //! `tests/planet_objects.rs` has some of them. That place has no coast, no area that keeps objects away, no ice and no
@@ -21,6 +21,7 @@ mod choice;
 mod ground_cover;
 mod presets;
 mod spawn;
+mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -38,8 +39,9 @@ use self::choice::{GroundKind, Site};
 use self::ground_cover::Grid;
 use self::presets::Presets;
 use self::spawn::Stand;
+use self::surface::SurfaceGroups;
 use super::far_colors::NO_PRESET;
-use super::{Area, Ground, ObjectKind, PlacedObject, PlacedObjects, Planet, planet_error, planet_text};
+use super::{Area, Ground, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, Planet, planet_error, planet_text};
 use crate::Error;
 
 /// Metres between the points that give the normal of the ground.
@@ -67,6 +69,7 @@ pub struct ObjectRules {
     points: Vec<TablePoint>,
     /// `None`: the body has no ground cover.
     cover_grid: Option<Grid>,
+    surfaces: SurfaceGroups,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,6 +101,11 @@ struct Data {
     areas: Vec<AreaSource>,
     #[serde(rename = "oceanParams")]
     ocean: OceanSource,
+    /// The surface group of each entry of the climate, with a layer of the ground.
+    #[serde(rename = "groundTexIDLUT")]
+    surface_table: Vec<Vec<u8>>,
+    #[serde(rename = "biomeAccumulationParams")]
+    surfaces: surface::Source,
 }
 
 #[derive(Deserialize)]
@@ -191,7 +199,7 @@ impl ObjectRules {
     pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
         let lacks = |reason: String| planet_error(&planet.container, reason);
         let (file, json) = planet_text(p4k, &planet.container)?.ok_or_else(|| lacks("holds no planet data".into()))?;
-        let Data { general, ground_kinds, areas, ocean } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
+        let Data { general, ground_kinds, areas, ocean, surface_table, surfaces } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
         if general.points_of_the_mesh {
             return Err(lacks("its objects stand on the points of its mesh, which is not supported".into()));
         }
@@ -225,12 +233,13 @@ impl ObjectRules {
             keep_out: areas.iter().filter_map(KeepOut::new).collect(),
             points: point_table(),
             cover_grid: if general.no_ground_cover { None } else { Grid::new(planet.radius.into(), general.sphere.depth) },
+            surfaces: SurfaceGroups::load(p4k, &file, surfaces, &surface_table)?,
         })
     }
 
     /// The objects that stand in `area`, in the same order each time. `ground` is that of the same body.
     pub fn place(&self, ground: &Ground, area: &Area) -> PlacedObjects {
-        self.collect(self.cells(area), |cell, add| self.fill(ground, area, cell, add))
+        self.collect(ground, self.cells(area), |cell, add| self.fill(ground, area, cell, add))
     }
 
     /// How many objects of each kind [`Self::place`] gives. It does all of the work but keeps no object.
@@ -239,7 +248,7 @@ impl ObjectRules {
     }
 
     /// The objects that `fill` gives for each part of the ground.
-    fn collect<T: Send + Sync>(&self, parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> PlacedObjects {
+    fn collect<T: Send + Sync>(&self, ground: &Ground, parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> PlacedObjects {
         let mut objects: Vec<PlacedObject> = parts.par_iter()
             .flat_map_iter(|part| {
                 let mut objects = Vec::new();
@@ -247,15 +256,17 @@ impl ObjectRules {
                 objects
             })
             .collect();
-        // Only the models that stand somewhere, in the order of the first object of each.
-        let (mut models, mut numbers) = (Vec::new(), HashMap::new());
+        // Only the models that stand somewhere, in the order of the first object of each. One under another cover is another
+        // model.
+        let (mut models, mut numbers, mut looks) = (Vec::new(), HashMap::new(), HashMap::new());
         for object in &mut objects {
-            object.model = *numbers.entry(object.model).or_insert_with(|| {
-                models.push(self.presets.models[object.model as usize].clone());
+            let (_, cover) = *looks.entry(object.climate).or_insert_with(|| self.surfaces.look(ground, object.climate));
+            object.model = *numbers.entry((object.model, cover)).or_insert_with(|| {
+                models.push(ObjectModel { cover: cover.map(str::to_owned), ..self.presets.models[object.model as usize].clone() });
                 models.len() as u32 - 1
             });
         }
-        PlacedObjects { models, objects }
+        PlacedObjects { models, objects, soils: looks.into_iter().map(|(climate, (look, _))| (climate, look)).collect() }
     }
 
     /// The number of the objects that `fill` gives.
@@ -323,7 +334,7 @@ impl ObjectRules {
         let Some((group, group_seed)) = self.choose(&site, |offset| ground.object_bedrock(slope, offset, &soil)) else { return };
         let stand = Stand {
             up, distance: self.radius + height, normal, slope, mask: soil.mask, climate: soil.climate, on_ice: ice.is_some(), seed, group_seed,
-            keep_out,
+            place_climate: soil.place_climate, keep_out,
         };
         self.spawn(&stand, group, |up| ground.object_height(up), add);
     }

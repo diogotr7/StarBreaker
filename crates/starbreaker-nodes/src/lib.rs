@@ -98,7 +98,7 @@ pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
-pub use placed_objects::{placed_objects_group, write_points, Point, PLACED_OBJECTS_MODIFIER};
+pub use placed_objects::{placed_objects_group, write_points, Point, PointValue, PointValues, PLACED_OBJECTS_MODIFIER};
 pub use planet::{Ground, PlanetSurface, GROUND_COLOR, GROUND_HEIGHT};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use planet_air_inside::{AirInside, AirInsideLayout, AirLayer, AirPart, LightInside};

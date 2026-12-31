@@ -26,7 +26,7 @@ fn blocks(humidity: u8, temperature: u8) -> Blocks {
 
 /// A body whose height is the value of its tiles. `cells` has the tile and the offset of a column and a row.
 fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) -> (u8, u8)) -> Ground {
-    let color = |red: f32| Map::table([(1, vec![[red, 0.0, 0.0]])]);
+    let color = |red: f32| Map::table([(1, vec![[red, 0.0, 0.0, red / 4.0]])]);
     Ground {
         mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d },
         height_scale: 0.0,
@@ -43,6 +43,11 @@ fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) ->
         footing_climate: blocks(128, 128),
         ice: None,
     }
+}
+
+/// Flat ground: red 1 and gloss 0.25 for the soil, 2 and 0.5 for the bedrock.
+pub(in crate::planet) fn plain_ground() -> Ground {
+    ground(true, vec![tile(1, |_, _| 0.0)], |_, _| (0, 0))
 }
 
 /// The direction of a place in the global maps, 0 to 1. The latitude is that of the arcsine of the shader.
@@ -121,7 +126,7 @@ fn the_climate_map_is_read_half_a_cell_further() {
     let mut ground = ground(true, vec![tile(1, |_, _| 0.0)], |_, _| (0, 0));
     ground.climate = Map::repeating([CELLS as u32; 2], (0..CELLS * CELLS).map(|cell| [if cell % CELLS == 4 { 0.75 } else { 0.0 }, 0.5]).collect(), 0.5).unwrap();
     // Red is the humidity, from a table of 2 x 2 texels.
-    ground.near_colors = Map::table([(2, [0.25, 0.75, 0.25, 0.75].map(|red| [red, 0.0, 0.0]).to_vec())]);
+    ground.near_colors = Map::table([(2, [0.25, 0.75, 0.25, 0.75].map(|red| [red, 0.0, 0.0, 0.0]).to_vec())]);
     let red = |x: f64| ground.color_at(direction(x / CELLS as f64, 0.5), 0.0)[0];
     assert!((red(4.0) - 0.75).abs() < 1e-5 && (red(4.5) - 0.375).abs() < 1e-5 && (red(5.0) - 0.25).abs() < 1e-5, "{} {}", red(4.0), red(4.5));
 }
@@ -291,6 +296,9 @@ fn the_soil_of_an_object_is_the_mix_of_the_maps() {
     // The body has 128 of 255, which is entry 64 of 128. 255 and 0 in the tile move it by half of 64, a little less here.
     assert_eq!([4.1, 4.9].map(|x| soil(x).entry), [[64, 64], [80, 48]]);
     assert_eq!(soil(4.5).climate, [191, 64]);
+    // The place has the same climate in steps of 1/65535.
+    assert_eq!([4.1, 4.9].map(|x| soil(x).place_climate.map(|value| usize::from(value >> 9))), [4.1, 4.9].map(|x| soil(x).entry));
+    assert_eq!(ground.object_colors([0, 65535]), [[1.0, 0.0, 0.0, 0.25], [2.0, 0.0, 0.0, 0.5]]);
 }
 
 #[test]

@@ -21,7 +21,7 @@ mod mapping;
 mod processor;
 mod rings;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod tiles;
 
 use glam::DVec3;
@@ -89,8 +89,9 @@ pub struct Ground {
     /// The tile of each cell of the splat map, as a place in `tiles`, and the value of its offset.
     cells: Vec<(u8, u8)>,
     tiles: Vec<Tile>,
-    near_colors: Map<3>,
-    bedrock_colors: Map<3>,
+    /// Linear RGB and gloss.
+    near_colors: Map<4>,
+    bedrock_colors: Map<4>,
     /// The climate map again, as the processor reads it.
     footing_climate: Blocks,
     /// The height of the sea level over the radius, where the sea is ice.
@@ -238,7 +239,8 @@ impl Ground {
         let climate = std::array::from_fn(|axis| (global[axis] + (local[axis] - 0.5) * self.influence[axis]).clamp(0.0, 1.0));
         let bedrock = is_bedrock(self.slope(up, &spot, step), self.bedrock_slope, local[0]);
         let table = if bedrock { &self.bedrock_colors } else { &self.near_colors };
-        table.read(climate, TABLE_LEVEL).map(|channel| channel as f32)
+        let [red, green, blue, _] = table.read(climate, TABLE_LEVEL);
+        [red, green, blue].map(|channel| channel as f32)
     }
 
     fn global<const N: usize>(&self, map: &Map<N>, uv: [f64; 2], step: f64) -> [f64; N] {
@@ -313,6 +315,10 @@ fn one_byte_texels(image: &DdsFile) -> Option<&[u8]> {
 }
 
 /// The game makes the colours linear before it filters them.
-fn color_map(table: &ColorTable) -> Map<3> {
-    Map::table(table.mips.iter().map(|mip| (mip.size, colors(&mip.texels, true).as_chunks::<3>().0.to_vec())))
+fn color_map(table: &ColorTable) -> Map<4> {
+    Map::table(table.mips.iter().map(|mip| {
+        let colors = colors(&mip.texels, true);
+        let texels = colors.as_chunks::<3>().0.iter().zip(&mip.texels);
+        (mip.size, texels.map(|([red, green, blue], [.., gloss])| [*red, *green, *blue, f32::from(*gloss) / 255.0]).collect())
+    }))
 }

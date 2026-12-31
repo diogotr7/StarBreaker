@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 
 use super::areas::AreaKind;
 use super::presets::{Brush, Cover, Group, Preset};
+use super::surface::tests::surfaces;
 use super::*;
 use crate::planet::ObjectModel;
+use crate::planet::ground::tests::plain_ground;
 
 pub(super) const RADIUS: f64 = 1e6;
 
@@ -52,18 +54,19 @@ pub(super) fn rules(presets: &[&[Group]], lists: &[&[(u32, usize)]]) -> ObjectRu
         ground_kinds: vec![GroundKind { lists: lists.iter().map(|list| list.to_vec()).collect(), coast: Some(1) }],
         presets: Presets {
             presets: presets.iter().map(|groups| Preset { groups: groups.to_vec() }).collect(),
-            models: vec![ObjectModel { geometry: "stone".into(), material: None }],
+            models: vec![ObjectModel { geometry: "stone".into(), material: None, cover: None }],
             offsets: [(4, vec![DVec3::new(5.0, 0.0, 0.0), DVec3::new(0.0, 7.0, 1.0)])].into(),
         },
         keep_out: Vec::new(),
         points: Vec::new(),
         cover_grid: None,
+        surfaces: surfaces(),
     }
 }
 
 /// A point on top of the body, on flat ground at the height 0.
 const STAND: Stand = Stand {
-    up: DVec3::Z, distance: RADIUS, normal: DVec3::Z, slope: 0.0, mask: 100, climate: [255, 255], on_ice: false, seed: 10, group_seed: 3, keep_out: &[],
+    up: DVec3::Z, distance: RADIUS, normal: DVec3::Z, slope: 0.0, mask: 100, climate: [255, 255], place_climate: [7, 8], on_ice: false, seed: 10, group_seed: 3, keep_out: &[],
 };
 
 fn spawned(stand: Stand, group: &Group, height: f64) -> Vec<PlacedObject> {
@@ -195,6 +198,19 @@ fn an_area_keeps_away_what_it_is_for() {
     }
     // 2 m of room: the side of the box is 1.5 m away here, and 2.5 m a metre further.
     assert_eq!(count(AreaKind::Hole, DVec3::new(-1e-6, 0.0, 1.0).normalize()), 1);
+}
+
+/// One model on two kinds of ground is two models, and the objects of a point share their look.
+#[test]
+fn a_model_has_an_entry_for_each_cover() {
+    let (ground, rules) = (plain_ground(), rules(&[], &[]));
+    let stand = |place_climate| Stand { place_climate, ..STAND };
+    let points = vec![stand([0, 0]), stand([65535, 0]), stand([100, 0]), stand([65535, 65535])];
+    let placed = rules.collect(&ground, points, |stand, add| rules.spawn(stand, &group(100.0), |_| 0.0, |object| add(object)));
+    assert_eq!(placed.objects.iter().map(|object| (object.model, object.climate[0])).collect::<Vec<_>>(), [(0, 0), (1, 65535), (0, 100), (2, 65535)]);
+    assert_eq!(placed.models.iter().map(|model| (&*model.geometry, model.cover.as_deref())).collect::<Vec<_>>(), [("stone", Some("sand.mtl")), ("stone", Some("snow.mtl")), ("stone", None)]);
+    assert_eq!(placed.soils.len(), 4);
+    assert_eq!(placed.soils[&[100, 0]], rules.surfaces.look(&ground, [100, 0]).0);
 }
 
 #[test]

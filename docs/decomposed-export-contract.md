@@ -1982,6 +1982,7 @@ Each `*.materials.json` sidecar preserves:
 - structured `texture_transform` objects derived from authored `TexMod` blocks when texture UV animation or tiling metadata is present
 - public params as structured JSON values where simple coercion is safe
 - layer manifests including source material paths, authored layer attrs, `Submtl`-selected resolved layer-material metadata, palette routing, UV tiling, resolved layer snapshots, per-layer semantic `texture_slots`, and exported layer texture references
+- `cover_texture_slots` (optional, per submaterial): the texture slots of the material that covers this one (soil, sand or snow on a rock, see [Placed objects](#placed-objects)), in the form of `texture_slots`. Only a submaterial that takes a cover has it
 - authored material-set metadata such as root attributes and root-level `PublicParams`
 - authored submaterial attributes exactly as read from the `.mtl`
 - authored per-texture metadata, including nested child blocks such as `TexMod`
@@ -3836,7 +3837,14 @@ No command writes these yet (WOR-4757): `scene.blend` can have them, `scene.json
   points keep single precision over an area, not over the body.
 - Three point attributes: `starbreaker_rotation` (quaternion), `starbreaker_size` (a factor) and `starbreaker_model` (the number
   of the model, from 0). A material can read them with the type `Instancer` of the Attribute node.
+- A point also has each value of the table "Values of the object" in `docs/shader-graph-contract.md`, as `starbreaker_<name>`:
+  the colour and the gloss of the soil and of the bedrock, the up direction in the axes of the scene, and how the cover lies on
+  the object (WOR-4758). The game takes them from the climate at the point that spawned the object, so all objects of a point
+  have the same. A place with no cover has 0 for the values of the cover, and its material does not read them.
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
+- What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
+  one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is
+  that of the textures of the cover. A model whose materials take no cover is one model everywhere.
 - The models are objects of the `scene.blend` of another package, linked from there, so each is stored one time. The collection
   `<body> Models` has a child collection for each model and is not in the scene. `Collection Info` sorts by name, so the name of
   a child starts with the number of its model.
