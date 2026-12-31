@@ -317,6 +317,20 @@ export interface PlanetArea {
   detail: number | null;
 }
 
+/** The objects of an area: the options `--objects` and `--ground-cover-width`, in metres. */
+export interface PlanetObjects {
+  rocks: boolean;
+  trees: boolean;
+  plants: boolean;
+  /** Of the square with ground cover; null for the whole area, 0 for none. */
+  ground_cover_width: number | null;
+}
+
+/** An area to export with its objects. */
+export interface ChosenArea extends PlanetArea {
+  objects: PlanetObjects;
+}
+
 export interface PlanetPlace {
   name: string;
   /** Tells places with one name apart. */
@@ -330,6 +344,8 @@ export interface PlanetAreaBody {
   radius: number;
   /** The widest area that it can have. */
   widest: number;
+  /** What a package with objects does not have. */
+  objects_note: string;
   places: PlanetPlace[];
 }
 
@@ -345,6 +361,17 @@ export interface PlanetAreaCost {
   /** Size of the Blender file. */
   file: number;
   /** Why the area cannot be exported. */
+  blocked: string | null;
+}
+
+/** How many objects the export of an area has. */
+export interface PlanetObjectCount {
+  /** The number for each chosen kind, by its name. */
+  kinds: Record<string, number>;
+  objects: number;
+  /** Bytes of main memory that Blender needs for them, with the ground not counted. */
+  memory: number;
+  /** Why they cannot be exported. */
   blocked: string | null;
 }
 
@@ -379,10 +406,15 @@ export async function planetAreaCost(body: string, area: PlanetArea): Promise<Pl
   return invoke<PlanetAreaCost>("planet_area_cost", { body, area });
 }
 
+/** Count the objects of an area of the open body. A new count stops the one before it; null when no kind is chosen. */
+export async function planetAreaObjects(body: string, area: ChosenArea): Promise<PlanetObjectCount | null> {
+  return invoke<PlanetObjectCount | null>("planet_area_objects", { body, area });
+}
+
 /** A body of an export job; `area` is null for the whole body. */
 export interface PlanetBodyExport {
   id: string;
-  area: PlanetArea | null;
+  area: ChosenArea | null;
 }
 
 /** Export stars, planets and moons. Resolves when the job ends; `cancelExport` stops it. */

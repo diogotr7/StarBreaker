@@ -5,6 +5,7 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use glam::{DVec3, Quat};
 use starbreaker_3d::planet::{
@@ -169,7 +170,7 @@ fn a_plan_has_both_layers_and_says_what_fits() {
     let centre = captured(TREES_AND_ROCKS).iter().map(|object| object.position).sum::<DVec3>().normalize().to_array();
     let area = |width: f64| Area::new(&planet, centre, width, 100.0).unwrap();
     let all = ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: None };
-    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice).unwrap().count().clone() };
+    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice, &AtomicBool::new(false)).unwrap().count().clone() };
 
     let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
     let (large, cover) = (rules.count(&ground, &area(2000.0)), rules.count_ground_cover(&ground, &area(500.0)));
@@ -180,6 +181,9 @@ fn a_plan_has_both_layers_and_says_what_fits() {
     let rocks = plan(2000.0, ObjectChoice { rocks: true, ground_cover_width: Some(0.0), ..Default::default() });
     let each = |count: &ObjectCount| count.memory as f64 / count.objects as f64;
     assert!(each(&trees) < each(&small) && each(&small) < each(&rocks), "a rock needs more memory than a tree");
+
+    let stopped = plan_objects(&p4k, &planet, &area(12_000.0), all, &AtomicBool::new(true)).err().unwrap().to_string();
+    assert!(stopped.contains("was stopped"), "{stopped}");
 
     let start = std::time::Instant::now();
     let many = plan(12_000.0, all);

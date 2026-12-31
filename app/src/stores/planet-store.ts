@@ -5,7 +5,7 @@ import {
   onPlanetExportProgress,
   planetExport,
   planetList,
-  type PlanetArea,
+  type ChosenArea,
   type PlanetExportDone,
   type PlanetSystem,
 } from "../lib/commands";
@@ -19,14 +19,14 @@ interface PlanetState {
   listError: string | null;
   selected: Set<string>;
   /** The area to export of a body, by id. A body that is not here is exported whole. */
-  areas: Record<string, PlanetArea>;
+  areas: Record<string, ChosenArea>;
   result: PlanetExportDone | null;
   load: () => Promise<void>;
   toggle: (id: string) => void;
   selectAll: () => void;
   clear: () => void;
   /** Choose an area of a body and select the body. null is the whole body again. */
-  setArea: (id: string, area: PlanetArea | null) => void;
+  setArea: (id: string, area: ChosenArea | null) => void;
   /** Export the selection. It runs on when the user opens another section. */
   exportSelected: (outputDir: string) => Promise<void>;
 }
