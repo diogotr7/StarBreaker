@@ -83,6 +83,7 @@ mod star;
 mod support;
 mod surface;
 mod surface_use;
+mod translucent;
 mod view;
 
 pub use builder::is_set_to as has_setting;

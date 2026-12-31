@@ -214,7 +214,7 @@ fn a_gbuffer_channel_that_the_lighting_model_does_not_read_does_not_refuse() {
     for number in [6, 7, 9, 10] {
         not_drawn("no red chroma of a grey reflectance", &t, &sub, &model(number), SPECULAR_W);
     }
-    for number in [6, 7, 11] {
+    for number in [6, 7] {
         not_drawn("no blue chroma and no transmittance", &t, &sub, &model(number), SPECULAR_Z);
     }
 }
@@ -222,8 +222,8 @@ fn a_gbuffer_channel_that_the_lighting_model_does_not_read_does_not_refuse() {
 #[test]
 fn a_gbuffer_channel_that_the_lighting_model_reads_refuses() {
     let (t, sub) = (gbuffer(), sub());
-    for number in [4, 5] {
-        drawn("cloth or coat amount", &t, &sub, &model(number), ALBEDO_W);
+    for number in [4, 5, 6] {
+        drawn("cloth or coat amount, or the share of grass", &t, &sub, &model(number), ALBEDO_W);
     }
     for number in [0, 4, 5] {
         drawn("blue chroma", &t, &sub, &model(number), SPECULAR_Z);
@@ -231,6 +231,9 @@ fn a_gbuffer_channel_that_the_lighting_model_reads_refuses() {
     }
     for number in [9, 10] {
         drawn("transmittance", &t, &sub, &model(number), SPECULAR_Z);
+    }
+    for channel in [ALBEDO_W, SPECULAR_Z, SPECULAR_W] {
+        drawn("transmittance colour", &t, &sub, &model(11), channel);
     }
     drawn("the lighting model", &t, &sub, &model(0), MODEL);
 }
@@ -271,7 +274,10 @@ fn a_gbuffer_channel_that_one_of_the_selected_models_reads_refuses() {
         ([7, 5], ALBEDO_W, true),
         ([7, 9], SPECULAR_W, false),
         ([0, 9], SPECULAR_W, true),
-        ([7, 11], SPECULAR_Z, false),
+        ([6, 7], SPECULAR_Z, false),
+        ([7, 11], SPECULAR_Z, true),
+        ([7, 11], SPECULAR_W, true),
+        ([7, 11], ALBEDO_W, true),
         ([7, 9], SPECULAR_Z, true),
         ([7, 0], SPECULAR_Z, true),
     ] {

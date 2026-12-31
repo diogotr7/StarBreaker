@@ -1,6 +1,6 @@
 //! What looks random in the places of the objects: the seed of a point ([`point_seed`], [`cover_seed`]), its rolls
-//! ([`Rolls`]) and the table of 256 numbers that turns, moves and sizes the objects ([`table`]). All of it is fixed by the place on the
-//! body, with 32-bit numbers that wrap.
+//! ([`Rolls`]), the table of 256 numbers that turns, moves and sizes the objects ([`table`]), and the number that an object
+//! gives to its material ([`own_number`]). All of it is fixed by the place on the body, with 32-bit numbers that wrap.
 
 /// The seed of the point `id` of the cell `[column, row]`. `tile` is where the point is in its ground tile.
 pub(super) fn point_seed([column, row]: [i32; 2], tile: [i32; 2], id: u32) -> u32 {
@@ -55,6 +55,13 @@ pub(super) fn table(number: u32) -> f32 {
     f32::from(TABLE[(number & 255) as usize]) / 255.0
 }
 
+/// The number that the material of an object gets: the low byte of the seed that turns and sizes it, and never 0. Read from
+/// the program (0x142b01035 for trees, rocks and large plants, 0x1429c0e5a for the ground cover, in 5.0.205.33738). It is
+/// that of the game for all 21,848 trees and rocks and all 178 objects of the ground cover of a frame (WOR-4780).
+pub(super) fn own_number(seed: u32) -> u8 {
+    (seed as u8).max(1)
+}
+
 /// The table of the program (0x148a38210 in 5.0.205.33738). It is in no data file: it is the well-known random table of
 /// the game Doom.
 const TABLE: [u8; 256] = [
@@ -93,6 +100,12 @@ mod tests {
             assert_ne!(seed, other);
         }
         assert_eq!(seed, point_seed([3, -4], [500, 700], 9));
+    }
+
+    #[test]
+    fn the_number_of_an_object_is_the_low_byte_of_its_seed_and_never_0() {
+        assert_eq!([1, 255, 0x1234_5678, u32::MAX].map(own_number), [1, 255, 0x78, 255]);
+        assert_eq!([0, 256, 0xffff_ff00].map(own_number), [1; 3]);
     }
 
     #[test]

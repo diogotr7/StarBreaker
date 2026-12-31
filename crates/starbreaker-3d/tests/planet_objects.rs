@@ -1,5 +1,6 @@
 //! LIVE test of where the trees, the rocks and the ground cover of a planet stand (`starbreaker_3d::planet::ObjectRules`):
-//! the objects of a frame of the game are there, and rocks have the climate and the cover that they have in the game. The ids and the place are test subjects, never production selectors.
+//! the objects of a frame of the game are there with their own numbers, and rocks have the climate and the cover that they have in the game.
+//! The ids and the place are test subjects, never production selectors.
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
@@ -33,6 +34,7 @@ struct Captured {
     position: DVec3,
     rotation: Quat,
     size: f32,
+    number: u8,
 }
 
 fn captured(table: &'static str) -> Vec<Captured> {
@@ -41,8 +43,14 @@ fn captured(table: &'static str) -> Vec<Captured> {
             let mut columns = line.split('\t');
             let geometry = columns.next().unwrap();
             let numbers: Vec<f64> = columns.map(|number| number.parse().unwrap()).collect();
-            let [x, y, z, qx, qy, qz, qw, size] = numbers[..] else { panic!("{line}") };
-            Captured { geometry, position: DVec3::new(x, y, z), rotation: Quat::from_array([qx, qy, qz, qw].map(|part| part as f32)).normalize(), size: size as f32 }
+            let [x, y, z, qx, qy, qz, qw, size, number] = numbers[..] else { panic!("{line}") };
+            Captured {
+                geometry,
+                position: DVec3::new(x, y, z),
+                rotation: Quat::from_array([qx, qy, qz, qw].map(|part| part as f32)).normalize(),
+                size: size as f32,
+                number: number as u8,
+            }
         })
         .collect()
 }
@@ -127,6 +135,7 @@ fn compare(
         assert!(found.position.distance(object.position) < 0.04, "{} at {}: {}", object.geometry, object.position, found.position);
         let turn = found.rotation.angle_between(object.rotation).to_degrees();
         assert!(turn < 0.3 && (found.size - object.size).abs() < 1e-3, "{} at {}: {turn} degrees, size {} and {}", object.geometry, object.position, found.size, object.size);
+        assert_eq!(found.number, object.number, "{} at {}", object.geometry, object.position);
     }
 
     let counts = count(&rules, &ground, &area);

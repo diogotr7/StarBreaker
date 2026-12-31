@@ -11,6 +11,12 @@
 //! the material (`TEXCOORD5` or `TEXCOORD7`). A rule finds it by the texture
 //! that the vertex shader reads it from ([`ObjectRule::vertex_texture`]).
 //!
+//! A value can also be some bits of a word of the instance that the shader uses
+//! as a whole number ([`ObjectRule::field`]): the number of a plant, which is the
+//! column of its tint (WOR-4780). It fills those bits only where the shader does
+//! integer logic with them. The same bits as a plain float stay the input that
+//! `instance_words` makes of them: the engine keeps two things in one byte.
+//!
 //! A cover is a second material that the shader puts on the surface (snow,
 //! sand). Its textures are one element of the engine's texture arrays, and the
 //! element depends on the place. The caller names the cover material, so the
@@ -39,11 +45,29 @@ pub struct ObjectRule {
     /// Two such inputs give no source.
     #[serde(default)]
     pub vertex_texture: Option<String>,
+    /// In place of `leaves`: bits of a word in `instance_words`, for integer
+    /// logic. The value is the whole number in them.
+    #[serde(default)]
+    pub field: Option<WordBits>,
     /// The value for an object that does not have it: one number, or three
     /// for a vector.
     pub default: Vec<f64>,
     /// Where the default comes from.
     pub why: String,
+}
+
+/// Bits `shift .. shift + width` of the word `word`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WordBits {
+    pub word: String,
+    pub shift: u32,
+    pub width: u32,
+}
+
+/// The leaf that has the value of bits `shift .. shift + width` of `word`.
+pub(super) fn field_leaf(word: &str, shift: u32, width: u32) -> String {
+    format!("{word}[{shift}:{width}]")
 }
 
 /// The cover of a material (see the module text).
@@ -83,11 +107,16 @@ pub struct ObjectValue {
 
 impl ObjectRule {
     pub(super) fn check(&self, name: &str) -> Result<(), String> {
-        let leaves = if self.vertex_texture.is_some() { 0 } else { self.default.len() };
-        let fits = matches!(self.default.len(), 1 | 3) && self.leaves.len() == leaves;
+        let elsewhere = self.vertex_texture.is_some() || self.field.is_some();
+        let leaves = if elsewhere { 0 } else { self.default.len() };
+        // A whole number of up to 24 bits is exact as a float.
+        let bits = self.field.as_ref().is_none_or(|f| {
+            self.vertex_texture.is_none() && (1..=24).contains(&f.width) && f.shift + f.width <= 32 && self.default.len() == 1
+        });
+        let fits = matches!(self.default.len(), 1 | 3) && self.leaves.len() == leaves && bits;
         if !fits || self.default.iter().any(|v| !v.is_finite()) || self.why.trim().is_empty() {
             return Err(format!(
-                "{name}: a value of the object has one or three leaves or a vertex texture, one or three finite defaults to match, and says where the default comes from"
+                "{name}: a value of the object has one or three leaves, a vertex texture or up to 24 bits of a word, one or three finite defaults to match, and says where the default comes from"
             ));
         }
         Ok(())
@@ -96,9 +125,10 @@ impl ObjectRule {
     /// Each leaf with its source. `name` is the name of the value, `inputs`
     /// the pixel inputs that the vertex stage found.
     pub(super) fn sources(&self, name: &str, inputs: &BTreeMap<String, Component>) -> Vec<(String, ObjectValue)> {
-        let leaves = match &self.vertex_texture {
-            Some(texture) => self.input_read_from(texture, inputs),
-            None => self.leaves.clone(),
+        let leaves = match (&self.vertex_texture, &self.field) {
+            (Some(texture), _) => self.input_read_from(texture, inputs),
+            (None, Some(f)) => vec![field_leaf(&f.word, f.shift, f.width)],
+            (None, None) => self.leaves.clone(),
         };
         let source = |(i, leaf)| {
             let component = (self.default.len() > 1).then_some(i as u8);

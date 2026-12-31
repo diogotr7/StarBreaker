@@ -3842,6 +3842,8 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
   the colour and the gloss of the soil and of the bedrock, the up direction in the axes of the scene, and how the cover lies on
   the object (WOR-4758). The game takes them from the climate at the point that spawned the object, so all objects of a point
   have the same. A place with no cover has 0 for the values of the cover, and its material does not read them.
+  `starbreaker_object_number` is the number of the object itself, 1 to 255, as the game makes it (WOR-4780): a plant takes its
+  tint by it, so two plants of a model can have different colours.
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
 - What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
   one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is

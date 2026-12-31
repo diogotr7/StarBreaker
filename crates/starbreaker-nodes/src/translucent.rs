@@ -1,0 +1,104 @@
+//! The light through a thin sheet, such as a leaf or a tarpaulin (the output `translucency`):
+//! `Builder::light_through_sheet` adds a Translucent BSDF to the lighting group of the surface.
+//!
+//! The deferred pass of the game adds the light from behind to the diffuse light of the front, times
+//! `translucency`, and multiplies the sum by `albedo * (1 - luma(reflectance))`. For the environment that
+//! is `irradiance(-N)`: what a Translucent BSDF gives. For a lamp or the sun the game lets the light
+//! wrap 0.2 round the edge of the leaf; that needs the direction of the light, so it is left out.
+
+use starbreaker_blend::node_tree::SocketRef;
+
+use crate::builder::Builder;
+use crate::group_copy::{named_input, Fed};
+
+/// The weights of the luma in the deferred pass (`TiledDeferredShadingCS`).
+const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
+
+impl Builder<'_> {
+    /// The shader of the group node `lighting`, which has all its inputs, and the light through the
+    /// sheet. `colour`: a Vector Math node that multiplies; its second input has the translucency.
+    pub(crate) fn light_through_sheet(&mut self, lighting: usize, colour: usize) -> SocketRef {
+        let [albedo, normal, reflectance, alpha, discard] = ["Albedo", "Normal", "Reflectance", "Alpha", "Discard"]
+            .map(|name| Fed::of(self.tree, named_input(self.tree, lighting, name).expect("each lighting group has the inputs of a surface")));
+        self.feed(albedo, (colour, 0));
+
+        // What the surface does not mirror, on the pixels that it draws.
+        let luma = self.measure("DOT_PRODUCT", &[[0.0; 3].into(), LUMA.into()], "Mirrored Share");
+        self.feed(reflectance, (luma.0, 0));
+        let rest = self.number("SUBTRACT", &[1.0.into(), luma.into()], "");
+        let drawn = self.coverage(alpha, discard, "1 - discard");
+        self.tree.node_mut(drawn.0).label = "Drawn".into();
+        let share = self.number("MULTIPLY", &[rest.into(), drawn.into()], "");
+        let light = self.scaled((colour, 0).into(), share.into(), "Light Through The Sheet");
+
+        let through = self.labelled("ShaderNodeBsdfTranslucent", "Light Through The Sheet");
+        let input = self.input(through, "Color");
+        self.link(light, input);
+        // With no link the node has the normal of the mesh.
+        if let Fed::Link(normal) = normal {
+            let input = self.input(through, "Normal");
+            self.link(normal, input);
+        }
+        let sum = self.labelled("ShaderNodeAddShader", "Surface And Light Through It");
+        self.link((lighting, 0), (sum, 0));
+        self.link((through, 0), (sum, 1));
+        (sum, 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustc_hash::FxHashMap;
+    use serde_json::{json, Map, Value};
+    use starbreaker_blend::node_tree::NodeTree;
+    use starbreaker_blend::PtrAlloc;
+    use starbreaker_shadergraph::parse_graph;
+
+    use crate::planet::tests::{assert_near, Reader};
+    use crate::{Library, MaterialInputs};
+
+    fn tree(changes: Value) -> NodeTree {
+        let mut graph = json!({
+            "contract_version": starbreaker_shadergraph::CONTRACT_VERSION,
+            "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},
+            "family": "Test", "variant_key": "0123456789",
+            "inputs": [{"name": "normal", "class": "mesh_attribute", "type": "vector", "attribute": "normal"}],
+            "regions": [], "ops": [],
+            "outputs": {"lighting_type": "standard", "albedo": [0.5, 0.25, 1.0], "smoothness": 0.5, "normal": {"input": "normal"}, "reflectance": [0.5, 0.0, 0.0]},
+        });
+        graph["outputs"].as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        let graph = parse_graph(&graph.to_string()).unwrap();
+        assert_eq!(crate::refusal(&graph), None);
+        Library::default().material_tree(&mut PtrAlloc::new(0x1000), &graph, MaterialInputs {
+            values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, cull_back: false,
+            decal: None, palette: None, slots: &FxHashMap::default(), face: None,
+        })
+    }
+
+    fn find(tree: &NodeTree, idname: &str) -> Option<usize> {
+        tree.nodes().iter().position(|node| node.idname() == idname)
+    }
+
+    #[test]
+    fn a_sheet_adds_the_light_from_behind_to_its_surface() {
+        // The share is 1 - 0.2126 * 0.5 = 0.8937.
+        for (discard, want) in [(0.0, [0.223_425, 0.178_74, 0.223_425]), (1.0, [0.0; 3])] {
+            let tree = tree(json!({"translucency": [0.5, 0.8, 0.25], "discard": discard}));
+            let through = find(&tree, "ShaderNodeBsdfTranslucent").expect("the light from behind");
+            assert_near(Reader::of_body(&tree, [0.0; 3], &[]).input(through, 0), want);
+            let lighting = tree.nodes().iter().position(|node| node.inputs().any(|socket| socket.name == "Reflectance")).unwrap();
+            let input = |node: usize, name: &str| tree.source((node, tree.node_ref(node).inputs().position(|socket| socket.name == name).unwrap()));
+            assert!(input(through, "Normal").is_some());
+            assert_eq!(input(through, "Normal"), input(lighting, "Normal"));
+            let sum = find(&tree, "ShaderNodeAddShader").unwrap();
+            assert_eq!([0, 1].map(|index| tree.source((sum, index))), [Some((lighting, 0)), Some((through, 0))]);
+            assert_eq!(tree.source((find(&tree, "ShaderNodeOutputMaterial").unwrap(), 0)), Some((sum, 0)));
+        }
+    }
+
+    #[test]
+    fn a_surface_that_lets_no_light_through_has_no_more_nodes() {
+        let tree = tree(json!({}));
+        assert_eq!(["ShaderNodeBsdfTranslucent", "ShaderNodeAddShader"].map(|idname| find(&tree, idname)), [None; 2]);
+    }
+}

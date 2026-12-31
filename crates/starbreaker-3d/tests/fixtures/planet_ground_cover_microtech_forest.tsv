@@ -1,181 +1,182 @@
 # Ground cover of one frame of the game in a forest on microTech (WOR-4696, program 5.0.205.33738), recorded on the graphics card.
-# Metres from the centre of the body, quaternion of the turn, factor of the size.
-mesh	x	y	z	qx	qy	qz	qw	scale
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509330.830	-857420.706	-78161.871	0.7371	0.0242	-0.3759	0.5610	1.0635
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509332.923	-857419.531	-78160.862	0.6834	0.2683	-0.5360	0.4167	0.7510
-planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509331.982	-857419.915	-78162.787	0.7309	0.0700	-0.4008	0.5480	1.1153
-planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509331.966	-857420.234	-78158.108	0.7332	0.0394	-0.3776	0.5642	1.0612
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509334.229	-857418.770	-78159.895	0.3542	-0.6431	0.3440	0.5853	1.2804
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509330.979	-857421.047	-78157.700	-0.1014	0.7272	-0.5302	-0.4240	1.2612
-planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509334.622	-857418.567	-78159.563	0.2205	0.7003	-0.6609	-0.1555	1.0035
-planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509334.365	-857418.665	-78158.882	0.5959	-0.4289	0.0596	0.6763	1.1259
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509334.830	-857418.410	-78159.937	-0.2041	0.7053	-0.4643	-0.4953	1.3157
-planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509334.543	-857418.548	-78159.004	0.5626	-0.4718	0.1094	0.6701	1.1329
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509329.271	-857421.527	-78163.557	0.7371	0.0242	-0.3759	0.5610	0.8059
-planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509331.029	-857421.082	-78156.991	0.5590	-0.4760	0.1144	0.6692	1.1918
-planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509335.071	-857418.118	-78161.562	0.7237	0.1237	-0.4402	0.5169	1.1082
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509335.139	-857418.105	-78161.263	0.7006	-0.2195	-0.1564	0.6607	0.8588
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509335.105	-857418.107	-78161.726	0.7228	0.1292	-0.4441	0.5136	1.0494
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509331.395	-857420.941	-78156.411	-0.0002	0.7356	-0.5691	-0.3675	1.2165
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509335.588	-857417.951	-78160.027	0.0194	0.7340	-0.5926	-0.3312	1.3647
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509335.489	-857417.771	-78162.648	0.4828	-0.5532	0.2118	0.6451	1.2059
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_c.cgf	-509335.777	-857417.891	-78159.452	0.0013	0.7342	-0.5843	-0.3457	1.2165
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509335.966	-857417.706	-78160.246	-0.3374	-0.6521	0.6778	0.0397	1.0200
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509329.952	-857420.880	-78165.686	0.6690	-0.2892	-0.0835	0.6795	1.1047
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509329.276	-857422.237	-78156.542	0.5760	-0.4574	0.0663	0.6742	0.9176
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509334.846	-857418.674	-78156.935	0.6899	0.2513	-0.5256	0.4297	0.7549
-planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509327.487	-857422.681	-78163.324	0.2883	0.6752	-0.6730	-0.0897	1.0129
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509330.408	-857421.667	-78155.419	0.2547	0.6886	-0.6677	-0.1227	1.0082
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509328.059	-857422.925	-78157.179	0.1951	0.7133	-0.6479	-0.1827	1.2424
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509328.544	-857421.726	-78165.572	0.5727	-0.4647	0.0837	0.6701	1.1318
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509327.578	-857422.447	-78164.504	0.7365	-0.0393	-0.3262	0.5913	0.8196
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509336.763	-857417.325	-78159.237	-0.1425	0.7202	-0.5053	-0.4535	1.3294
-planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509328.435	-857422.771	-78156.166	0.6976	0.2290	-0.5115	0.4464	1.0941
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509329.172	-857422.392	-78155.520	0.7282	-0.1036	-0.2835	0.6153	0.8333
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509326.284	-857423.542	-78161.975	0.7271	0.1236	-0.4483	0.5051	1.0506
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509336.774	-857416.966	-78163.106	0.0013	0.7342	-0.5843	-0.3457	1.0608
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509330.365	-857421.817	-78154.303	-0.5399	-0.4946	0.6550	-0.1866	1.2953
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509325.957	-857424.027	-78159.332	0.7080	0.1944	-0.4889	0.4711	1.0988
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509327.332	-857422.474	-78165.815	0.6753	0.2882	-0.5480	0.4007	1.0859
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509326.828	-857423.718	-78157.049	0.7160	0.1770	-0.4843	0.4706	0.7725
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509332.274	-857420.651	-78153.605	-0.0783	0.7280	-0.5385	-0.4169	1.0431
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.631	-857421.036	-78153.570	0.7144	0.1752	-0.4924	0.4653	0.7725
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509337.348	-857417.138	-78157.479	0.6607	-0.3203	-0.0574	0.6765	0.8824
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.413	-857424.135	-78161.689	0.1251	0.7269	-0.6253	-0.2549	1.0882
-planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509325.373	-857424.275	-78160.417	0.6458	-0.3494	-0.0272	0.6784	1.1718
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509325.465	-857424.332	-78159.448	0.7276	-0.1206	-0.2588	0.6238	1.0824
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.207	-857424.475	-78159.303	0.6440	-0.3595	-0.0326	0.6745	0.8922
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509326.385	-857423.027	-78165.913	0.6976	0.2290	-0.5115	0.4464	1.0941
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509337.684	-857416.391	-78164.283	0.6207	0.3922	-0.6049	0.3082	1.0706
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509330.174	-857420.449	-78168.708	0.3057	-0.6675	0.3863	0.5583	0.9922
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509336.819	-857416.701	-78165.975	-0.2005	0.7028	-0.4792	-0.4861	1.1894
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509325.834	-857423.407	-78165.585	0.7168	-0.1818	-0.1947	0.6444	1.0906
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509330.415	-857421.831	-78152.768	0.6642	0.3130	-0.5625	0.3802	1.0824
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509326.566	-857422.837	-78166.827	0.4124	-0.6114	0.2753	0.6166	0.9667
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509324.628	-857424.735	-78160.224	0.7177	-0.1549	-0.2158	0.6437	1.1447
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509329.147	-857421.055	-78168.752	0.6838	-0.2674	-0.1104	0.6699	1.1600
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509338.868	-857415.819	-78162.837	0.7199	0.1260	-0.4333	0.5273	0.7824
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509331.645	-857421.181	-78151.893	0.6917	0.2461	-0.5223	0.4337	1.0918
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509324.295	-857424.609	-78163.785	0.1161	0.7283	-0.6222	-0.2626	0.8863
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509337.851	-857416.130	-78166.059	-0.1282	0.7229	-0.5142	-0.4433	1.2576
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509339.045	-857415.612	-78163.963	0.6642	-0.3050	-0.0574	0.6801	0.8784
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.715	-857421.181	-78151.435	-0.1499	0.7261	-0.5002	-0.4473	1.0294
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509327.855	-857421.762	-78169.415	0.5818	-0.4479	0.0813	0.6740	1.1871
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.606	-857423.343	-78167.529	0.6694	0.3016	-0.5559	0.3897	0.7431
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509327.701	-857421.881	-78169.371	0.3382	-0.6517	0.3583	0.5766	1.1706
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509323.587	-857425.125	-78162.739	0.6302	-0.3831	-0.0076	0.6753	0.8980
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509335.438	-857418.933	-78151.828	-0.5290	-0.5195	0.6470	-0.1779	1.1882
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509325.992	-857424.588	-78154.005	0.1267	0.7226	-0.6219	-0.2741	1.2329
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509323.213	-857425.365	-78162.538	0.7375	0.0061	-0.3620	0.5701	0.8098
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509330.767	-857419.999	-78170.828	-0.5266	-0.4990	0.6568	-0.2056	1.2929
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.009	-857423.688	-78167.632	0.6453	0.3502	-0.5832	0.3476	0.7314
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.991	-857425.663	-78161.514	0.6607	-0.3203	-0.0574	0.6765	0.8824
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509337.746	-857416.049	-78168.433	-0.5517	-0.4793	0.6433	-0.2282	1.1961
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509323.067	-857425.200	-78165.299	-0.5280	-0.5102	0.6549	-0.1788	1.1882
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509337.861	-857417.403	-78152.283	0.7316	-0.1583	-0.1980	0.6328	1.0882
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509333.855	-857420.065	-78149.986	-0.0048	0.7414	-0.5781	-0.3407	1.2165
-planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509322.312	-857426.014	-78162.083	0.7252	0.1148	-0.4337	0.5223	1.1094
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509340.950	-857415.015	-78157.293	-0.1521	0.7276	-0.5044	-0.4393	1.0294
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.787	-857426.192	-78157.044	-0.1745	0.7186	-0.4786	-0.4734	1.0235
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509333.059	-857420.575	-78149.329	0.6347	0.3690	-0.5931	0.3303	1.0741
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509321.815	-857426.236	-78162.088	0.6855	0.2721	-0.5435	0.4008	0.5510
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.040	-857426.462	-78158.147	0.1149	0.7305	-0.6237	-0.2533	1.0863
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.785	-857426.297	-78155.902	-0.5093	-0.5361	0.6572	-0.1455	1.1824
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509321.676	-857426.263	-78162.706	0.7340	0.0158	-0.3592	0.5761	1.1224
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509334.666	-857419.618	-78149.352	0.4248	-0.6077	0.2825	0.6087	0.9647
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.586	-857426.289	-78163.003	0.7188	-0.1652	-0.2199	0.6385	0.6471
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509339.237	-857415.147	-78168.862	0.4083	-0.6095	0.2595	0.6281	1.1600
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509321.926	-857426.651	-78157.067	0.1239	0.7290	-0.6268	-0.2456	1.2329
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.344	-857426.406	-78163.296	0.3931	-0.6201	0.3073	0.6054	0.9706
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.395	-857426.763	-78159.051	-0.3310	-0.6613	0.6711	0.0523	1.1353
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509337.580	-857417.922	-78150.027	-0.2152	0.7129	-0.4450	-0.4973	1.1894
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509342.150	-857413.731	-78163.015	-0.4753	-0.5691	0.6614	-0.1133	1.2835
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509341.884	-857414.600	-78156.016	0.3892	-0.6333	0.3261	0.5840	1.1647
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509322.303	-857426.653	-78155.139	-0.5093	-0.5361	0.6572	-0.1455	1.4824
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509320.673	-857426.903	-78162.478	0.6766	0.2850	-0.5461	0.4033	1.0282
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509343.195	-857413.571	-78158.764	-0.2175	0.7143	-0.4502	-0.4898	1.1894
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509322.863	-857426.628	-78152.570	0.6181	-0.4059	0.0264	0.6727	1.2039
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509321.190	-857427.283	-78155.484	-0.4469	-0.5892	0.6693	-0.0719	1.4647
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509320.539	-857427.444	-78157.156	0.6870	-0.2589	-0.1186	0.6685	1.1588
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509333.754	-857417.887	-78174.288	0.6046	-0.4282	0.0250	0.6712	0.7098
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509340.525	-857414.261	-78169.939	0.1949	-0.6982	0.4630	0.5100	1.0157
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509343.196	-857413.919	-78155.486	0.7119	-0.2071	-0.1615	0.6513	1.1569
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509340.601	-857416.077	-78150.322	0.1416	0.7204	-0.6396	-0.2276	1.2929
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509331.738	-857419.075	-78175.189	0.7265	-0.1452	-0.2502	0.6234	0.8431
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509319.355	-857427.911	-78160.001	0.3382	-0.6517	0.3584	0.5766	1.1706
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509340.574	-857416.157	-78149.879	0.0788	0.7353	-0.6105	-0.2837	1.2271
-planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509341.775	-857413.520	-78169.124	0.3252	-0.6583	0.3697	0.5694	1.2306
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509332.568	-857421.183	-78146.107	0.7168	-0.1818	-0.1947	0.6444	1.0906
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509336.658	-857418.753	-78146.915	-0.3717	-0.6355	0.6768	-0.0060	1.2671
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509342.566	-857413.070	-78168.354	0.3278	-0.6466	0.3542	0.5908	1.1706
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509344.441	-857413.039	-78157.019	0.1939	0.7156	-0.6482	-0.1735	1.4039
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509319.912	-857428.073	-78155.145	-0.4611	-0.5848	0.6626	-0.0800	0.9686
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509340.421	-857414.079	-78171.811	-0.4398	-0.5763	0.6860	-0.0621	1.1627
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509333.365	-857417.958	-78176.033	0.1408	0.7273	-0.6218	-0.2540	0.8922
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509340.083	-857416.592	-78148.297	-0.4957	-0.5443	0.6607	-0.1466	1.2871
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509343.727	-857414.004	-78152.944	-0.4754	-0.5732	0.6604	-0.0963	1.2835
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509332.315	-857418.620	-78176.416	-0.5597	-0.4853	0.6460	-0.1840	1.1980
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509335.293	-857419.678	-78145.399	-0.4822	-0.5632	0.6600	-0.1215	0.9745
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509332.074	-857418.722	-78176.873	0.2377	0.7017	-0.6504	-0.1677	0.9137
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509319.676	-857428.454	-78153.298	0.5819	-0.4647	0.0841	0.6621	0.9196
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509324.243	-857426.150	-78147.473	0.0616	0.7223	-0.6121	-0.3159	1.2235
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509343.783	-857414.110	-78151.419	0.7153	0.1877	-0.4822	0.4697	1.0424
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509319.925	-857428.377	-78152.520	0.6724	0.3077	-0.5556	0.3800	1.0431
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509327.808	-857424.075	-78145.148	-0.5282	-0.5127	0.6505	-0.1870	0.9882
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509327.072	-857424.484	-78145.449	-0.5282	-0.5127	0.6505	-0.1870	0.9882
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509345.014	-857413.132	-78153.869	0.6913	0.2680	-0.5240	0.4192	1.0529
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509331.722	-857421.928	-78143.987	-0.1200	0.7283	-0.5297	-0.4179	0.8353
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509332.822	-857421.301	-78143.955	-0.1910	0.7129	-0.4860	-0.4680	1.1918
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509332.380	-857418.471	-78177.625	0.7237	-0.1940	-0.2236	0.6234	0.6549
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509319.488	-857428.645	-78152.429	0.7435	-0.0431	-0.3139	0.5889	0.6216
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509318.534	-857428.961	-78154.381	-0.0349	0.7439	-0.5529	-0.3738	1.0549
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509335.900	-857419.502	-78144.175	-0.4467	-0.5918	0.6662	-0.0806	1.1647
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509346.176	-857412.154	-78156.225	0.1584	0.7243	-0.6389	-0.2052	1.3961
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509330.704	-857422.495	-78143.604	0.5251	-0.5187	0.1829	0.6494	0.9353
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509331.279	-857419.073	-78178.198	0.7283	-0.1761	-0.2389	0.6177	0.6510
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509335.340	-857419.889	-78143.578	0.4248	-0.6077	0.2825	0.6087	0.9647
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509334.099	-857417.186	-78178.120	0.7341	-0.1251	-0.2468	0.6200	0.8392
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509332.036	-857418.582	-78178.650	0.4786	-0.5765	0.1777	0.6380	0.9529
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509335.202	-857416.541	-78178.013	0.5334	-0.5197	0.1488	0.6506	0.9353
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.777	-857422.002	-78142.825	0.6311	-0.3827	0.0273	0.6741	0.6980
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509326.889	-857424.732	-78143.927	-0.0819	0.7316	-0.5462	-0.3997	1.0431
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509336.779	-857415.640	-78177.612	0.7057	-0.2478	-0.1522	0.6460	0.6667
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509337.161	-857415.427	-78177.467	0.7428	0.0881	-0.4211	0.5130	0.7941
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509332.433	-857418.239	-78179.028	0.1536	0.7333	-0.6101	-0.2578	1.0961
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509331.644	-857422.119	-78142.409	0.6513	0.3472	-0.5657	0.3677	0.7333
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509336.352	-857415.843	-78178.177	0.6188	-0.4201	0.0181	0.6635	0.7078
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509325.804	-857425.382	-78143.863	0.5652	-0.4717	0.1180	0.6664	0.9216
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509336.846	-857415.504	-78178.670	-0.1110	0.7397	-0.4998	-0.4367	1.0392
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.968	-857418.420	-78180.069	0.2338	0.7118	-0.6348	-0.1887	0.9137
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509324.057	-857423.057	-78178.357	0.5183	-0.5181	0.1921	0.6527	0.7353
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509320.595	-857428.478	-78147.049	0.3360	-0.6506	0.3515	0.5833	1.2843
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509319.525	-857429.050	-78147.744	0.2194	-0.6986	0.4464	0.5143	1.3118
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509334.291	-857416.801	-78180.293	-0.4466	-0.5960	0.6643	-0.0636	0.9647
-planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509316.792	-857428.321	-78171.406	-0.5094	-0.5387	0.6532	-0.1538	1.2894
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509323.656	-857423.196	-78179.448	-0.0520	0.7310	-0.5729	-0.3672	0.8490
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509317.760	-857430.023	-78148.577	-0.1847	0.7086	-0.4712	-0.4917	1.3196
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509322.886	-857423.574	-78179.514	0.1720	0.7123	-0.6572	-0.1762	1.0980
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509327.168	-857421.059	-78181.600	0.7293	-0.1598	-0.2069	0.6322	0.8471
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509325.554	-857421.931	-78181.750	0.5292	-0.5193	0.1659	0.6502	0.9353
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509321.860	-857424.052	-78180.149	-0.4397	-0.5862	0.6733	-0.0981	1.1627
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509328.854	-857419.866	-78182.896	-0.3694	-0.6489	0.6651	0.0096	0.9451
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509336.322	-857419.948	-78138.940	-0.5596	-0.4834	0.6397	-0.2095	1.4980
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509350.452	-857408.578	-78165.189	0.5047	-0.5378	0.1734	0.6527	1.2412
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509350.599	-857408.547	-78164.576	0.6762	-0.2944	-0.0988	0.6680	1.1765
-planets/flora/grass/clover_01/clover_01_a.cgf	-509330.122	-857418.971	-78183.662	0.7570	-0.0685	-0.2971	0.5779	1.1294
-planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.704	-857424.051	-78181.185	-0.4818	-0.5522	0.6642	-0.1475	0.9745
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509337.268	-857419.446	-78138.274	-0.4612	-0.5780	0.6673	-0.0884	1.4686
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509351.371	-857407.957	-78166.010	0.1251	0.7269	-0.6253	-0.2549	1.3882
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509351.390	-857407.927	-78166.216	0.2394	0.6976	-0.6580	-0.1519	1.4137
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509337.869	-857419.141	-78137.711	-0.3228	-0.6653	0.6704	0.0606	1.4333
-planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509321.825	-857428.279	-78139.613	-0.5152	-0.5230	0.6592	-0.1626	1.4843
-planets/flora/grass/clover_01/clover_01_a.cgf	-509327.646	-857420.300	-78185.208	0.7340	-0.1974	-0.1935	0.6203	1.1569
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509331.605	-857417.601	-78185.817	0.3816	0.6632	-0.6432	-0.0315	1.1490
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509353.459	-857407.152	-78162.030	-0.1910	0.7218	-0.4679	-0.4728	1.0216
-planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509354.587	-857406.413	-78161.996	-0.3452	-0.6621	0.6643	0.0342	1.1392
-planets/flora/grass/clover_01/clover_01_a.cgf	-509332.302	-857422.734	-78133.768	0.7096	-0.2082	-0.1707	0.6512	1.1569
-planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509322.304	-857428.291	-78136.359	-0.5517	-0.4793	0.6433	-0.2282	0.9961
-planets/flora/grass/clover_01/clover_01_a.cgf	-509332.820	-857422.528	-78133.459	0.7230	-0.1552	-0.2183	0.6368	1.1451
-planets/flora/grass/clover_01/clover_01_a.cgf	-509310.608	-857431.132	-78175.807	0.7003	-0.2494	-0.1120	0.6594	1.1667
-planets/flora/grass/clover_01/clover_01_a.cgf	-509309.366	-857431.517	-78178.075	0.0847	0.7385	-0.6171	-0.2582	1.3804
-planets/flora/grass/clover_01/clover_01_a.cgf	-509316.170	-857432.334	-78131.974	-0.0436	0.7222	-0.5756	-0.3810	1.3490
+# Metres from the centre of the body, quaternion of the turn, factor of the size, and the number that its
+# material gets (`matInfo.w`, WOR-4780).
+mesh	x	y	z	qx	qy	qz	qw	scale	number
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509330.830	-857420.706	-78161.871	0.7371	0.0242	-0.3759	0.5610	1.0635	206
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509332.923	-857419.531	-78160.862	0.6834	0.2683	-0.5360	0.4167	0.7510	222
+planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509331.982	-857419.915	-78162.787	0.7309	0.0700	-0.4008	0.5480	1.1153	199
+planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509331.966	-857420.234	-78158.108	0.7332	0.0394	-0.3776	0.5642	1.0612	219
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509334.229	-857418.770	-78159.895	0.3542	-0.6431	0.3440	0.5853	1.2804	85
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509330.979	-857421.047	-78157.700	-0.1014	0.7272	-0.5302	-0.4240	1.2612	249
+planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509334.622	-857418.567	-78159.563	0.2205	0.7003	-0.6609	-0.1555	1.0035	177
+planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509334.365	-857418.665	-78158.882	0.5959	-0.4289	0.0596	0.6763	1.1259	163
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509334.830	-857418.410	-78159.937	-0.2041	0.7053	-0.4643	-0.4953	1.3157	212
+planets/flora/fern/fern_temperate_01/fern_temperate_01_d.cgf	-509334.543	-857418.548	-78159.004	0.5626	-0.4718	0.1094	0.6701	1.1329	153
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509329.271	-857421.527	-78163.557	0.7371	0.0242	-0.3759	0.5610	0.8059	206
+planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509331.029	-857421.082	-78156.991	0.5590	-0.4760	0.1144	0.6692	1.1918	92
+planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509335.071	-857418.118	-78161.562	0.7237	0.1237	-0.4402	0.5169	1.1082	99
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509335.139	-857418.105	-78161.263	0.7006	-0.2195	-0.1564	0.6607	0.8588	67
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509335.105	-857418.107	-78161.726	0.7228	0.1292	-0.4441	0.5136	1.0494	71
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509331.395	-857420.941	-78156.411	-0.0002	0.7356	-0.5691	-0.3675	1.2165	178
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509335.588	-857417.951	-78160.027	0.0194	0.7340	-0.5926	-0.3312	1.3647	214
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509335.489	-857417.771	-78162.648	0.4828	-0.5532	0.2118	0.6451	1.2059	81
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_c.cgf	-509335.777	-857417.891	-78159.452	0.0013	0.7342	-0.5843	-0.3457	1.2165	50
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509335.966	-857417.706	-78160.246	-0.3374	-0.6521	0.6778	0.0397	1.0200	224
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509329.952	-857420.880	-78165.686	0.6690	-0.2892	-0.0835	0.6795	1.1047	25
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509329.276	-857422.237	-78156.542	0.5760	-0.4574	0.0663	0.6742	0.9176	118
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509334.846	-857418.674	-78156.935	0.6899	0.2513	-0.5256	0.4297	0.7549	40
+planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509327.487	-857422.681	-78163.324	0.2883	0.6752	-0.6730	-0.0897	1.0129	128
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509330.408	-857421.667	-78155.419	0.2547	0.6886	-0.6677	-0.1227	1.0082	157
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509328.059	-857422.925	-78157.179	0.1951	0.7133	-0.6479	-0.1827	1.2424	185
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509328.544	-857421.726	-78165.572	0.5727	-0.4647	0.0837	0.6701	1.1318	164
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509327.578	-857422.447	-78164.504	0.7365	-0.0393	-0.3262	0.5913	0.8196	137
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509336.763	-857417.325	-78159.237	-0.1425	0.7202	-0.5053	-0.4535	1.3294	94
+planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509328.435	-857422.771	-78156.166	0.6976	0.2290	-0.5115	0.4464	1.0941	18
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509329.172	-857422.392	-78155.520	0.7282	-0.1036	-0.2835	0.6153	0.8333	46
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509326.284	-857423.542	-78161.975	0.7271	0.1236	-0.4483	0.5051	1.0506	241
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509336.774	-857416.966	-78163.106	0.0013	0.7342	-0.5843	-0.3457	1.0608	50
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509330.365	-857421.817	-78154.303	-0.5399	-0.4946	0.6550	-0.1866	1.2953	221
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509325.957	-857424.027	-78159.332	0.7080	0.1944	-0.4889	0.4711	1.0988	232
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509327.332	-857422.474	-78165.815	0.6753	0.2882	-0.5480	0.4007	1.0859	134
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509326.828	-857423.718	-78157.049	0.7160	0.1770	-0.4843	0.4706	0.7725	233
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509332.274	-857420.651	-78153.605	-0.0783	0.7280	-0.5385	-0.4169	1.0431	243
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.631	-857421.036	-78153.570	0.7144	0.1752	-0.4924	0.4653	0.7725	233
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509337.348	-857417.138	-78157.479	0.6607	-0.3203	-0.0574	0.6765	0.8824	79
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.413	-857424.135	-78161.689	0.1251	0.7269	-0.6253	-0.2549	1.0882	172
+planets/flora/fern/fern_temperate_01/fern_temperate_01_c.cgf	-509325.373	-857424.275	-78160.417	0.6458	-0.3494	-0.0272	0.6784	1.1718	135
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509325.465	-857424.332	-78159.448	0.7276	-0.1206	-0.2588	0.6238	1.0824	49
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.207	-857424.475	-78159.303	0.6440	-0.3595	-0.0326	0.6745	0.8922	138
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509326.385	-857423.027	-78165.913	0.6976	0.2290	-0.5115	0.4464	1.0941	18
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509337.684	-857416.391	-78164.283	0.6207	0.3922	-0.6049	0.3082	1.0706	121
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509330.174	-857420.449	-78168.708	0.3057	-0.6675	0.3863	0.5583	0.9922	6
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509336.819	-857416.701	-78165.975	-0.2005	0.7028	-0.4792	-0.4861	1.1894	24
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509325.834	-857423.407	-78165.585	0.7168	-0.1818	-0.1947	0.6444	1.0906	136
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509330.415	-857421.831	-78152.768	0.6642	0.3130	-0.5625	0.3802	1.0824	49
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509326.566	-857422.837	-78166.827	0.4124	-0.6114	0.2753	0.6166	0.9667	126
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509324.628	-857424.735	-78160.224	0.7177	-0.1549	-0.2158	0.6437	1.1447	220
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509329.147	-857421.055	-78168.752	0.6838	-0.2674	-0.1104	0.6699	1.1600	251
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509338.868	-857415.819	-78162.837	0.7199	0.1260	-0.4333	0.5273	0.7824	130
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509331.645	-857421.181	-78151.893	0.6917	0.2461	-0.5223	0.4337	1.0918	106
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509324.295	-857424.609	-78163.785	0.1161	0.7283	-0.6222	-0.2626	0.8863	65
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509337.851	-857416.130	-78166.059	-0.1282	0.7229	-0.5142	-0.4433	1.2576	78
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509339.045	-857415.612	-78163.963	0.6642	-0.3050	-0.0574	0.6801	0.8784	52
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.715	-857421.181	-78151.435	-0.1499	0.7261	-0.5002	-0.4473	1.0294	190
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509327.855	-857421.762	-78169.415	0.5818	-0.4479	0.0813	0.6740	1.1871	194
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.606	-857423.343	-78167.529	0.6694	0.3016	-0.5559	0.3897	0.7431	36
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509327.701	-857421.881	-78169.371	0.3382	-0.6517	0.3583	0.5766	1.1706	245
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509323.587	-857425.125	-78162.739	0.6302	-0.3831	-0.0076	0.6753	0.8980	149
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509335.438	-857418.933	-78151.828	-0.5290	-0.5195	0.6470	-0.1779	1.1882	35
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509325.992	-857424.588	-78154.005	0.1267	0.7226	-0.6219	-0.2741	1.2329	172
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509323.213	-857425.365	-78162.538	0.7375	0.0061	-0.3620	0.5701	0.8098	129
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509330.767	-857419.999	-78170.828	-0.5266	-0.4990	0.6568	-0.2056	1.2929	82
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509325.009	-857423.688	-78167.632	0.6453	0.3502	-0.5832	0.3476	0.7314	12
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.991	-857425.663	-78161.514	0.6607	-0.3203	-0.0574	0.6765	0.8824	213
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509337.746	-857416.049	-78168.433	-0.5517	-0.4793	0.6433	-0.2282	1.1961	205
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509323.067	-857425.200	-78165.299	-0.5280	-0.5102	0.6549	-0.1788	1.1882	35
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509337.861	-857417.403	-78152.283	0.7316	-0.1583	-0.1980	0.6328	1.0882	8
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509333.855	-857420.065	-78149.986	-0.0048	0.7414	-0.5781	-0.3407	1.2165	50
+planets/flora/fern/fern_temperate_01/fern_temperate_01_b.cgf	-509322.312	-857426.014	-78162.083	0.7252	0.1148	-0.4337	0.5223	1.1094	213
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509340.950	-857415.015	-78157.293	-0.1521	0.7276	-0.5044	-0.4393	1.0294	190
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.787	-857426.192	-78157.044	-0.1745	0.7186	-0.4786	-0.4734	1.0235	235
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509333.059	-857420.575	-78149.329	0.6347	0.3690	-0.5931	0.3303	1.0741	188
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509321.815	-857426.236	-78162.088	0.6855	0.2721	-0.5435	0.4008	0.5510	222
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.040	-857426.462	-78158.147	0.1149	0.7305	-0.6237	-0.2533	1.0863	53
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509322.785	-857426.297	-78155.902	-0.5093	-0.5361	0.6572	-0.1455	1.1824	89
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509321.676	-857426.263	-78162.706	0.7340	0.0158	-0.3592	0.5761	1.1224	57
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509334.666	-857419.618	-78149.352	0.4248	-0.6077	0.2825	0.6087	0.9647	140
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.586	-857426.289	-78163.003	0.7188	-0.1652	-0.2199	0.6385	0.6471	125
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509339.237	-857415.147	-78168.862	0.4083	-0.6095	0.2595	0.6281	1.1600	126
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509321.926	-857426.651	-78157.067	0.1239	0.7290	-0.6268	-0.2456	1.2329	75
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.344	-857426.406	-78163.296	0.3931	-0.6201	0.3073	0.6054	0.9706	132
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.395	-857426.763	-78159.051	-0.3310	-0.6613	0.6711	0.0523	1.1353	4
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509337.580	-857417.922	-78150.027	-0.2152	0.7129	-0.4450	-0.4973	1.1894	24
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509342.150	-857413.731	-78163.015	-0.4753	-0.5691	0.6614	-0.1133	1.2835	5
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509341.884	-857414.600	-78156.016	0.3892	-0.6333	0.3261	0.5840	1.1647	33
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509322.303	-857426.653	-78155.139	-0.5093	-0.5361	0.6572	-0.1455	1.4824	89
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509320.673	-857426.903	-78162.478	0.6766	0.2850	-0.5461	0.4033	1.0282	168
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509343.195	-857413.571	-78158.764	-0.2175	0.7143	-0.4502	-0.4898	1.1894	113
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509322.863	-857426.628	-78152.570	0.6181	-0.4059	0.0264	0.6727	1.2039	57
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509321.190	-857427.283	-78155.484	-0.4469	-0.5892	0.6693	-0.0719	1.4647	159
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509320.539	-857427.444	-78157.156	0.6870	-0.2589	-0.1186	0.6685	1.1588	95
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509333.754	-857417.887	-78174.288	0.6046	-0.4282	0.0250	0.6712	0.7098	7
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509340.525	-857414.261	-78169.939	0.1949	-0.6982	0.4630	0.5100	1.0157	24
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509343.196	-857413.919	-78155.486	0.7119	-0.2071	-0.1615	0.6513	1.1569	154
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509340.601	-857416.077	-78150.322	0.1416	0.7204	-0.6396	-0.2276	1.2929	255
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509331.738	-857419.075	-78175.189	0.7265	-0.1452	-0.2502	0.6234	0.8431	134
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509319.355	-857427.911	-78160.001	0.3382	-0.6517	0.3584	0.5766	1.1706	70
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509340.574	-857416.157	-78149.879	0.0788	0.7353	-0.6105	-0.2837	1.2271	77
+planets/flora/fern/fern_temperate_01/fern_temperate_01_a.cgf	-509341.775	-857413.520	-78169.124	0.3252	-0.6583	0.3697	0.5694	1.2306	139
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509332.568	-857421.183	-78146.107	0.7168	-0.1818	-0.1947	0.6444	1.0906	103
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509336.658	-857418.753	-78146.915	-0.3717	-0.6355	0.6768	-0.0060	1.2671	73
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509342.566	-857413.070	-78168.354	0.3278	-0.6466	0.3542	0.5908	1.1706	182
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509344.441	-857413.039	-78157.019	0.1939	0.7156	-0.6482	-0.1735	1.4039	185
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509319.912	-857428.073	-78155.145	-0.4611	-0.5848	0.6626	-0.0800	0.9686	87
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509340.421	-857414.079	-78171.811	-0.4398	-0.5763	0.6860	-0.0621	1.1627	254
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509333.365	-857417.958	-78176.033	0.1408	0.7273	-0.6218	-0.2540	0.8922	38
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509340.083	-857416.592	-78148.297	-0.4957	-0.5443	0.6607	-0.1466	1.2871	216
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509343.727	-857414.004	-78152.944	-0.4754	-0.5732	0.6604	-0.0963	1.2835	167
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509332.315	-857418.620	-78176.416	-0.5597	-0.4853	0.6460	-0.1840	1.1980	244
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509335.293	-857419.678	-78145.399	-0.4822	-0.5632	0.6600	-0.1215	0.9745	239
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509332.074	-857418.722	-78176.873	0.2377	0.7017	-0.6504	-0.1677	0.9137	34
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509319.676	-857428.454	-78153.298	0.5819	-0.4647	0.0841	0.6621	0.9196	164
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509324.243	-857426.150	-78147.473	0.0616	0.7223	-0.6121	-0.3159	1.2235	51
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509343.783	-857414.110	-78151.419	0.7153	0.1877	-0.4822	0.4697	1.0424	223
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509319.925	-857428.377	-78152.520	0.6724	0.3077	-0.5556	0.3800	1.0431	36
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509327.808	-857424.075	-78145.148	-0.5282	-0.5127	0.6505	-0.1870	0.9882	35
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509327.072	-857424.484	-78145.449	-0.5282	-0.5127	0.6505	-0.1870	0.9882	82
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509345.014	-857413.132	-78153.869	0.6913	0.2680	-0.5240	0.4192	1.0529	21
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509331.722	-857421.928	-78143.987	-0.1200	0.7283	-0.5297	-0.4179	0.8353	124
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_b.cgf	-509332.822	-857421.301	-78143.955	-0.1910	0.7129	-0.4860	-0.4680	1.1918	253
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509332.380	-857418.471	-78177.625	0.7237	-0.1940	-0.2236	0.6234	0.6549	162
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509319.488	-857428.645	-78152.429	0.7435	-0.0431	-0.3139	0.5889	0.6216	48
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509318.534	-857428.961	-78154.381	-0.0349	0.7439	-0.5529	-0.3738	1.0549	68
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509335.900	-857419.502	-78144.175	-0.4467	-0.5918	0.6662	-0.0806	1.1647	159
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509346.176	-857412.154	-78156.225	0.1584	0.7243	-0.6389	-0.2052	1.3961	62
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509330.704	-857422.495	-78143.604	0.5251	-0.5187	0.1829	0.6494	0.9353	171
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509331.279	-857419.073	-78178.198	0.7283	-0.1761	-0.2389	0.6177	0.6510	103
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509335.340	-857419.889	-78143.578	0.4248	-0.6077	0.2825	0.6087	0.9647	95
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509334.099	-857417.186	-78178.120	0.7341	-0.1251	-0.2468	0.6200	0.8392	210
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509332.036	-857418.582	-78178.650	0.4786	-0.5765	0.1777	0.6380	0.9529	160
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509335.202	-857416.541	-78178.013	0.5334	-0.5197	0.1488	0.6506	0.9353	252
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.777	-857422.002	-78142.825	0.6311	-0.3827	0.0273	0.6741	0.6980	149
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509326.889	-857424.732	-78143.927	-0.0819	0.7316	-0.5462	-0.3997	1.0431	243
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509336.779	-857415.640	-78177.612	0.7057	-0.2478	-0.1522	0.6460	0.6667	30
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509337.161	-857415.427	-78177.467	0.7428	0.0881	-0.4211	0.5130	0.7941	31
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509332.433	-857418.239	-78179.028	0.1536	0.7333	-0.6101	-0.2578	1.0961	44
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509331.644	-857422.119	-78142.409	0.6513	0.3472	-0.5657	0.3677	0.7333	224
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509336.352	-857415.843	-78178.177	0.6188	-0.4201	0.0181	0.6635	0.7078	237
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509325.804	-857425.382	-78143.863	0.5652	-0.4717	0.1180	0.6664	0.9216	111
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509336.846	-857415.504	-78178.670	-0.1110	0.7397	-0.4998	-0.4367	1.0392	108
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509331.968	-857418.420	-78180.069	0.2338	0.7118	-0.6348	-0.1887	0.9137	34
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509324.057	-857423.057	-78178.357	0.5183	-0.5181	0.1921	0.6527	0.7353	252
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509320.595	-857428.478	-78147.049	0.3360	-0.6506	0.3515	0.5833	1.2843	70
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509319.525	-857429.050	-78147.744	0.2194	-0.6986	0.4464	0.5143	1.3118	194
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509334.291	-857416.801	-78180.293	-0.4466	-0.5960	0.6643	-0.0636	0.9647	159
+planets/flora/tree/picea_mariana_01/picea_mariana_01_debris_a.cgf	-509316.792	-857428.321	-78171.406	-0.5094	-0.5387	0.6532	-0.1538	1.2894	89
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509323.656	-857423.196	-78179.448	-0.0520	0.7310	-0.5729	-0.3672	0.8490	59
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509317.760	-857430.023	-78148.577	-0.1847	0.7086	-0.4712	-0.4917	1.3196	253
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509322.886	-857423.574	-78179.514	0.1720	0.7123	-0.6572	-0.1762	1.0980	147
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509327.168	-857421.059	-78181.600	0.7293	-0.1598	-0.2069	0.6322	0.8471	8
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509325.554	-857421.931	-78181.750	0.5292	-0.5193	0.1659	0.6502	0.9353	252
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509321.860	-857424.052	-78180.149	-0.4397	-0.5862	0.6733	-0.0981	1.1627	254
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509328.854	-857419.866	-78182.896	-0.3694	-0.6489	0.6651	0.0096	0.9451	73
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509336.322	-857419.948	-78138.940	-0.5596	-0.4834	0.6397	-0.2095	1.4980	244
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509350.452	-857408.578	-78165.189	0.5047	-0.5378	0.1734	0.6527	1.2412	220
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509350.599	-857408.547	-78164.576	0.6762	-0.2944	-0.0988	0.6680	1.1765	189
+planets/flora/grass/clover_01/clover_01_a.cgf	-509330.122	-857418.971	-78183.662	0.7570	-0.0685	-0.2971	0.5779	1.1294	13
+planets/flora/grass/grass_01/grass_01_base_short_a.cgf	-509321.704	-857424.051	-78181.185	-0.4818	-0.5522	0.6642	-0.1475	0.9745	69
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509337.268	-857419.446	-78138.274	-0.4612	-0.5780	0.6673	-0.0884	1.4686	87
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509351.371	-857407.957	-78166.010	0.1251	0.7269	-0.6253	-0.2549	1.3882	172
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509351.390	-857407.927	-78166.216	0.2394	0.6976	-0.6580	-0.1519	1.4137	34
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509337.869	-857419.141	-78137.711	-0.3228	-0.6653	0.6704	0.0606	1.4333	231
+planets/flora/plants/alpine_bearberry/alpine_bearberry_01_a.cgf	-509321.825	-857428.279	-78139.613	-0.5152	-0.5230	0.6592	-0.1626	1.4843	151
+planets/flora/grass/clover_01/clover_01_a.cgf	-509327.646	-857420.300	-78185.208	0.7340	-0.1974	-0.1935	0.6203	1.1569	154
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509331.605	-857417.601	-78185.817	0.3816	0.6632	-0.6432	-0.0315	1.1490	133
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509353.459	-857407.152	-78162.030	-0.1910	0.7218	-0.4679	-0.4728	1.0216	119
+planets/flora/grass/grass_01/grass_01_base_short_c.cgf	-509354.587	-857406.413	-78161.996	-0.3452	-0.6621	0.6643	0.0342	1.1392	183
+planets/flora/grass/clover_01/clover_01_a.cgf	-509332.302	-857422.734	-78133.768	0.7096	-0.2082	-0.1707	0.6512	1.1569	154
+planets/flora/grass/grass_01/grass_01_base_short_b.cgf	-509322.304	-857428.291	-78136.359	-0.5517	-0.4793	0.6433	-0.2282	0.9961	205
+planets/flora/grass/clover_01/clover_01_a.cgf	-509332.820	-857422.528	-78133.459	0.7230	-0.1552	-0.2183	0.6368	1.1451	14
+planets/flora/grass/clover_01/clover_01_a.cgf	-509310.608	-857431.132	-78175.807	0.7003	-0.2494	-0.1120	0.6594	1.1667	30
+planets/flora/grass/clover_01/clover_01_a.cgf	-509309.366	-857431.517	-78178.075	0.0847	0.7385	-0.6171	-0.2582	1.3804	204
+planets/flora/grass/clover_01/clover_01_a.cgf	-509316.170	-857432.334	-78131.974	-0.0436	0.7222	-0.5756	-0.3810	1.3490	59

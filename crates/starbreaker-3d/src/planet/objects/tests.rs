@@ -138,6 +138,17 @@ fn a_model_that_is_left_out_does_not_move_the_others() {
     assert_eq!(spawned(STAND, &less, 0.0), [all[0], all[2], all[3]]);
 }
 
+/// The number that the material gets is that of the model in the group, also behind a model that is left out.
+#[test]
+fn each_model_of_a_group_has_a_number_of_its_own() {
+    let mut three = Group { brushes: vec![brush(|_| {}), brush(|_| {}), brush(|source| source["nNumInstances"] = json!(2))], ..group(100.0) };
+    let numbers = |stand: Stand, group: &Group| spawned(stand, group, 0.0).iter().map(|object| object.number).collect::<Vec<_>>();
+    assert_eq!(numbers(STAND, &three), [11, 12, 13, 14]);
+    assert_eq!(numbers(Stand { seed: 0x5fe, ..STAND }, &three), [255, 1, 1, 2]);
+    three.brushes[1].mask = [101, 255];
+    assert_eq!(numbers(STAND, &three), [11, 13, 14]);
+}
+
 #[test]
 fn a_slope_has_two_limits_and_the_upper_one_is_doubled() {
     let group = with(&[("fMinSlope", json!(0.05)), ("fMaxSlope", json!(0.1))]);

@@ -1,4 +1,5 @@
 [
+ {"name": "unknown_version__15", "code": "unknown_version", "path": ["contract_version"], "set": 15},
  {"name": "unknown_version__14", "code": "unknown_version", "path": ["contract_version"], "set": 14},
  {"name": "unknown_version__13", "code": "unknown_version", "path": ["contract_version"], "set": 13},
  {"name": "unknown_version__12", "code": "unknown_version", "path": ["contract_version"], "set": 12},
@@ -14,7 +15,7 @@
  {"name": "unknown_version__2", "code": "unknown_version", "path": ["contract_version"], "set": 2},
  {"name": "unknown_version__1", "code": "unknown_version", "path": ["contract_version"], "set": 1},
  {"name": "unknown_version__0", "code": "unknown_version", "path": ["contract_version"], "set": 0},
- {"name": "unknown_version__other_shape", "code": "unknown_version", "document": {"contract_version": 16, "nodes": []}},
+ {"name": "unknown_version__other_shape", "code": "unknown_version", "document": {"contract_version": 17, "nodes": []}},
  {"name": "malformed__not_an_object", "code": "malformed", "document": [1]},
  {"name": "malformed__no_version", "code": "malformed", "path": ["contract_version"], "delete": true},
  {"name": "malformed__version_is_text", "code": "malformed", "path": ["contract_version"], "set": "1"},
@@ -77,6 +78,7 @@
  {"name": "type_mismatch__hair_exponent_output", "code": "type_mismatch", "path": ["outputs", "hair_exponent"], "set": {"op": "normal"}},
  {"name": "type_mismatch__cloth_output", "code": "type_mismatch", "path": ["outputs", "cloth"], "set": {"op": "normal"}},
  {"name": "type_mismatch__refraction_output", "code": "type_mismatch", "path": ["outputs", "refraction"], "set": {"input": "Test Map"}},
+ {"name": "type_mismatch__translucency_output", "code": "type_mismatch", "path": ["outputs", "translucency"], "set": {"input": "Test Map"}},
   {"name": "type_mismatch__surface_output", "code": "type_mismatch", "path": ["outputs", "smoothness"], "set": {"op": "normal"}},
  {"name": "type_mismatch__region_output", "code": "type_mismatch", "path": ["regions", 1, "outputs", 1, "value"], "set": {"op": "mixed"}},
  {"name": "type_mismatch__call_argument", "code": "type_mismatch", "path": ["ops", 3, "args"], "set": [{"op": "first", "output": "Colour"}, {"input": "Test Field"}, {"input": "Test Field"}]},

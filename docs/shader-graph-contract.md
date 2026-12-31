@@ -10,13 +10,13 @@ does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no
 counts below, "the add-on" as the maker of a node or a material is that old code (tag
 `last-material-builder`); the rules are the same in the exporter.
 
-This document is the format. Version: **15**.
+This document is the format. Version: **16**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Writer of the Blender nodes | `crates/starbreaker-nodes` |
-| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v15` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v16` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -39,9 +39,10 @@ Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
 `sample_level` (see [Operations](#operations)). Version 14 adds the input
 class `object_value` and its field `default` (see [Values of the
 object](#values-of-the-object)). Version 15 adds the mesh attributes
-`unpacked_color` and `unpacked_color_alpha`. A
-reader of version 15 refuses an earlier version (`unknown_version`). So an
-export made with version 14 or earlier needs
+`unpacked_color` and `unpacked_color_alpha`. Version 16 adds the surface
+output `translucency` (see [Surface outputs](#surface-outputs)). A
+reader of version 16 refuses an earlier version (`unknown_version`). So an
+export made with version 15 or earlier needs
 a new export:
 until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -68,7 +69,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `15` |
+| `contract_version` | integer | `16` |
 | `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -193,9 +194,10 @@ model), or a custom property of an object. A `vector` is a vector attribute, a
 the name. An attribute that is not there gives 0 for `Alpha`, and the nodes
 then use the default.
 
-The names now. All but `ground_color_srgb` are from the table of `Organic` (flag
-`PLANET_DRIVEN_SHADING`). `Illum` with the flag `TERRAIN_BLENDING` has
-`ground_color_srgb` and `ground_gloss`. The colours are linear, but not
+The names now. All but `ground_color_srgb` and `object_number` are from the table
+of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
+`TERRAIN_BLENDING` has `ground_color_srgb` and `ground_gloss`, and with the flag
+`LUT_TINTING` it has `object_number`. The colours are linear, but not
 `ground_color_srgb`.
 
 | `name` | Type | Default | Value |
@@ -210,6 +212,7 @@ The names now. All but `ground_color_srgb` are from the table of `Organic` (flag
 | `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
 | `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
 | `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
+| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. |
 
 The table has where each default comes from (`why`). The `cover_*` values are in
 a graph only if the caller names a cover material (`SubMaterial::cover`): see
@@ -416,6 +419,7 @@ value is necessary. Each value is a reference at the top level.
 | `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. For lighting type `glass` since version 11: only the blend share of the picture behind (`1 - opacity`), the light that passes straight through. |
 | `refraction` | vector | The light of the shader's reads of the picture behind, for each colour channel: the light that the surface bends on its way through (the screen-space refraction read of `GlassPBR`). Only with `lighting_type` `glass`: a reader refuses it with another type (`malformed`). A graph whose value is always 0 has no `refraction` output. Since version 11. |
 | `transmittance` | float | The transmittance of skin and teeth: the value that the game's G-buffer stores for its skin and teeth lighting models (`bufferC.z`, not the colour that the deferred pass makes of it), 0 for a pixel of another model. A graph whose value is always 0 has no `transmittance` output. Since version 6. |
+| `translucency` | vector | The part of the light behind a thin sheet that goes through it, for each colour channel, before the albedo: the transmittance colour that the game's G-buffer stores for its lighting model 11 (leaves, tarpaulins), 0 for a pixel of another model. A graph whose value is always 0 has no `translucency` output. Since version 16. |
 | `coat` | float | The clear coat amount, 0 to 1: the value that the game's G-buffer stores for its clear coat lighting model (`bufferB.w`), 0 for a pixel of another model. A writer writes it only with `lighting_type` `clear_coat` or `cloth` (a shader that selects cloth or clear coat for each pixel). A graph whose value is always 0 has no `coat` output. Since version 7. |
 | `hair_tangent` | vector | The shifted hair tangent of the primary lobe, in the space of `normal`. A writer writes it only with `lighting_type` `hair_lobes`, together with the five other hair outputs. Since version 9. |
 | `hair_exponent` | float | The Kajiya-Kay exponent of the primary lobe, as the game computes it (not a roughness). A writer writes it only with `lighting_type` `hair_lobes`, together with the five other hair outputs. Since version 9. |
@@ -733,7 +737,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-33` (WOR-4781: contract v16, the `translucency` output, and the reflectance of grass comes from its albedo. `tidy-32`, WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -1320,8 +1324,7 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   lighting model `LIGHTINGMODEL_CLEARCOAT` when the clear coat amount is
   above 0. The shaders write it as 5: the only number that they write and
   that no other model name explains. The reflectance of model 5 is a
-  colour (`DecodeGBufferReflectance` reads a colour up to clear coat, so
-  model 6 is grey). `EncodeGBuffer` writes the amount to the fourth channel
+  colour (`DecodeGBufferReflectance` reads a colour up to clear coat). `EncodeGBuffer` writes the amount to the fourth channel
   of target 1, as the cloth amount. That value is the `coat` output, with
   the same selection for each pixel as `cloth` (the layers of `HardSurface`,
   `Layer` and `LayerBlend_V2` select clear coat, cloth or metal). The binding
@@ -1331,10 +1334,15 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
   grey reflectance and the transmittance colour
   (`TransmittanceColor * sssMap.r`, YCC in `bufferB.w`, `bufferC.z`,
-  `bufferC.w`; `EncodeGBuffer` in `common`). The binding table gives model
-  11 the lighting type `standard`: the add-on's hand-made shader builds
-  these materials as plain `Illum`, with no transmittance, and the graph
-  does the same. `Organic` with `%TRANSMITTANCE_LIGHTING` writes model 11,
+  `bufferC.w`; `EncodeGBuffer` in `common`). That colour is the output
+  `translucency`, 0 on the metal pixels. The binding table gives model 11 the
+  lighting type `standard`: the front is a standard surface, and the material
+  adds the light from behind (`translucent.rs` in `starbreaker-nodes`). The
+  deferred pass (`TiledDeferredShadingCS`) adds `translucency * irradiance(-N)`
+  of the environment, and of a lamp or the sun
+  `translucency * t * (1 - (1 - t)^4)` with `t = saturate(dot(-N, L) + 0.2)`, to
+  the diffuse light, and multiplies the sum by
+  `albedo * (1 - luma(reflectance))`. `Organic` with `%TRANSMITTANCE_LIGHTING` writes model 11,
   or model 8 (`LIGHTINGMODEL_TERRAIN`, subsurface scattering 1) where
   `UseSSS`; the G-buffer of both holds a grey reflectance, and its table
   gives both `standard` (WOR-1128), so the graph does not draw what the
@@ -1345,9 +1353,12 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   where the iridescence mask is above its threshold, model 6
   (`LIGHTINGMODEL_GRASS`, `%USE_KAJIYA_KAY`) and, as every G-buffer pass,
   metal (3) where the reflectance is above 0.25
-  (`MaterialAttribs_WriteGBuffer` in `fragLib`); model 6 holds the
-  transmittance and a grey reflectance as model 11, and its table gives all
-  four `standard` (WOR-1130). The transmittance colour is not an output. Where a shader
+  (`MaterialAttribs_WriteGBuffer` in `fragLib`); its table gives all
+  four `standard` (WOR-1130). For model 6 the deferred pass reads no
+  transmittance: no light goes through the blade. It makes the reflectance
+  from the albedo, a fifth of the way to its largest channel
+  (`GetApproxVegSpec` in `common`), by the share in `bufferB.w`, which
+  `Vegetation` sets to 1; the decode does the same. Where a shader
   selects the model for each pixel, the decode of each model sees only its
   own branch of the selection (`Graph::assume`), so the reflectance of
   metal does not read `sssMap`.
@@ -1365,9 +1376,13 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   texture (`Data/Textures/planets/flora/gradient_objects.dds`, 256 by 256,
   sRGB, so each index from 0 to 255 is inside). The column
   `indexLUT` is `max(word & 0xff, 1)` of the instance word
-  `wearFrostDamageInterference`: an integer, so a constant of the graph.
-  The export has no instance, so the word is 0 and the column is 1, the
-  first colour variation. The game picks the column for each instance. The
+  `wearFrostDamageInterference`. For the plants of a planet the game puts the
+  number of the object there (`matInfo.w` of the massive instance): it is
+  `max(1, seed & 255)`, where `seed` is the one that turns and sizes the object
+  (WOR-4780). So the byte is the value `object_number` of the object (rule
+  `field` in `object_values`), also in integer logic. An object without
+  the number has 0 and gets the column 1, the first colour variation. The same
+  byte as a float is the wear: that stays the input `Instance Wear`. The
   row is `GradientIndex`, or `TransmittanceGradientIndex` where the SSS mask
   is above 0.5. The hand-made shader has no LUT tint.
 - **Texel fetch.** A texel fetch at level 0 of an image of known size (an
@@ -2284,7 +2299,13 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 15
+## Not in version 16
+
+- Two parts of the light on plants, because a Blender material does not know the
+  direction of a light. From a lamp or the sun, the light through a thin sheet
+  wraps round its edge (`dot(-N, L) + 0.2`); the light of a Translucent BSDF ends
+  where `dot(-N, L)` is 0. Grass (lighting model 6) has its own lobes for these
+  lights, of the third power of `dot(N, L)`; here it is a standard surface.
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.
