@@ -25,7 +25,7 @@ thread_local! {
     pub(crate) static BUNDLED_TEXTURE_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 use self::textures::*;
-pub(crate) use self::textures::cached_load;
+pub(crate) use self::textures::{cached_load, decode_png, encode_png, is_srgb_png, srgb_byte};
 pub(crate) use self::textures::{
     PngCache, RoughnessCache, encode_png_rgba, is_normal_map, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding, has_png_color_encoding,
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,

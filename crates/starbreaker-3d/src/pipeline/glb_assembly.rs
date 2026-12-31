@@ -126,18 +126,23 @@ pub fn assemble_glb_with_loadout_with_progress(
     let localization = load_localization_map(p4k);
     let paint_display_names = build_paint_display_name_map(db, &localization);
 
-    // Export root entity (mesh + textures).
+    // Export root entity. A bundled file loads the textures of the root later, in its paint.
+    let root_opts = if opts.kind == ExportKind::Bundled && opts.material_mode.include_textures() {
+        ExportOptions { material_mode: MaterialMode::Colors, ..payload_opts.clone() }
+    } else {
+        payload_opts.clone()
+    };
     let (
         mut root_mesh,
         root_mtl,
-        root_tex,
+        _,
         exported_root_nmc,
         mut root_palette,
         geometry_path,
         material_path,
         mut root_bones,
         root_skeleton_source_path,
-    ) = export_entity_payload(db, p4k, record, &payload_opts)?;
+    ) = export_entity_payload(db, p4k, record, &root_opts)?;
     let mut root_nmc = select_root_nmc(resolved.nmc, exported_root_nmc);
     if let Some(nmc) = root_nmc.as_mut() {
         super::port_nodes::add_missing_port_nodes(p4k, &geometry_path, &resolved.children, &root_bones, nmc);
@@ -604,6 +609,18 @@ pub fn assemble_glb_with_loadout_with_progress(
     let glb_progress =
         progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
     let phase_start = Instant::now();
+    // From the materials and the palette of the equipped paint.
+    let root_tex = root_mtl.as_ref().filter(|_| opts.material_mode.include_textures()).map(|materials| {
+        load_material_textures(
+            p4k,
+            materials,
+            root_palette.as_ref(),
+            opts.texture_mip,
+            &mut PngCache::new(),
+            opts.material_mode.include_normals(),
+            opts.material_mode.experimental(),
+        )
+    });
     let glb = crate::gltf::write_glb_with_progress(
         crate::gltf::GlbInput {
             root_mesh: Some(root_mesh),

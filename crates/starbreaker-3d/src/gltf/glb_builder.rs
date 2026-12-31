@@ -2893,7 +2893,9 @@ fn build_material(
                 .first()
                 .map(|l| l.tint_color)
                 .filter(|t| *t != [1.0, 1.0, 1.0]);
+            let has_texture = matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_)));
             let color = match layered_base {
+                _ if has_texture && crate::stencil_decal::ignores_diffuse(m) => [1.0; 3],
                 // The texture holds the layers' own colours.
                 Some(layer) => crate::layer_paint::palette_colour(layer, palette),
                 None => palette_color

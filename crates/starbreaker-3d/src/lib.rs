@@ -35,6 +35,7 @@ pub(crate) mod paint_drawn;
 pub(crate) mod pipeline;
 pub mod shader_graph;
 pub mod skeleton;
+pub(crate) mod stencil_decal;
 pub(crate) mod socpak;
 pub mod types;
 pub mod animation;

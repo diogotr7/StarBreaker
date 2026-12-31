@@ -72,7 +72,7 @@ fn skin(names: &[&str], per_vertex: &[&[(u16, f32)]]) -> Skin {
     Skin { joint_names: names.iter().map(|s| s.to_string()).collect(), joints, weights }
 }
 
-fn opts(material_mode: crate::pipeline::MaterialMode) -> GlbOptions {
+pub(super) fn opts(material_mode: crate::pipeline::MaterialMode) -> GlbOptions {
     GlbOptions {
         material_mode,
         preserve_textureless_decal_primitives: false,

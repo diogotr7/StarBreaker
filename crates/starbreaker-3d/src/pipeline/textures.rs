@@ -13,6 +13,7 @@ use starbreaker_p4k::MappedP4k;
 
 use crate::layer_paint;
 use crate::mtl;
+use crate::stencil_decal;
 use crate::types::{MaterialTextures, TextureTransformInfo};
 
 use super::palette::{layer_specular_texture, srgb_to_linear};
@@ -192,7 +193,7 @@ pub(super) fn simple_texture_transform(
     make_texture_transform(scale, tex_coord)
 }
 
-pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
+pub(crate) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
     image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .ok()
         .map(|image| image.to_rgba8())
@@ -201,7 +202,7 @@ pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
 /// The PNG file of `image`. A picture that is grey and opaque in every pixel has
 /// one channel in the file: Blender then keeps one byte per pixel on the GPU, not
 /// four, and shows the same picture.
-pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     let mut png_buf = Vec::new();
     let mut out = std::io::Cursor::new(&mut png_buf);
     if image.pixels().all(|pixel| matches!(pixel.0, [r, g, b, 255] if r == g && g == b)) {
@@ -216,7 +217,7 @@ pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
 }
 
 /// The sRGB byte of a linear colour channel.
-fn srgb_byte(linear: f32) -> u8 {
+pub(crate) fn srgb_byte(linear: f32) -> u8 {
     (linear_to_srgb(linear) * 255.0).round() as u8
 }
 
@@ -520,6 +521,12 @@ pub(super) fn build_stencil_fallback_texture(
 ) -> Option<Vec<u8>> {
     let decoded = material.decoded_string_gen_mask();
     if !decoded.has_stencil_map && !material.has_virtual_input("$TintPaletteDecal") {
+        return None;
+    }
+
+    // A decal with a colour sheet and no stencil file shows the sheet.
+    let has_file = first_role_path(material, &[mtl::TextureSemanticRole::Stencil]).is_some();
+    if stencil_decal::ignores_diffuse(material) && !has_file {
         return None;
     }
 
@@ -898,9 +905,14 @@ pub(crate) fn load_material_textures(
             }
         }
 
-        if let Some(stencil) =
+        let stencil = if stencil_decal::is_stencil_only(material) {
+            // With no picture the decal draws nothing, whatever its other slots hold.
+            diffuse = None;
+            stencil_decal::base_color_png(p4k, material, palette, mip, png_cache)
+        } else {
             build_stencil_fallback_texture(p4k, material, palette, diffuse.as_ref(), mip, png_cache)
-        {
+        };
+        if let Some(stencil) = stencil {
             diffuse = Some(stencil);
             push_fallback_tag(&mut fallback_tags, "stencil_fallback");
         }
@@ -1241,6 +1253,11 @@ pub(crate) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
 /// it; the image of a normal map does not ([`load_normal_texture`]).
 pub(crate) fn has_png_color_encoding(png: &[u8]) -> bool {
     matches!(png.get(PNG_IHDR_END + 4..PNG_IHDR_END + 8), Some(b"sRGB" | b"gAMA"))
+}
+
+/// Whether [`tag_png_color_encoding`] marked `png` as sRGB.
+pub(crate) fn is_srgb_png(png: &[u8]) -> bool {
+    png.get(PNG_IHDR_END + 4..PNG_IHDR_END + 8) == Some(b"sRGB")
 }
 
 pub(crate) fn load_diffuse_texture(

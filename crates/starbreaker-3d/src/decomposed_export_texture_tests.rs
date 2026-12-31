@@ -119,7 +119,7 @@ fn weapon_assembly_entry_skips_bundled_texture_loading_for_root_and_attachment()
                 ("Data\\Test\\synthetic.cgfm", mesh),
                 ("Data\\Test\\synthetic.mtl", material),
             ]);
-            let bytes = assembly_fixture::database_bytes();
+            let bytes = assembly_fixture::database_bytes(None);
             let db = Database::from_bytes(&bytes).unwrap();
             let root = db.records()[0];
             let child = db.records()[1];
@@ -172,6 +172,44 @@ fn weapon_assembly_entry_skips_bundled_texture_loading_for_root_and_attachment()
                     .contains("synthetic_attachment")
             );
         });
+}
+
+/// The hull of a bundled GLB gets its textures with its palette: a stencil decal
+/// has its picture from there.
+#[test]
+fn bundled_assembly_loads_the_hull_textures_with_the_palette() {
+    let mesh = assembly_fixture::mesh_bytes();
+    let material = crate::test_xml::encode(
+        r#"<Material Name="card" Shader="MeshDecal" StringGenMask="%STENCIL_MAP">
+        <Textures><Texture Map="TexSlot7" File="$TintPaletteDecal"/></Textures></Material>"#,
+    );
+    let fixture = fixture::archive_with_extra(vec![
+        ("Data\\Test\\synthetic.cgf", mesh.clone()),
+        ("Data\\Test\\synthetic.cgfm", mesh),
+        ("Data\\Test\\synthetic.mtl", material),
+        ("Data\\Test\\rings_stencil.dds", fixture::synthetic_dds(28, &[255; 64])),
+    ]);
+    let card = |picture: Option<&str>| {
+        let bytes = assembly_fixture::database_bytes(picture);
+        let db = Database::from_bytes(&bytes).unwrap();
+        let root = db.records()[0];
+        let tree = starbreaker_datacore::loadout::LoadoutTree { root: assembly_fixture::node(root, "synthetic_fps_weapon") };
+        let opts = ExportOptions {
+            kind: crate::ExportKind::Bundled,
+            material_mode: MaterialMode::Textures,
+            texture_mip: 0,
+            lod_level: 0,
+            include_interior: false,
+            include_lights: false,
+            ..Default::default()
+        };
+        let glb = crate::pipeline::assemble_glb_with_loadout(&db, &fixture.p4k, &root, &tree, &opts).unwrap().glb;
+        let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let document: serde_json::Value = serde_json::from_slice(&glb[20..20 + length]).unwrap();
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"].is_object()
+    };
+    assert!(card(Some("Test/rings_stencil.tif")));
+    assert!(!card(None));
 }
 
 /// The geometry and names are synthetic. Alpha and Gamma share geometry but
