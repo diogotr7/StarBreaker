@@ -86,19 +86,29 @@ fn the_ground_of_nyx1_has_the_colours_of_the_game() {
 }
 
 #[test]
-fn the_rocks_on_nyx1_have_the_tint_of_the_game() {
+fn the_rocks_on_nyx1_have_the_tint_and_the_surface_group_of_the_game() {
     let Some((p4k, planet)) = body() else { return };
     let ground = GroundV5::load(&p4k, &planet).unwrap();
-    let off: Vec<i32> = rows(ROCK_TINTS).iter()
-        .map(|row| {
-            let tint = ground.rock_tint([row[0], row[1], row[2]], row[3]);
-            (0..3).map(|channel| (i32::from(tint[channel]) - row[4 + channel] as i32).abs()).max().unwrap()
-        })
-        .collect();
-    println!("{} rocks, {} with the same 24 bits", off.len(), off.iter().filter(|off| **off == 0).count());
+    let (mut off, mut groups, mut wrong) = (Vec::new(), BTreeMap::<_, u32>::new(), 0);
+    for line in ROCK_TINTS.lines().filter(|line| !line.starts_with(['#', 'x'])) {
+        let (numbers, group) = line.rsplit_once('\t').unwrap();
+        let row: Vec<f64> = numbers.split('\t').map(|value| value.parse().unwrap()).collect();
+        let site = ground.scatter_site(DVec3::new(row[0], row[1], row[2]).normalize());
+        let tint = ground.rock_tint(&site, row[3]);
+        off.push((0..3).map(|channel| (i32::from(tint[channel]) - row[4 + channel] as i32).abs()).max().unwrap());
+        let found = match site.image {
+            GroundImage::Rock { set, image } => &ground.settings.rock_sets[set].surface_groups[image],
+            GroundImage::Soil { set, image } => &ground.settings.soil_sets[set].surface_groups[image],
+        };
+        *groups.entry(group).or_default() += 1;
+        wrong += u32::from(group != "-" && found != group);
+    }
+    println!("{} rocks, {} with the same 24 bits, {wrong} with another group of {groups:?}", off.len(), off.iter().filter(|off| **off == 0).count());
     assert_eq!(off.len(), 400);
     // The graphics card and this program unpack the blocks of the images with other rounding. The tint of another rock is off by up to 15.
     assert!(off.iter().all(|off| *off <= 1), "off by {:?} of 255", off.iter().max());
+    // Two rocks stand on the edge of bare rock.
+    assert!(groups["rock"] > 30 && groups["gravel"] > 100 && wrong <= 2, "{wrong} of {groups:?}");
 }
 
 #[test]

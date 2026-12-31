@@ -6,7 +6,8 @@
 //!
 //! The game bakes the ground without its bare rock ([`GroundV5::baked_color`]) and lays the rock over it when it draws the picture.
 //!
-//! The rocks that stand on the ground have a colour from the same two maps ([`GroundV5::rock_tint`]).
+//! The rocks that stand on the ground have a colour from the same two maps ([`GroundV5::rock_tint`]), and what stands there reads
+//! the plain colour of the soil ([`GroundV5::object_color`]).
 
 use glam::{DVec2, DVec3};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
@@ -14,7 +15,8 @@ use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use super::GroundV5;
 use super::relief::{Page, Shape, from_above, random};
 use super::rock::{Rock, Soil};
-use super::settings::VARIANTS;
+use super::scatter::ScatterSite;
+use super::settings::{RockSet, VARIANTS};
 
 /// `vSnowAlbedo`.
 const SNOW: f64 = 0.84;
@@ -88,6 +90,15 @@ fn from_hsl(hsl: DVec3) -> Rgb {
     (pure - 0.5) * (1.0 - (2.0 * hsl.z - 1.0).abs()) * hsl.y + hsl.z
 }
 
+/// `GetScreeLevel`: how much loose rock is on the ground, 0 to 1. `random` is 0 to 1 too.
+pub(super) fn loose_rock(set: &RockSet, soil: &Soil, slope: f64, random: f64) -> f64 {
+    // It lies near the bare rock, and not on steep ground.
+    let dither = 0.1 * (random - 0.5);
+    let bare = (1.0 - soil.mask / f64::from(set.scree_spread)).clamp(-0.25, 1.0);
+    let loose = (bare + (2.0 * (soil.size - 0.1)).min(0.75)).min(1.0 - dither.abs());
+    (1.0 - part(3.0 * (slope - 0.3))) * part(loose + dither)
+}
+
 /// The part of rock at `at` in a list of ground images: 0 is the first of them, 1 the second.
 fn content(list: &[f32; VARIANTS], at: f64) -> f64 {
     let lower = at.floor().clamp(0.0, (VARIANTS - 2) as f64);
@@ -128,13 +139,18 @@ impl GroundV5 {
     }
 
     /// The colour of a rock that stands on the ground (`SampleGeologyTint`): sRGB in 8 bits a channel, as the game keeps it for
-    /// each rock. `direction` is that of the point that spawned it, and `random` the random number of that point, 0 to 1.
-    pub fn rock_tint(&self, direction: [f64; 3], random: f64) -> [u8; 3] {
-        let shape = self.shape(DVec3::from(direction).normalize(), 0.0);
-        let [soil, rock] = self.plain_colors(self.color_place(&shape), 0.0);
-        let set = &self.settings.rock_sets[self.rock_set(&shape)];
+    /// each rock. `site` is that of the point that spawned it, and `random` the random number of that point, 0 to 1.
+    pub(in crate::planet) fn rock_tint(&self, site: &ScatterSite, random: f64) -> [u8; 3] {
+        let [soil, rock] = self.plain_colors(site.color_place, 0.0);
+        let set = &self.settings.rock_sets[site.rock_set];
         let share = part(f64::from(set.gradient_middle) + (random - 0.5) * f64::from(set.gradient_range));
         mix(soil, rock, share).to_array().map(|channel| (linear_to_srgb(channel as f32) * 255.0 + 0.5) as u8)
+    }
+
+    /// The colour of the soil for the material of an object that stands at `up`, linear RGB. The shader `Organic` reads the map at
+    /// its level 1, and without the shift of the other colours. It reads it at each vertex.
+    pub(in crate::planet) fn object_color(&self, up: DVec3) -> [f32; 3] {
+        self.soil_color.read(self.mapping.spot(up).global, 1.0).map(|channel| channel as f32)
     }
 
     /// The plain colours of the soil and of the rock at a place of the global maps.
@@ -166,7 +182,7 @@ impl GroundV5 {
 
     /// `GetSnow`: the temperature of the place is under a limit that depends on the soil.
     fn has_snow(&self, shape: &Shape, soil: &Soil, uv: [f64; 2], cell: DVec2, step: f64) -> bool {
-        if !self.settings.has_snow || (self.has_sea && shape.height <= 0.0) || soil.mask <= -0.1 {
+        if self.settings.snow_group.is_none() || (self.has_sea && shape.height <= 0.0) || soil.mask <= -0.1 {
             return false;
         }
         let [_, warmth] = self.climate.read_average(uv, step / self.global_texel(self.climate.rows()));
@@ -181,11 +197,7 @@ impl GroundV5 {
     /// `GetSurfaceProperties`: how much soil and how much loose rock is on the ground.
     fn look(&self, shape: &Shape, soil: &Soil, slope: f64, [first, second]: [f64; 2]) -> Look {
         let set = &self.settings.rock_sets[self.rock_set(shape)];
-        // Loose rock lies near the bare rock, and not on steep ground.
-        let dither = 0.1 * (first - 0.5);
-        let bare = (1.0 - soil.mask / f64::from(set.scree_spread)).clamp(-0.25, 1.0);
-        let loose = (bare + (2.0 * (soil.size - 0.1)).min(0.75)).min(1.0 - dither.abs());
-        let loose = (1.0 - part(3.0 * (slope - 0.3))) * part(loose + dither);
+        let loose = loose_rock(set, soil, slope, first);
         let from_rocks = if loose > 0.0 { content(&set.rock_content, loose * (VARIANTS - 1) as f64) } else { 0.0 };
 
         let (local, middle) = (soil.local - 0.5, soil.middle - 0.5);

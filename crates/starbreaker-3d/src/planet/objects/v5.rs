@@ -2,7 +2,7 @@
 //!
 //! The rule has no presets as that of an older body. Each species has a climate that it likes, and each rock a ground.
 //! `rows` reads them, `points` has the places and the random numbers, `site` the ground and the climate of a place, `choice`
-//! picks what stands there, and `stand` turns it. The large objects shade the plants on the finer levels below them, and take the
+//! picks what stands there, `stand` turns it, and `cover` says what lies on it. The large objects shade the plants on the finer levels below them, and take the
 //! place of others, so a base cell of 122 m is worked out level by level.
 //!
 //! The rule was read from the shaders `PlanetScattering` and `Planet_SpawnPointPopulator` and compared with the objects of two frames of
@@ -12,6 +12,7 @@
 //! same without it.
 
 mod choice;
+mod cover;
 mod points;
 mod rows;
 mod site;
@@ -25,13 +26,15 @@ use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
 use self::choice::Seat;
+use self::cover::Surfaces;
 pub(super) use self::points::Cell;
 use self::points::{DEPTHS, Lattice, cell_size, cells_near, chance};
 use self::rows::{Names, Rows};
 use self::stand::Place;
+use super::surface;
 use crate::Error;
 use crate::planet::images::read_dds;
-use crate::planet::{Area, GroundV5, ObjectKind, ObjectModel, ObjectValues, PlacedObject, Planet, planet_error, planet_text};
+use crate::planet::{Area, GroundV5, ObjectKind, ObjectModel, ObjectValues, PlacedObject, Planet, SoilLook, planet_error, planet_text};
 
 /// The numbers of the seeds map go in steps of this many of its 256 values.
 const SEED_STEP: u8 = 64;
@@ -52,6 +55,9 @@ pub struct ObjectRulesV5 {
     pub(super) has_cover: bool,
     has_snow: bool,
     rows: Rows,
+    surfaces: Surfaces,
+    /// Each model of `rows` under each cover.
+    models: Vec<ObjectModel>,
     /// Degrees Celsius and millimetres in a year at the ends of the climate map.
     temperature: [f64; 2],
     rain: [f64; 2],
@@ -88,12 +94,16 @@ pub struct ScatteredObject {
     pub season: f32,
     /// The height of the ground at its point, in metres over the radius of the body.
     pub ground_height: f32,
+    /// Its own number, 0 to 255. It moves the season of a plant.
+    pub number: f32,
+    /// What its material takes from the ground.
+    pub look: SoilLook,
 }
 
 impl From<ScatteredObject> for PlacedObject {
     fn from(object: ScatteredObject) -> Self {
-        let ScatteredObject { kind, cover: _, model, position, rotation, size, health, season, ground_height } = object;
-        Self { kind, model, position, rotation, size, values: ObjectValues::V5 { health, season, ground_height } }
+        let ScatteredObject { kind, cover: _, model, position, rotation, size, health, season, ground_height, number, look } = object;
+        Self { kind, model, position, rotation, size, values: ObjectValues::V5 { health, season, ground_height, number, look } }
     }
 }
 
@@ -123,6 +133,8 @@ struct Data {
     #[serde(rename = "General")]
     general: General,
     areas: Vec<serde::de::IgnoredAny>,
+    #[serde(rename = "biomeAccumulationParams")]
+    surfaces: surface::Source,
 }
 
 #[derive(Deserialize)]
@@ -158,7 +170,7 @@ impl ObjectRulesV5 {
         let lacks = |reason: &str| planet_error(&planet.container, reason);
         let settings = planet.ground.v5.as_ref().ok_or_else(|| lacks("its ground is not of planet tech v5"))?;
         let (file, json) = planet_text(p4k, &planet.container)?.ok_or_else(|| lacks("holds no planet data"))?;
-        let Data { general, areas } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
+        let Data { general, areas, surfaces } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
         if !areas.is_empty() {
             return Err(lacks("it has areas that keep objects away, which are not supported on a body of planet tech v5"));
         }
@@ -170,12 +182,16 @@ impl ObjectRulesV5 {
         let radius = f64::from(planet.radius);
         // The side of a square of the finest level.
         let unit = cell_size(radius) / f64::from(1_u32 << *DEPTHS.end());
+        let rows = Rows::load(p4k, &file, &general.names, unit)?;
+        let surfaces = Surfaces::load(p4k, &file, surfaces, settings, &rows.models)?;
         Ok(Self {
             radius,
             has_objects: general.sphere.has_objects,
             has_cover: !general.no_ground_cover,
-            has_snow: settings.has_snow,
-            rows: Rows::load(p4k, &file, &general.names, unit)?,
+            has_snow: settings.snow_group.is_some(),
+            models: surfaces.models(&rows.models),
+            rows,
+            surfaces,
             temperature: settings.temperature_range.map(f64::from),
             rain: general.rain,
             most_soil: general.most_soil,
@@ -188,9 +204,9 @@ impl ObjectRulesV5 {
         })
     }
 
-    /// The models of the objects.
+    /// The models of the objects. One under another cover is another model.
     pub fn models(&self) -> &[ObjectModel] {
-        &self.rows.models
+        &self.models
     }
 
     /// The objects that stand in `area`, in the same order each time. `ground` is that of the same body.
@@ -230,7 +246,7 @@ impl ObjectRulesV5 {
         &self, ground: &GroundV5, cell: Cell, lattice: &Lattice, depth: u32, point: &points::Point, parent: Option<&(Spot, points::Point)>, add: &mut dyn FnMut(ScatteredObject),
     ) -> Spot {
         let on_lattice = |at: glam::DVec2| lattice.snap(super::cells::on_face(self.radius, cell.side, at.to_array()));
-        let up = on_lattice(point.large);
+        let (up, number) = on_lattice(point.large);
         let at = cell.on_side(self.radius, up);
         let site = self.site(ground, cell, depth, up, at);
         if site.ground.bare_rock || (site.ground.covered_rock && 2.0 * point.size >= SPACE_OVER_ROCK) {
@@ -252,17 +268,19 @@ impl ObjectRulesV5 {
         let plants = self.pick_plants(&seat, false, light, !blocked && rock.is_none());
 
         if cell.keeps(self.radius, point, depth, at) {
-            let large = Place { cell, up, height: site.ground.stand };
+            // The tint is that of the point: a plant at the point of a rock has it too. White is none.
+            let tint = if rock.is_some() || cover_rock.is_some() { ground.rock_tint(&site.ground, point.random_part()) } else { [u8::MAX; 3] };
+            let large = Place { cell, up, number, tint, height: site.ground.stand };
             if let Some(row) = rock {
-                add(self.stand_rock(&seat, &self.rows.rocks[row], false, large));
+                add(self.stand_rock(ground, &seat, &self.rows.rocks[row], false, large));
             } else if let Some(plant) = plants.chosen {
                 add(self.stand_plant(ground, &seat, plant, false, large));
             }
             if cover_rock.is_some() || cover_plant.is_some() {
-                let up = on_lattice(point.cover);
-                let small = Place { cell, up, height: ground.height(up.to_array(), 0.0) };
+                let (up, number) = on_lattice(point.cover);
+                let small = Place { cell, up, number, tint, height: ground.height(up.to_array(), 0.0) };
                 if let Some(row) = cover_rock {
-                    add(self.stand_rock(&seat, &self.rows.rocks[row], true, small));
+                    add(self.stand_rock(ground, &seat, &self.rows.rocks[row], true, small));
                 } else if let Some(plant) = cover_plant {
                     add(self.stand_plant(ground, &seat, plant, true, small));
                 }

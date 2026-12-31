@@ -1,4 +1,4 @@
-//! What lies on the objects of a body, and in what colour: [`SurfaceGroups`].
+//! What lies on the objects of a body, and in what colour: [`Covers`], and [`SurfaceGroups`] for a body of tech V4.
 //!
 //! The climate of a point decides its surface group (rock, ice, sand, soil or snow). The group names a material that
 //! covers the objects there, and says how: up to which slope, how soft its edge is, and in which colour. The game reads
@@ -29,6 +29,7 @@ pub(super) struct Source {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct GroupSource {
+    name: String,
     /// The game also names a second and a third material, which the shader does not read.
     #[serde(rename = "materialPath 0")]
     material: String,
@@ -48,10 +49,50 @@ struct GroupSource {
     smoothness: f32,
 }
 
+/// The surface groups of a body.
 #[derive(Debug)]
-pub(super) struct SurfaceGroups {
+pub(super) struct Covers {
     /// `material` is a P4k path.
     groups: Vec<GroupSource>,
+}
+
+impl Covers {
+    /// `file` is the planet data with `source`.
+    pub(super) fn load(p4k: &MappedP4k, file: &str, source: Source) -> Result<Self, Error> {
+        let groups = source.groups.into_iter()
+            .map(|group| Ok(GroupSource { material: material_path(p4k, file, "materialPath 0", &group.material)?, ..group }))
+            .collect::<Result<_, Error>>()?;
+        Ok(Self { groups })
+    }
+
+    /// The number of the group with this name.
+    pub(super) fn place(&self, name: &str) -> Option<usize> {
+        self.groups.iter().position(|group| group.name == name)
+    }
+
+    /// The material of each group.
+    pub(super) fn materials(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.groups.iter().map(|group| &*group.material)
+    }
+
+    /// How the cover of a group lies on an object, and its material. `ground` is the colour of the soil there. The shader gives an
+    /// object with a group that is not there no cover.
+    pub(super) fn look(&self, group: usize, ground: [f32; 3]) -> Option<(CoverLook, &str)> {
+        let group = self.groups.get(group)?;
+        let look = CoverLook {
+            color: if group.has_ground_color { ground } else { group.color },
+            smoothness: group.smoothness,
+            slope_limit: group.slope_limit,
+            falloff: group.falloff.max(LEAST_FALLOFF),
+            faces_up: group.faces_up,
+        };
+        Some((look, &group.material))
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct SurfaceGroups {
+    covers: Covers,
     /// The group of each entry of the climate, row by row. An entry can name a group that the body does not have.
     table: Vec<u8>,
 }
@@ -60,26 +101,15 @@ impl SurfaceGroups {
     /// `file` is the planet data with `source` and `table` (`groundTexIDLUT`).
     pub(super) fn load(p4k: &MappedP4k, file: &str, source: Source, table: &[Vec<u8>]) -> Result<Self, Error> {
         let table = groups_of(table).map_err(|reason| planet_error(file, reason))?;
-        let groups = source.groups.into_iter()
-            .map(|group| Ok(GroupSource { material: material_path(p4k, file, "materialPath 0", &group.material)?, ..group }))
-            .collect::<Result<_, Error>>()?;
-        Ok(Self { groups, table })
+        Ok(Self { covers: Covers::load(p4k, file, source)?, table })
     }
 
     /// The look of an object whose point has this climate, and the material that covers it.
     pub(super) fn look(&self, ground: &Ground, climate: [u16; 2]) -> (SoilLook, Option<&str>) {
         let [column, row] = climate.map(|value| usize::from(value >> 9));
-        // The shader gives an object with another group no cover.
-        let group = self.groups.get(usize::from(self.table[row * TABLE_SIDE + column]));
         let [ground, bedrock] = ground.object_colors(climate);
-        let cover = group.map(|group| CoverLook {
-            color: if group.has_ground_color { [ground[0], ground[1], ground[2]] } else { group.color },
-            smoothness: group.smoothness,
-            slope_limit: group.slope_limit,
-            falloff: group.falloff.max(LEAST_FALLOFF),
-            faces_up: group.faces_up,
-        });
-        (SoilLook { ground, bedrock, cover }, group.map(|group| &*group.material))
+        let cover = self.covers.look(self.table[row * TABLE_SIDE + column].into(), [ground[0], ground[1], ground[2]]);
+        (SoilLook { ground, bedrock, cover: cover.map(|(look, _)| look) }, cover.map(|(_, material)| material))
     }
 }
 
@@ -107,7 +137,7 @@ pub(super) mod tests {
         // The low bits name a layer of the ground.
         let mut rows = vec![[vec![31; TABLE_SIDE / 2], vec![1 << GROUP_SHIFT; TABLE_SIDE / 2]].concat(); TABLE_SIDE];
         rows[TABLE_SIDE - 1][TABLE_SIDE - 1] = 7 << GROUP_SHIFT;
-        SurfaceGroups { groups, table: groups_of(&rows).unwrap() }
+        SurfaceGroups { covers: Covers { groups }, table: groups_of(&rows).unwrap() }
     }
 
     #[test]
@@ -122,6 +152,7 @@ pub(super) mod tests {
         let (wet, snow) = surfaces.look(&ground, [32768, 0]);
         assert_eq!(snow, Some("snow.mtl"));
         assert_eq!(wet.cover, Some(CoverLook { color: [0.7, 0.8, 0.9], smoothness: 0.2, slope_limit: 0.9, falloff: 0.001, faces_up: false }));
+        assert_eq!([surfaces.covers.place("snow.mtl"), surfaces.covers.place("ice")], [Some(1), None]);
         let (none, material) = surfaces.look(&ground, [65535, 65535]);
         assert_eq!((none.cover, material), (None, None));
     }

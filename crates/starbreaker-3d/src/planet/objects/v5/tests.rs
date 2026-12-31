@@ -7,11 +7,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::AtomicBool;
 
 use glam::{DQuat, DVec2, DVec3};
+use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
-use super::points::{Cell, cell_size};
+use super::points::{Cell, cell_size, own_number};
+use super::cover::BENDS;
 use super::rows::HistoryMode;
 use super::{ObjectRulesV5, ScatteredObject};
+use crate::glass::has_flag;
+use crate::pipeline::model_materials;
+use crate::shader_graph::takes_cover;
 use crate::planet::{Area, GroundV5, ObjectChoice, ObjectKind, PlacedObject, Planet, find_planet, plan_objects};
 
 const ROWS: &str = include_str!("../../../../tests/fixtures/planet_objects_nyx1_rows.tsv");
@@ -87,6 +92,24 @@ fn the_rows_are_those_of_the_game() {
     assert_same("chances", &rows.size_chances.iter().map(|chances| chances.to_vec()).collect::<Vec<_>>(), &chances);
 }
 
+/// A group counts for the whole model, so its materials that show a cover must all bend to the ground, or none.
+#[test]
+fn the_materials_of_a_model_that_show_a_cover_all_bend_or_none_does() {
+    let Some((p4k, planet)) = body() else { return };
+    let rules = ObjectRulesV5::load(&p4k, &planet).unwrap();
+    let mut kinds = [0; 2];
+    for model in &rules.rows.models {
+        let materials = model_materials(&p4k, model).unwrap_or_else(|| panic!("{} has no material", model.geometry)).materials;
+        let bends: Vec<bool> = materials.iter().filter(|sub| takes_cover(sub)).map(|sub| has_flag(sub, BENDS)).collect();
+        assert!(bends.iter().all(|bend| *bend == bends[0]), "{}: {bends:?}", model.geometry);
+        if let Some(bends) = bends.first() {
+            kinds[usize::from(*bends)] += 1;
+        }
+    }
+    println!("{} models: with a cover {} stand and {} bend", rules.rows.models.len(), kinds[0], kinds[1]);
+    assert!(kinds[0] > 0 && kinds[1] > 0);
+}
+
 /// An object of the frame.
 struct Captured {
     model: &'static str,
@@ -95,13 +118,18 @@ struct Captured {
     size: i32,
     health: Option<i32>,
     season: i32,
+    /// sRGB, 8 bits a channel.
+    tint: [i32; 3],
+    /// `None`: it bends to the ground.
+    surface: Option<u32>,
+    number: f64,
 }
 
 /// The objects of each square of 61 m, by its column and row.
 fn captured() -> BTreeMap<[i32; 2], Vec<Captured>> {
     let mut squares: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for line in OBJECTS.lines().filter(|line| !line.starts_with(['#', 's'])) {
-        let [square, model, x, y, z, a, b, c, w, size, health, season] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let [square, model, x, y, z, a, b, c, w, size, health, season, tint, surface, word] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
         let number = |text: &str| text.parse::<f64>().unwrap();
         let (column, row) = square.split_once(',').unwrap();
         squares.entry([column, row].map(|at| at.parse().unwrap())).or_default().push(Captured {
@@ -111,6 +139,12 @@ fn captured() -> BTreeMap<[i32; 2], Vec<Captured>> {
             size: size.parse().unwrap(),
             health: health.parse().ok(),
             season: season.parse().unwrap(),
+            tint: [0, 2, 4].map(|at| i32::from_str_radix(&tint[at..at + 2], 16).unwrap()),
+            surface: surface.parse().ok(),
+            number: {
+                let word: u32 = word.parse().unwrap();
+                own_number(word & 0x1_FFFF, word >> 17)
+            },
         });
     }
     squares
@@ -135,7 +169,7 @@ fn the_objects_of_nyx1_stand_where_the_game_has_them() {
             }
         });
         let (count, all) = (found.len(), wanted.len());
-        let (mut missing, mut off) = (HashMap::<_, u32>::new(), Vec::new());
+        let (mut missing, mut off, mut tints, mut numbers) = (HashMap::<_, u32>::new(), Vec::new(), Vec::new(), 0);
         for object in &wanted {
             // The frame keeps a place in steps of 16 cm along the ground. Two objects of a model can stand 36 cm apart, so the nearest counts.
             let near = found.iter().enumerate().filter(|(_, (name, _))| name == object.model)
@@ -152,6 +186,11 @@ fn the_objects_of_nyx1_stand_where_the_game_has_them() {
             let health = other.health.zip(object.health).map_or(0, |(health, wanted)| ((f64::from(health) * 15.0 + 0.5).floor() as i32 - wanted).abs());
             let season = ((f64::from(other.season) / 0.9 + 0.5) * 31.0).round() as i32 - object.season;
             assert_eq!(other.health.is_some(), object.health.is_some());
+            let surface = other.model % rules.surfaces.count() as u32;
+            assert_eq!(surface, object.surface.unwrap_or(if object.health.is_some() { surface } else { 0 }), "{} at {}", object.model, object.at);
+            let [red, green, blue, _] = other.look.bedrock.map(|channel| (linear_to_srgb(channel) * 255.0).round() as i32);
+            tints.push([red, green, blue].iter().zip(object.tint).map(|(channel, wanted)| (channel - wanted).abs()).max().unwrap());
+            numbers += usize::from((f64::from(other.number) - object.number).abs() < 1e-3);
             off.push((high, other.rotation.as_dquat().angle_between(object.turn).to_degrees(), size, health, season.abs()));
         }
         let share = |good: usize| good as f64 / off.len() as f64;
@@ -161,6 +200,10 @@ fn the_objects_of_nyx1_stand_where_the_game_has_them() {
         ];
         println!("{square:?}: the game has {all} and the rule {count}; {} are the same, {} only the rule has. Missing: {missing:?}", off.len(), found.len());
         println!("of the same: height {:.4}, turn {:.4}, size {:.4}, health {:.4}, season {:.4}", good[0], good[1], good[2], good[3], good[4]);
+        let near = tints.iter().filter(|off| **off <= 1).count();
+        println!("of the same: tint {:.4}, number {:.4}", share(near), share(numbers));
+        // Two plants of a model that stand close together can take the place of each other.
+        assert!(share(near) > 0.99 && share(numbers) > 0.97, "{} {}", share(near), share(numbers));
         // The frame has a few objects that this ground, which is off by some centimetres, just gives or does not give.
         assert!(off.len() * 100 >= all * 97 && found.len() * 100 <= all * 3, "{missing:?}");
         assert!(good.iter().all(|share| *share > 0.97), "{good:?}");

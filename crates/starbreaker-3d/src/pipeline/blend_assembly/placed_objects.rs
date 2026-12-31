@@ -4,8 +4,8 @@
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
 //! model and is not in the scene: only the modifier reads it.
 //!
-//! A point also has the values that the material of its model takes from the ground there, its own number and its season, or
-//! on a body of planet tech V5 its health, the season of its place and the height of its ground ([`point_values`]).
+//! A point also has the values that the material of its model takes from the ground there, its own number and its season. On a
+//! body of planet tech V5 it also has the season of its place and the height of its ground ([`point_values`]).
 
 use std::collections::HashMap;
 
@@ -111,28 +111,26 @@ fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place)
     let turn = DQuat::from_euler(EulerRot::ZYX, z, y, x);
     let up_direction = vectors("up_direction", objects.iter().map(|object| (turn * object.position.normalize()).as_vec3().to_array()).collect());
 
-    let scattered: Vec<[f32; 3]> = objects.iter()
-        .filter_map(|object| match object.values {
-            // The material of a rock does not read a health.
-            ObjectValues::V5 { health, season, ground_height } => Some([health.unwrap_or(0.0), season, ground_height]),
-            ObjectValues::V4 { .. } => None,
+    let soils: Vec<SoilLook> = objects.iter()
+        .map(|object| match object.values {
+            ObjectValues::V4 { climate, .. } => placed.soils[&climate],
+            ObjectValues::V5 { look, .. } => look,
         })
         .collect();
-    if !scattered.is_empty() {
-        let part = |index: usize| scattered.iter().map(|values| values[index]).collect();
-        return vec![up_direction, numbers("health", part(0)), numbers("place_season", part(1)), numbers("ground_height", part(2))];
-    }
-
-    let soils: Vec<&SoilLook> = objects.iter().filter_map(|object| object.climate()).map(|climate| &placed.soils[&climate]).collect();
     // A model with no cover does not read the values of one.
     let no_cover = CoverLook { color: [0.0; 3], smoothness: 0.0, slope_limit: 0.0, falloff: 0.0, faces_up: false };
     let covers: Vec<CoverLook> = soils.iter().map(|soil| soil.cover.unwrap_or(no_cover)).collect();
-    let seasons: Vec<Season> = objects.iter().filter_map(|object| object.season()).collect();
+    let own: Vec<Own> = objects.iter().map(|object| Own::of(&object.values)).collect();
+    let own_number = |of: fn(&Own) -> f32| own.iter().map(of).collect::<Vec<_>>();
     let color = |[red, green, blue, _]: [f32; 4]| [red, green, blue];
     let cover = |of: fn(&CoverLook) -> f32| covers.iter().map(of).collect::<Vec<_>>();
-    vec![
+    let mut values = vec![
         vectors("ground_color", soils.iter().map(|soil| color(soil.ground)).collect()),
-        vectors("ground_color_srgb", soils.iter().map(|soil| color(soil.ground).map(linear_to_srgb)).collect()),
+        vectors("ground_color_srgb", objects.iter().zip(&soils).map(|(object, soil)| match object.values {
+            ObjectValues::V4 { .. } => color(soil.ground),
+            // The shader `Illum` takes the tint of the object there.
+            ObjectValues::V5 { .. } => color(soil.bedrock),
+        }.map(linear_to_srgb)).collect()),
         numbers("ground_gloss", soils.iter().map(|soil| soil.ground[3]).collect()),
         vectors("bedrock_color", soils.iter().map(|soil| color(soil.bedrock)).collect()),
         numbers("bedrock_gloss", soils.iter().map(|soil| soil.bedrock[3]).collect()),
@@ -142,8 +140,37 @@ fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place)
         numbers("cover_slope_limit", cover(|cover| cover.slope_limit)),
         numbers("cover_falloff", cover(|cover| cover.falloff)),
         numbers("cover_faces_up", cover(|cover| f32::from(u8::from(cover.faces_up)))),
-        numbers("object_number", objects.iter().filter_map(|object| object.number()).map(f32::from).collect()),
-        numbers("season_offset", seasons.iter().map(|season| season.offset).collect()),
-        numbers("health", seasons.iter().map(|season| season.health).collect()),
-    ]
+        numbers("object_number", own_number(|own| own.number)),
+        numbers("season_offset", own_number(|own| own.season_offset)),
+        numbers("health", own_number(|own| own.health)),
+    ];
+    let place: Vec<[f32; 2]> = objects.iter()
+        .filter_map(|object| match object.values {
+            ObjectValues::V5 { season, ground_height, .. } => Some([season, ground_height]),
+            ObjectValues::V4 { .. } => None,
+        })
+        .collect();
+    if !place.is_empty() {
+        let part = |index: usize| place.iter().map(|values| values[index]).collect();
+        values.extend([numbers("place_season", part(0)), numbers("ground_height", part(1))]);
+    }
+    values
+}
+
+/// The values that do not come from the ground.
+struct Own {
+    number: f32,
+    season_offset: f32,
+    health: f32,
+}
+
+impl Own {
+    fn of(values: &ObjectValues) -> Self {
+        match *values {
+            ObjectValues::V4 { number, season: Season { offset, health }, .. } => Self { number: number.into(), season_offset: offset, health },
+            // The shader of a V5 body adds the season itself, where that of a V4 body adds the offset less a half. The material of a
+            // rock does not read a health.
+            ObjectValues::V5 { health, season, number, .. } => Self { number, season_offset: season + 0.5, health: health.unwrap_or(0.0) },
+        }
+    }
 }

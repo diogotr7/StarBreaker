@@ -92,6 +92,10 @@ pub enum ObjectValues {
         season: f32,
         /// The height of the ground at its point, in metres over the radius of the body.
         ground_height: f32,
+        /// Its own number, 0 to 255. It moves the season of a plant.
+        number: f32,
+        /// The bedrock is the tint of a rock. A plant has it too if a rock stands at its point, and otherwise white.
+        look: SoilLook,
     },
 }
 
