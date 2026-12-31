@@ -16,6 +16,9 @@
 //! column of its tint (WOR-4780). It fills those bits only where the shader does
 //! integer logic with them. The same bits as a plain float stay the input that
 //! `instance_words` makes of them: the engine keeps two things in one byte.
+//! With [`BitsAs::Unorm`] or [`BitsAs::Half`] the value is the float that the
+//! shader makes of the bits, also where the vertex shader does it: the season
+//! and the health of a plant (WOR-4833).
 //!
 //! A cover is a second material that the shader puts on the surface (snow,
 //! sand). Its textures are one element of the engine's texture arrays, and the
@@ -28,6 +31,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::TextureSlot;
+use crate::variant::Unpack;
 use crate::vertex::Component;
 
 /// One value of the object: the leaves of the shader that it fills.
@@ -45,8 +49,8 @@ pub struct ObjectRule {
     /// Two such inputs give no source.
     #[serde(default)]
     pub vertex_texture: Option<String>,
-    /// In place of `leaves`: bits of a word in `instance_words`, for integer
-    /// logic. The value is the whole number in them.
+    /// In place of `leaves`: bits of a word in `instance_words`. The value is
+    /// what [`WordBits::read`] makes of them.
     #[serde(default)]
     pub field: Option<WordBits>,
     /// The value for an object that does not have it: one number, or three
@@ -63,6 +67,48 @@ pub struct WordBits {
     pub word: String,
     pub shift: u32,
     pub width: u32,
+    #[serde(default)]
+    pub read: BitsAs,
+}
+
+/// How the shader reads the bits of a word: the value of the object replaces
+/// only that use of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BitsAs {
+    /// Integer logic. The value is the whole number.
+    #[default]
+    Integer,
+    /// 8 bits times 1/255. The value is the result, 0 to 1.
+    Unorm,
+    /// 16 bits as a half float. The value is that float.
+    Half,
+}
+
+impl BitsAs {
+    /// The unpack that the value replaces. `None`: integer logic.
+    pub(super) fn unpack(self) -> Option<Unpack> {
+        match self {
+            Self::Integer => None,
+            Self::Unorm => Some(Unpack::Unorm),
+            Self::Half => Some(Unpack::Half),
+        }
+    }
+}
+
+/// The compiled shader for an object that a planet places: the game draws it
+/// with other runtime flags, and that shader reads the words of the object
+/// (WOR-4833). Only the G-buffer pass takes it, as an addition to the runtime
+/// flags of the table. If the cache has no such shader for the flags of the
+/// material, the nearest one is the shader without it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedBuild {
+    pub runtime_flag: String,
+    /// The generation flag of a material that needs no such shader: it is the
+    /// same picture for all objects.
+    pub not_flag: String,
+    pub why: String,
 }
 
 /// The leaf that has the value of bits `shift .. shift + width` of `word`.
@@ -109,9 +155,14 @@ impl ObjectRule {
     pub(super) fn check(&self, name: &str) -> Result<(), String> {
         let elsewhere = self.vertex_texture.is_some() || self.field.is_some();
         let leaves = if elsewhere { 0 } else { self.default.len() };
-        // A whole number of up to 24 bits is exact as a float.
         let bits = self.field.as_ref().is_none_or(|f| {
-            self.vertex_texture.is_none() && (1..=24).contains(&f.width) && f.shift + f.width <= 32 && self.default.len() == 1
+            let width = match f.read {
+                // A whole number of up to 24 bits is exact as a float.
+                BitsAs::Integer => (1..=24).contains(&f.width),
+                BitsAs::Unorm => f.width == 8,
+                BitsAs::Half => f.width == 16,
+            };
+            self.vertex_texture.is_none() && width && f.shift + f.width <= 32 && self.default.len() == 1
         });
         let fits = matches!(self.default.len(), 1 | 3) && self.leaves.len() == leaves && bits;
         if !fits || self.default.iter().any(|v| !v.is_finite()) || self.why.trim().is_empty() {

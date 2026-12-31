@@ -55,13 +55,28 @@ fn the_layer_has_the_sums_and_the_heights_of_the_rule() {
     }
     let map = CloudMap::of(&rule, None).unwrap();
     assert_eq!((map.size, map.tints.is_none()), ([2, 1], true));
-    for (got, wanted) in map.sums.iter().zip([[4.865_696, 0.335_424, 0.988_930], [0.604_570, 0.396_761, 0.389_582]]) {
+    for (got, wanted) in map.sums.iter().zip([[4.865_696, 0.332_465, 0.988_998], [0.604_570, 0.396_281, 0.389_592]]) {
         got.iter().zip(wanted).for_each(|(got, wanted)| near(f64::from(*got), wanted));
     }
-    near(map.radius, 1.026_998_0);
-    near(map.seen_radius, 1.026_964_6);
-    near(map.cover(0.05), (0.439_378 + 0.347_530) / 2.0);
-    map.forward_through.into_iter().zip([0.912871, 0.91875, 0.924691]).for_each(|(got, wanted)| near(got, wanted));
+    near(map.radius, 1.026_997_8);
+    near(map.seen_radius, 1.026_967_3);
+    near(map.cover(0.05), (0.437_717 + 0.347_216) / 2.0);
+    map.forward_through.into_iter().zip([0.913_304, 0.919_144, 0.925_046]).for_each(|(got, wanted)| near(got, wanted));
+}
+
+/// `BetaEx` and `BetaExShadow` in GPU frames of `stanton2`, which has no `Albedo` in its file, and `stanton1` (WOR-4761).
+#[test]
+fn the_extinctions_are_those_that_the_game_binds() {
+    for (scatter, albedo, view, sun) in [
+        ([0.3, 0.9, 0.9], None, [0.333_333, 1.0, 1.0], 1.0),
+        ([0.6, 0.7, 0.8], Some(0.9), [0.666_667, 0.777_778, 0.888_889], 0.888_889),
+    ] {
+        let mut scattering = clouds().scattering;
+        (scattering.scatter, scattering.albedo) = (Some(scatter), albedo);
+        let [_, extinction] = scattering.coefficients().unwrap();
+        extinction.to_array().into_iter().zip(view).for_each(|(got, wanted)| near(got, wanted));
+        near(extinction_to_sun(extinction.to_array()), sun);
+    }
 }
 
 /// No cloud lets all the light of the sky through, whatever the type map has there.

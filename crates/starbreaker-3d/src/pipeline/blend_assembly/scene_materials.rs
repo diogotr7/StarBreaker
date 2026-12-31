@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{to_python_json, Canvas, Library, Palette};
+use starbreaker_nodes::{to_python_json, AirInside, Canvas, Library, Palette};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
@@ -42,7 +42,7 @@ use super::raised_sheets::{is_opaque_panel, Panels};
 use super::relief_facts::ReliefFacts;
 use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
-use super::LinkedMeshInstance;
+use super::{scene_library_blend_path, LinkedMeshInstance};
 use crate::error::Error;
 use crate::shader_graph::missing_data;
 
@@ -512,6 +512,23 @@ impl SceneMaterials {
             properties.push(("starbreaker_palette_scope_map".to_string(), IdPropValue::String(scopes)));
         }
         properties
+    }
+
+    /// Put the materials of the objects of a planet behind its air. It is the last change of the materials: the haze is a glow, and
+    /// the passes before it look for the glow of the surface.
+    pub(super) fn put_behind_air(&mut self, ptrs: &mut PtrAlloc, package: &Package) {
+        let Some(object_air) = package.files.object_air else { return };
+        let light = scene_library_blend_path(package.name, &object_air.image);
+        let air = AirInside { light: &light, ..object_air.air };
+        // The addresses follow the order, so an export gives the same file each time.
+        let mut materials: Vec<_> = self.materials.iter_mut().collect();
+        materials.sort_by_key(|(name, _)| *name);
+        for (_, material) in materials {
+            if self.library.put_behind_air(ptrs, &mut material.tree, &air) {
+                // Only the camera sees the haze. Cycles would take each leaf for a lamp.
+                material.hide_from_light_samples(ptrs);
+            }
+        }
     }
 
     /// The name in the record, the identity and the material of `key`, or why it cannot be made.

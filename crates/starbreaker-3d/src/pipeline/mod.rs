@@ -237,6 +237,17 @@ pub struct ExportOptions {
     /// outfit form of a character package (WOR-1984).
     #[serde(skip)]
     pub reuse_existing_sidecars: bool,
+    /// Decomposed exports of the models of a planet: the air that their materials have in front of them.
+    #[serde(skip)]
+    pub object_air: Option<ObjectAir>,
+}
+
+/// The air of a planet for the materials of the objects on it (`starbreaker_nodes::Library::put_behind_air`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectAir {
+    /// Export-root-relative path of the image of `air`, which has no path itself.
+    pub image: String,
+    pub air: starbreaker_nodes::AirInside<'static>,
 }
 
 impl Default for ExportOptions {
@@ -267,6 +278,7 @@ impl Default for ExportOptions {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         }
     }
 }

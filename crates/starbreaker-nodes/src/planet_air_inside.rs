@@ -8,7 +8,7 @@
 //!
 //! The nodes are two groups: the way from the camera to the point, and in it one step of the sum. They give no light and
 //! let all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
-//! from the camera: the ground has the light of the sky already.
+//! from the camera: the ground has the light of the sky already. A placed object gets them in its own material ([`crate::object_air`]).
 //!
 //! The steps are short near the lowest point of the way, where the air is dense: the way from there grows with the square
 //! of the step.
@@ -303,4 +303,4 @@ impl Builder<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -51,10 +51,14 @@ pub(crate) struct Reader<'a> {
     /// The point is on a face that looks away from the viewer.
     pub(crate) is_back: bool,
     pub(crate) is_shadow_ray: bool,
-    /// The same point in the space of [`BODY`], and the layers of the mesh there: the linear colour with its alpha, and the height.
+    /// The same point in the space of [`BODY`], and the layers of the mesh there: the linear colour with its alpha far from the
+    /// camera, the one close to it and the one between the two, and the height.
     pub(crate) in_body: [f64; 3],
     pub(crate) near_color: [f64; 4],
+    pub(crate) close_colors: [[f64; 3]; 2],
     pub(crate) height: f64,
+    /// The attributes of the instance, by name.
+    pub(crate) instance: &'a [(&'a str, [f64; 3])],
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
     /// The way from the camera, and if the ray comes from there.
@@ -70,8 +74,8 @@ pub(crate) struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
-            tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], height: f64::NAN, pictures,
-            view_distance: f64::NAN, is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
+            tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
+            view_distance: f64::NAN, instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
         }
     }
 
@@ -124,9 +128,22 @@ impl<'a> Reader<'a> {
                 }
             }
             "ShaderNodeVertexColor" => {
-                assert_eq!(text_setting(data, "layer_name"), Some(GROUND_COLOR));
                 let [red, green, blue, alpha] = self.near_color;
-                if data.outputs().nth(output).unwrap().name == "Alpha" { [alpha; 3] } else { [red, green, blue] }
+                match (text_setting(data, "layer_name"), &*data.outputs().nth(output).unwrap().name) {
+                    (Some(GROUND_COLOR), "Alpha") => [alpha; 3],
+                    (Some(GROUND_COLOR), "Color") => [red, green, blue],
+                    (Some(GROUND_COLOR_CLOSE), "Color") => self.close_colors[0],
+                    (Some(GROUND_COLOR_MIDDLE), "Color") => self.close_colors[1],
+                    layer => panic!("{layer:?}"),
+                }
+            }
+            "ShaderNodeAttribute" if has_setting(data, "attribute_type", "INSTANCER") => {
+                let there = self.instance.iter().find(|(name, _)| Some(*name) == text_setting(data, "attribute_name"));
+                match &*data.outputs().nth(output).unwrap().name {
+                    "Vector" => there.map_or([0.0; 3], |(_, value)| *value),
+                    "Alpha" => [f64::from(there.is_some()); 3],
+                    name => panic!("{name}"),
+                }
             }
             "ShaderNodeAttribute" => {
                 assert_eq!((text_setting(data, "attribute_name"), &*data.outputs().nth(output).unwrap().name), (Some(GROUND_HEIGHT), "Factor"));
@@ -135,6 +152,7 @@ impl<'a> Reader<'a> {
             "ShaderNodeNewGeometry" => {
                 match &*data.outputs().nth(output).unwrap().name {
                     "Incoming" => self.incoming,
+                    "Position" => self.point,
                     "Backfacing" => [f64::from(self.is_back); 3],
                     name => panic!("{name}"),
                 }
@@ -400,6 +418,20 @@ fn the_ground_has_the_sun_through_the_air_and_the_sky() {
     }
 }
 
+const FADES: GroundFades = GroundFades { middle: [0.5, 0.75], far: [0.5, 3.0] };
+
+#[test]
+fn an_area_has_its_colours_by_the_distance_from_the_camera() {
+    let surface = PlanetSurface { ground: Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] }, sea: None, reflectance: [0.03; 3], air: AIR };
+    let mut library = Library::default();
+    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, FADES, BODY);
+    // Close is red, middle is green and far is blue. Half-way to the middle one, a tenth or a twentieth of the way to the far one is done.
+    for (view_distance, wanted) in [(0.0, [1.0, 0.0, 0.0]), (0.5, [1.0, 0.0, 0.0]), (0.625, [0.475, 0.475, 0.05]), (0.75, [0.0, 0.9, 0.1]), (1.75, [0.0, 0.5, 0.5]), (9.0, [0.0, 0.0, 1.0])] {
+        let reader = Reader { near_color: [0.0, 0.0, 1.0, 1.0], close_colors: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], view_distance, ..Reader::of_body(&tree, [f64::NAN; 3], &[]) };
+        assert_near(reader.output((reader.node("Colour At Distance"), 0)), wanted);
+    }
+}
+
 /// The mesh of an area is not around the centre of the body: its own coordinates do not count.
 #[test]
 fn an_area_goes_over_from_its_own_colour_to_that_of_the_body() {
@@ -411,12 +443,12 @@ fn an_area_goes_over_from_its_own_colour_to_that_of_the_body() {
         ground: Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] }, sea: Some(sea), reflectance: [0.03; 3], air: AIR,
     };
     let mut library = Library::default();
-    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, BODY);
+    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, FADES, BODY);
     assert!(library.images().all(|image| image.path != "//height.exr"), "the mesh has the height");
     let (climate, table) = (Picture::one([0.5, 0.5, 0.0]), Picture::one([0.2, 0.4, 0.8]));
     let pictures = [("Climate Map", &climate), ("Colour Table Mip 0", &table), ("Colour Table Mip 1", &table)];
     let at = |alpha: f64, height: f64| Reader {
-        in_body: [-295.0, 0.0, 0.0], near_color: [1.0, 0.8, 0.0, alpha], height, ..Reader::of_body(&tree, [f64::NAN; 3], &pictures)
+        in_body: [-295.0, 0.0, 0.0], near_color: [1.0, 0.8, 0.0, alpha], close_colors: [[0.0; 3]; 2], view_distance: 9.0, height, ..Reader::of_body(&tree, [f64::NAN; 3], &pictures)
     };
     for (alpha, wanted) in [(1.0, [1.0, 0.8, 0.0]), (0.0, [0.2, 0.4, 0.8]), (0.25, [0.4, 0.5, 0.6])] {
         let reader = at(alpha, 0.5);

@@ -67,7 +67,7 @@ impl Builder<'_> {
         clear
     }
 
-    fn camera_ray(&mut self) -> SocketRef {
+    pub(crate) fn camera_ray(&mut self) -> SocketRef {
         let path = self.add("ShaderNodeLightPath");
         self.output(path, "Is Camera Ray")
     }

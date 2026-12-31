@@ -95,6 +95,37 @@
    ],
    "outputs": [{"identifier": "Result", "name": "Result", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
   },
+  "FunctionNodeRotateVector": {
+   "name": "Rotate Vector",
+   "width": 140.0,
+   "type": 1229,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {
+     "identifier": "Vector",
+     "name": "Vector",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 1,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {"identifier": "Rotation", "name": "Rotation", "idname": "NodeSocketRotation", "type": 14, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRotation", "value_euler": [0.0, 0.0, 0.0]}}
+   ],
+   "outputs": [
+    {
+     "identifier": "Vector",
+     "name": "Vector",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ]
+  },
   "GeometryNodeBoundBox": {
    "name": "Bounding Box",
    "width": 140.0,

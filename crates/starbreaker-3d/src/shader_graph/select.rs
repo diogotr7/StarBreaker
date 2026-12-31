@@ -37,7 +37,7 @@ use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::domain::{probe_tessellated, probe_tessellated_with_vertex_textures};
 use starbreaker_shadergraph::vertex::{
-    Assumption, Component, NO_VERTEX_SHADER, Probed, UniformValue, VertexLayout, absent_streams, assumed, bind, buffers,
+    Assumption, Component, NO_VERTEX_SHADER, ObjectBits, Probed, UniformValue, VertexLayout, absent_streams, assumed, bind, buffers,
     textures,
 };
 
@@ -187,9 +187,12 @@ use super::values::ParamDefaults;
 /// the values in the bits of a vertex colour, WOR-4759; 51: the size of the
 /// object in a UV scale, and the channels that a file of one or two channels
 /// does not have, WOR-4758; 52: the channels of an uncompressed file, and a
-/// signed file in each slot, WOR-4852) gets a new number, so that
-/// old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 52;
+/// signed file in each slot, WOR-4852; 53: the build of `Vegetation` for an
+/// object that a planet places, `placed_build` of the table, a value that the
+/// vertex shader makes from the words of the object, `Component::OfObject`, and
+/// the zone of an instance, which is not rotated in the vertex stage, WOR-4833)
+/// gets a new number, so that old index entries are not used again.
+pub(crate) const SELECT_VERSION: u32 = 53;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 
@@ -984,6 +987,7 @@ impl ShaderSource {
         pixel: &Compiled,
         uniform: UniformValue,
         moving: &dyn Fn(&str) -> bool,
+        of_object: ObjectBits,
     ) -> Result<BTreeMap<String, Component>, String> {
         with_vertex_twins(pixel.rt, || self.twin_runtime_flags(family, pixel), |rt| {
             let vertex = self.vertex_shaders(family)?;
@@ -994,7 +998,7 @@ impl ShaderSource {
             for fallback in Fallback::ALL {
                 for (perm, domain) in &pairs {
                     if let Some(probed) = self.probed(perm, *domain, fallback, still)? {
-                        layouts.push(probed.layout_with_cells(uniform, moving));
+                        layouts.push(probed.layout_of_object(uniform, moving, of_object));
                     }
                 }
                 if !layouts.is_empty() {
@@ -1039,6 +1043,14 @@ impl ShaderSource {
         with_vertex_twins(pixel.rt, || self.twin_runtime_flags(family, pixel), |rt| {
             self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, still, rt)
         })
+    }
+
+    /// The SPIR-V of the vertex shaders that feed `pixel`, for a test that runs them.
+    #[cfg(test)]
+    pub(crate) fn feeding_spirv(&self, family: &str, vertex_entry: Option<&str>, pixel: &Compiled) -> Vec<Vec<u8>> {
+        let vertex = self.vertex_shaders(family).unwrap();
+        let pairs = feeding(&vertex, vertex_entry, None, pixel, pixel.rt).unwrap();
+        pairs.iter().map(|(perm, _)| self.pak.read_spirv(perm).unwrap()).collect()
     }
 
     /// The pixel input leaves of `pixel` that a geometry shader makes for each

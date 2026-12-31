@@ -1713,7 +1713,7 @@ pub fn write_decomposed_export_blend(
         Some(&package_files::PackageFiles::new(
             manifest_files.iter().chain(&other_files).chain(&blend_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
-        ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref())),
+        ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref()).with_object_air(opts.object_air.as_ref())),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_writer.raw_len());
     let compressed_scene = scene_writer.finish();
@@ -5228,6 +5228,9 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
         let finished = glow_sampling::Finished { instances: mesh_instances_input, hosts, foreign: foreign_meshes.as_ref(), raised: raised_sheets.as_ref() };
         scene_materials.sample_glows(&mut ptrs, package, &finished, projected_decals.as_mut())
     });
+    if let Some(package) = &package {
+        scene_materials.put_behind_air(&mut ptrs, package);
+    }
     for &(object_ptr, is_interior) in projected_decals.iter().flat_map(|decals| &decals.objects) {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));

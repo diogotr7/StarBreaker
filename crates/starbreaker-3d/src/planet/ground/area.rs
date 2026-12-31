@@ -11,16 +11,16 @@ use super::tiles::tile_files;
 use crate::Error;
 use crate::planet::{Planet, planet_error};
 
-/// The most steps from one side of an area to the other: 16 million points. With the rings, Blender needs about 7 GB
+/// The most steps from one side of an area to the other: 16 million points. With the rings, Blender needs about 8.5 GB
 /// for them. A choice, not game data.
 const MAX_STEPS: u32 = 4000;
 /// Bytes, measured in Blender 5.3.1, each scene opened and rendered once with Cycles. The package of a body with no area
-/// needed 1.33 GB for Daymar and 1.43 for microTech. With an area: 3.07 GB for 6.2 million points of Daymar, 3.33 and 7.16 for
+/// needed 1.33 GB for Daymar and 1.43 for microTech. With an area: 3.55 GB for 6.3 million points of Daymar, 3.85 and 8.52 for
 /// 6.6 and 19.6 million of microTech.
 const BLENDER_MEMORY: f64 = 1.4e9;
-const MEMORY_PER_POINT: f64 = 295.0;
-/// The files of the same areas: 30 bytes for each point, and 34 with the heights for a sea.
-const FILE_PER_POINT: f64 = 34.0;
+const MEMORY_PER_POINT: f64 = 370.0;
+/// The files of six areas: 33 bytes for each point, and 35 to 37 with the heights for a sea.
+const FILE_PER_POINT: f64 = 37.0;
 
 /// A square area of a body with a grid of points on it.
 #[derive(Debug, Clone, PartialEq)]

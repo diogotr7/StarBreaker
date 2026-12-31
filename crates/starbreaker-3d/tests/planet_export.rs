@@ -282,7 +282,13 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let blend = BlendFile::parse(file(&path.replace("scene.json", "scene.blend"))).unwrap();
         let [body, ground] = [id.to_owned(), format!("{id} Area")].map(|name| StoredMesh::read(&blend, &name).unwrap().mesh);
         assert_eq!(ground.arrays.positions.len() as u64, cost.points);
-        assert_eq!(ground.vert_names, if has_sea { &["Ground Colour", "Ground Height"][..] } else { &["Ground Colour"] });
+        let colors = ["Ground Colour", "Ground Colour Close", "Ground Colour Middle"];
+        assert_eq!(ground.vert_names, colors.into_iter().chain(has_sea.then_some("Ground Height")).collect::<Vec<_>>());
+        // `MidLUTDist` of the terrain material: 55 for microTech and 80 for Daymar.
+        let fade = if id == "stanton4" { [55.0, 82.5] } else { [80.0, 120.0] };
+        assert_eq!(record["colors"], serde_json::json!({
+            "close": colors[1], "middle": colors[2], "far": colors[0], "close_to_middle": fade, "to_far": [50.0, 300.0],
+        }));
         // The middle of the grid of 41 x 41 points is the origin.
         assert!(ground.arrays.positions[20 * 41 + 20].iter().all(|axis| axis.abs() < 1e-6));
 

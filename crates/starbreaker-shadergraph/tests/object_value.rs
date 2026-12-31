@@ -223,6 +223,38 @@ fn a_number_that_no_integer_logic_reads_is_no_input() {
     assert_eq!(leaves(&variant), ["live:Wear"]);
 }
 
+/// The bits of a word as the float that the shader makes of them, also in a
+/// calculation of the vertex shader: `health * number`, with the health in the
+/// second byte and the number a half float.
+#[test]
+fn a_float_in_the_bits_of_a_word_is_an_input() {
+    let rules = r#""object_values": {
+    "health": {"field": {"word": "INST.packed", "shift": 8, "width": 8, "read": "unorm"}, "default": [1.0], "why": "a test"},
+    "number": {"field": {"word": "INST.packed", "shift": 0, "width": 16, "read": "half"}, "default": [127.5], "why": "a test"},"#;
+    let demo = DEMO.replace(r#""object_values": {
+    "number": {"field": {"word": "INST.packed", "shift": 0, "width": 8}, "default": [0.0], "why": "a test"},"#, rules);
+    let table = Table::parse(&demo).unwrap();
+    assert_eq!(["INST.packed", "INST.group"].map(|leaf| table.object_word_bits(leaf)), [0xffff, 0]);
+    // Integer logic keeps the word of the binding.
+    assert_eq!(Table::parse(DEMO).unwrap().object_word_bits("INST.packed"), 0);
+    assert!(Table::parse(&demo.replace(r#""width": 16"#, r#""width": 8"#)).is_err());
+
+    let values = MaterialValues { mesh: table.pixel_sources(&BTreeMap::new()), ..MaterialValues::default() };
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::F, "INST.packed");
+    let word = g.op(ScalarOp::F2Bits, &[word]);
+    let (eight, mask, scale) = (g.int(8), g.int(0xFF), g.float(1.0 / 255.0));
+    let byte = g.op(ScalarOp::Shr, &[word, eight]);
+    let byte = g.op(ScalarOp::BAnd, &[byte, mask]);
+    let byte = g.op(ScalarOp::U2F, &[byte]);
+    let health = g.op(ScalarOp::Mul, &[byte, scale]);
+    let number = g.op(ScalarOp::Half, &[word]);
+    let out = g.op(ScalarOp::Mul, &[health, number]);
+    let variant = specialize(&g, &[out], &TableBinding::new(&table, &values)).unwrap();
+    assert_eq!(leaves(&variant), ["INST.packed[0:16]", "INST.packed[8:8]"]);
+    assert_eq!(variant.graph.live(&variant.roots).len(), 3, "the two inputs and their product");
+}
+
 /// The names that the caller writes on the points (`docs/shader-graph-contract.md`).
 #[test]
 fn the_organic_table_has_the_documented_values_of_the_object() {
@@ -236,4 +268,20 @@ fn the_organic_table_has_the_documented_values_of_the_object() {
     assert_eq!(organic.cover.as_ref().unwrap().textures.len(), 4);
     let illum = tables.iter().find(|t| t.family == "Illum").unwrap();
     assert_eq!(illum.object_values.keys().collect::<Vec<_>>(), ["ground_color_srgb", "ground_gloss", "object_number"]);
+    let vegetation = tables.iter().find(|t| t.family == "Vegetation").unwrap();
+    assert_eq!(vegetation.object_values.keys().collect::<Vec<_>>(), ["health", "object_number", "season_offset"]);
+}
+
+/// A plant of a planet has the shader for many instances, if its colour
+/// changes with the season.
+#[test]
+fn only_a_plant_with_a_season_has_the_shader_of_a_placed_object() {
+    let tables = tables().unwrap();
+    let vegetation = tables.iter().find(|t| t.family == "Vegetation").unwrap();
+    let placed = |flags: &[&str]| {
+        let flags: Vec<String> = flags.iter().map(|&flag| flag.to_owned()).collect();
+        vegetation.pass(&flags, false, 1.0).unwrap().runtime_flags.contains(&"%_RT_MASSIVE_INSTANCING_ATTR".to_owned())
+    };
+    assert!(placed(&["%WIND_BENDING_VEGETATION"]));
+    assert!(!placed(&["%WIND_BENDING_VEGETATION", "%DISABLE_SEASON"]));
 }
