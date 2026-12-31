@@ -191,8 +191,12 @@ impl Library {
             seen = [(node, 0).into(), (node, 1).into()];
         }
         let light = builder.vector("MULTIPLY", &[seen[0], air.sun.into()], "Air Light");
+        // It adds nothing. Cycles makes all nodes that one shader needs before the next shader. The light of a surface needs
+        // what comes through and its haze is a second shader, so all steps would keep their numbers for that one, which is
+        // most of the 255 that Cycles can hold. In this way each step is finished before the next one.
+        let through = builder.vector("MULTIPLY_ADD", &[light.into(), [0.0; 3].into(), seen[1]], "Through With The Light");
         builder.link(light, (output, 0));
-        builder.connect(seen[1], (output, 1));
+        builder.link(through, (output, 1));
         arrange(&mut group.tree);
         self.insert(group, None)
     }
