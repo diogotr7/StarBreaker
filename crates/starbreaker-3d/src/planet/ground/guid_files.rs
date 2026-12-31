@@ -19,13 +19,13 @@ struct Named<T> {
 }
 
 /// The content of each file with its P4k path, by GUID.
-pub(super) struct GuidFiles<'a, T> {
+pub(in crate::planet) struct GuidFiles<'a, T> {
     extension: &'static str,
     files: HashMap<String, (&'a str, T)>,
 }
 
 /// Reads every file below `directory` that ends in `extension`. Both are in lower case.
-pub(super) fn files_by_guid<'a, T: DeserializeOwned + Send>(p4k: &'a MappedP4k, directory: &str, extension: &'static str) -> Result<GuidFiles<'a, T>, Error> {
+pub(in crate::planet) fn files_by_guid<'a, T: DeserializeOwned + Send>(p4k: &'a MappedP4k, directory: &str, extension: &'static str) -> Result<GuidFiles<'a, T>, Error> {
     let entries: Vec<_> = p4k.entries().iter()
         .filter(|entry| {
             let name = entry.name.to_ascii_lowercase();
@@ -44,7 +44,7 @@ pub(super) fn files_by_guid<'a, T: DeserializeOwned + Send>(p4k: &'a MappedP4k, 
 
 impl<T> GuidFiles<'_, T> {
     /// The path and the content of the file with `guid`. `file` names it as its `what`.
-    pub(super) fn get(&self, guid: &str, file: &str, what: &str) -> Result<(&str, &T), Error> {
+    pub(in crate::planet) fn get(&self, guid: &str, file: &str, what: &str) -> Result<(&str, &T), Error> {
         self.files.get(&guid.to_ascii_lowercase())
             .map(|(path, content)| (*path, content))
             .ok_or_else(|| planet_error(file, format!("no {} file has the GUID {guid} of a {what}", self.extension)))

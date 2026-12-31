@@ -19,7 +19,7 @@
 
 mod area;
 mod body;
-mod guid_files;
+pub(super) mod guid_files;
 mod map;
 mod mapping;
 mod processor;
@@ -38,6 +38,7 @@ use starbreaker_p4k::MappedP4k;
 pub use area::{Area, AreaCost, plan_area};
 pub use body::BodyGround;
 pub use v5::{GroundV5, GroundV5Settings};
+pub(super) use v5::{SOIL_NUMBERS, ScatterSite};
 pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 
