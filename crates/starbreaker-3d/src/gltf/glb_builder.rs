@@ -165,6 +165,8 @@ pub(crate) struct GlbBuilder {
     pub meshes_json: Vec<json::Mesh>,
     pub nodes_json: Vec<json::Node>,
     tex_cache: TexCache,
+    /// The roughness texture of a layered paint, by its gloss texture and gloss factor.
+    layer_roughness_cache: HashMap<(PackedTextureKey, u32), Option<TextureRegion>>,
     tex_json_dedup: HashMap<TextureRegion, u32>,
     mat_dedup: HashMap<MaterialIdentity, u32>,
     scene_mesh_cache: HashMap<SceneMeshReuseKey, PackedMeshInfo>,
@@ -258,6 +260,7 @@ impl GlbBuilder {
             meshes_json: Vec::new(),
             nodes_json: Vec::new(),
             tex_cache: HashMap::new(),
+            layer_roughness_cache: HashMap::new(),
             tex_json_dedup: HashMap::new(),
             mat_dedup: HashMap::new(),
             scene_mesh_cache: HashMap::new(),
@@ -1427,12 +1430,13 @@ impl GlbBuilder {
                     &mut self.tex_cache,
                 ));
             }
-            for png_opt in &tex.roughness {
-                roughness_regions.push(pack_texture_deduped(
-                    png_opt.as_deref(),
-                    &mut self.bin,
-                    &mut self.tex_cache,
-                ));
+            for (i, png_opt) in tex.roughness.iter().enumerate() {
+                let layer = materials.and_then(|m| m.materials.get(i)?.layers.first());
+                let layer_gloss = tex.layer_gloss.get(i).and_then(Option::as_ref);
+                roughness_regions.push(match layer.zip(layer_gloss) {
+                    Some((layer, gloss)) => self.pack_layer_roughness(layer, gloss, palette),
+                    None => pack_texture_deduped(png_opt.as_deref(), &mut self.bin, &mut self.tex_cache),
+                });
             }
             for png_opt in &tex.emissive {
                 emissive_regions.push(pack_texture_deduped(
@@ -2467,7 +2471,8 @@ fn hash_textures_for_reuse(textures: Option<&MaterialTextures>) -> u64 {
             textures.layered_base.hash(&mut hasher);
             textures.layer_gloss.len().hash(&mut hasher);
             for gloss in &textures.layer_gloss {
-                hash_optional_f32(&mut hasher, *gloss);
+                hash_optional_bytes(&mut hasher, gloss.as_ref().map(|gloss| gloss.roughness.as_slice()));
+                hash_optional_f32(&mut hasher, gloss.as_ref().map(|gloss| gloss.large_map));
             }
             textures.bundled_fallbacks.len().hash(&mut hasher);
             for fallbacks in &textures.bundled_fallbacks {
@@ -2983,32 +2988,21 @@ fn build_material(
         None
     };
 
-    let layer_gloss = texture_set.and_then(|t| t.layer_gloss.get(sub.material_id as usize).copied().flatten());
-    let layer_roughness = layered_base
-        .zip(layer_gloss)
-        .and_then(|(layer, gloss)| crate::layer_paint::roughness(layer, palette, gloss));
     let (roughness, metallic) = mtl_sub
-        .map(|m| (layer_roughness.unwrap_or_else(|| m.roughness()), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
+        .map(|m| (m.roughness(), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
     let (roughness, metallic) = if is_relief_shade { (1.0, 0.0) } else { (roughness, metallic) };
     let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
 
-    // Per-pixel roughness creates visible specular noise in glTF PBR, especially on
-    // dark surfaces viewed up close. Only enable with --experimental-textures.
-    // Scalar roughness from MTL Shininess provides clean uniform glossiness.
-    let roughness_texture_idx = if experimental_textures {
-        submaterial_roughness_idx
-            .get(sub.material_id as usize)
-            .copied()
-            .flatten()
-    } else {
-        None
-    };
-    let roughness_texture = if experimental_textures {
-        roughness_texture_idx.map(|tex_idx| build_texture_info(tex_idx, roughness_transform))
-    } else {
-        None
-    };
+    // The roughness texture of a layered paint has the repeat and the gloss of the game
+    // (`layer_gloss`). That of any other material holds the gloss map alone, which can make
+    // specular noise, so it is only in the experimental mode; the others have one roughness.
+    let roughness_texture = submaterial_roughness_idx
+        .get(sub.material_id as usize)
+        .copied()
+        .flatten()
+        .filter(|_| experimental_textures || layered_base.is_some())
+        .map(|tex_idx| build_texture_info(tex_idx, roughness_transform));
     let roughness_factor = if roughness_texture.is_some() {
         1.0
     } else {
@@ -3519,6 +3513,28 @@ fn hash_texture_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
+}
+
+impl GlbBuilder {
+    /// The roughness texture of a layered paint with the palette of this instance.
+    fn pack_layer_roughness(
+        &mut self,
+        layer: &crate::mtl::MatLayer,
+        gloss: &crate::types::LayerGloss,
+        palette: Option<&crate::mtl::TintPalette>,
+    ) -> Option<TextureRegion> {
+        let factor = crate::layer_paint::gloss(layer, palette)? * gloss.large_map;
+        let picture =
+            PackedTextureKey { byte_len: gloss.roughness.len(), content_hash: hash_texture_bytes(&gloss.roughness) };
+        let key = (picture, factor.to_bits());
+        if let Some(&region) = self.layer_roughness_cache.get(&key) {
+            return region;
+        }
+        let png = super::layer_gloss::roughness_png(&gloss.roughness, factor);
+        let region = pack_texture_deduped(png.as_deref(), &mut self.bin, &mut self.tex_cache);
+        self.layer_roughness_cache.insert(key, region);
+        region
+    }
 }
 
 fn pack_texture_deduped(

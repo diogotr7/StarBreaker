@@ -16,7 +16,7 @@ use crate::mtl;
 use crate::relief_shade;
 use crate::shader_graph::relief_decal::is_relief_multiply;
 use crate::stencil_decal;
-use crate::types::{MaterialTextures, TextureTransformInfo};
+use crate::types::{LayerGloss, MaterialTextures, TextureTransformInfo};
 
 use super::palette::{layer_specular_texture, srgb_to_linear};
 use super::{TextureContainer, P4kSiblingReader, datacore_path_to_p4k, try_load_mtl};
@@ -350,17 +350,9 @@ fn layer_normal_gloss_path(p4k: &MappedP4k, layer: &mtl::MatLayer) -> Option<Str
     material_normal_gloss_path(mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?)
 }
 
-/// The normal map of a layered paint, and its repeat.
-///
-/// The shader adds a large normal map over the mesh to that of the layer
-/// (`LayerAttribs_AddMacroSurface`), both in full. They repeat differently and
-/// glTF has one normal map, so a material with the large one shows that one: it
-/// holds the shape of the part.
-fn layered_normal_map(
-    p4k: &MappedP4k,
-    material: &mtl::SubMaterial,
-    layer: &mtl::MatLayer,
-) -> Option<(String, Option<TextureTransformInfo>)> {
+/// The large normal map that the shader adds over the mesh to that of the layer
+/// (`LayerAttribs_AddMacroSurface`), and its repeat.
+fn large_normal_map(material: &mtl::SubMaterial) -> Option<(String, Option<TextureTransformInfo>)> {
     let flags = material.decoded_string_gen_mask();
     let has = |flag: &str| flags.tokens.iter().any(|token| token.eq_ignore_ascii_case(flag));
     let large_repeat = match material.shader_family() {
@@ -371,11 +363,21 @@ fn layered_normal_map(
         mtl::ShaderFamily::LayerBlendV2 if has("NORMAL_MAP") => Some(None),
         _ => None,
     };
-    let large_map = material.texture_slots.iter().find(|slot| !slot.is_virtual && slot.slot == "TexSlot3");
-    if let (Some(repeat), Some(map)) = (large_repeat, large_map) {
-        return Some((map.path.clone(), repeat));
-    }
-    Some((layer_normal_gloss_path(p4k, layer)?, layer_repeat(layer)))
+    let map = material.texture_slots.iter().find(|slot| !slot.is_virtual && slot.slot == "TexSlot3")?;
+    Some((map.path.clone(), large_repeat?))
+}
+
+/// The normal map of a layered paint, and its repeat.
+///
+/// The shader shows the large normal map and that of the layer, both in full.
+/// They repeat differently and glTF has one normal map, so a material with the
+/// large one shows that one: it holds the shape of the part.
+fn layered_normal_map(
+    p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
+    layer: &mtl::MatLayer,
+) -> Option<(String, Option<TextureTransformInfo>)> {
+    large_normal_map(material).or_else(|| Some((layer_normal_gloss_path(p4k, layer)?, layer_repeat(layer))))
 }
 
 /// The repeat of the textures of a layer, which the shader reads with the first UV set.
@@ -383,19 +385,30 @@ fn layer_repeat(layer: &mtl::MatLayer) -> Option<TextureTransformInfo> {
     make_texture_transform([layer_paint::uv_tiling(layer); 2], 0)
 }
 
-/// The mean smoothness in the gloss texture of a layer: the alpha of its normal map.
+/// The gloss of a layered paint: the alpha of the normal map of its layer, and the
+/// mean of that of the large normal map. The two repeat differently and glTF has
+/// one roughness texture, so the large one gives no picture.
 fn load_layer_gloss(
     p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
     layer: &mtl::MatLayer,
     mip: u32,
     png_cache: &mut PngCache,
-) -> Option<f32> {
+) -> Option<LayerGloss> {
     let path = layer_normal_gloss_path(p4k, layer)?;
-    let mean = cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
+    let roughness = cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
         let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
-        loaded.smoothness_mean.map(|mean| vec![mean])
+        Some(loaded.package_bytes)
     })?;
-    mean.first().map(|mean| f32::from(*mean) / 255.0)
+    let large_map = large_normal_map(material).and_then(|(path, _)| {
+        cached_load_keyed(p4k, &path, mip, "@gloss_mean", png_cache, |p4k, path, mip| {
+            let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
+            loaded.smoothness_mean.map(|mean| vec![mean])
+        })
+    });
+    // A map with no gloss changes none (`MacroGlossMap` in the shader graph data).
+    let large_map = large_map.map_or(1.0, |mean| f32::from(mean[0]) / 255.0);
+    Some(LayerGloss { roughness, large_map })
 }
 
 /// The layer that covers a part of the first layer on a new ship.
@@ -1003,7 +1016,7 @@ pub(crate) fn load_material_textures(
             .and_then(|path| cached_load_keyed(p4k, path, mip, "@ng", png_cache, load_gltf_normal_texture));
         let roughness = normal_path
             .as_ref()
-            .filter(|path| texture_path_is_ddna_normal_gloss(path))
+            .filter(|path| surface_layer.is_none() && texture_path_is_ddna_normal_gloss(path))
             .and_then(|path| cached_load_keyed(p4k, path, mip, "@r", png_cache, load_roughness_texture));
 
         let emissive = if relief {
@@ -1055,7 +1068,10 @@ pub(crate) fn load_material_textures(
                 _ => simple_texture_transform(material, Some(mtl::TextureSemanticRole::BaseColor)),
             }));
         textures.normal_transform.push(normal_transform.filter(|_| normal.is_some()));
-        textures.roughness_transform.push(normal_transform.filter(|_| roughness.is_some()));
+        textures.roughness_transform.push(match surface_layer {
+            Some(layer) => layer_repeat(layer),
+            None => normal_transform.filter(|_| roughness.is_some()),
+        });
         textures
             .emissive_transform
             .push(emissive.as_ref().and_then(|_| {
@@ -1096,7 +1112,7 @@ pub(crate) fn load_material_textures(
         textures.layered_base.push(used_layered_base);
         textures
             .layer_gloss
-            .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, layer, mip, png_cache)));
+            .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, material, layer, mip, png_cache)));
         textures.bundled_fallbacks.push(fallback_tags);
     }
 
@@ -1664,7 +1680,7 @@ fn smoothness_to_perceptual_roughness(smoothness: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn pack_perceptual_roughness_as_metallic_roughness_png(
+pub(crate) fn pack_perceptual_roughness_as_metallic_roughness_png(
     width: u32,
     height: u32,
     roughness: &[u8],

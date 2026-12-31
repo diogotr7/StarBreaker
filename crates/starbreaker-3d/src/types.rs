@@ -686,6 +686,16 @@ pub struct TextureTransformInfo {
     pub tex_coord: u32,
 }
 
+/// The gloss of a layered paint, before the gloss of the layer and of the palette.
+#[derive(Debug, Clone)]
+pub struct LayerGloss {
+    /// The gloss texture of the layer: a greyscale PNG of perceptual roughness.
+    pub roughness: Vec<u8>,
+    /// The mean smoothness (0 to 1) in the large normal map of the material, by
+    /// which the shader multiplies that of the layer. 1 with no such map.
+    pub large_map: f32,
+}
+
 /// Loaded texture data for glTF embedding, indexed by submaterial.
 #[derive(Debug, Clone)]
 pub struct MaterialTextures {
@@ -710,9 +720,10 @@ pub struct MaterialTextures {
     /// Per-submaterial: the diffuse texture is made from the material's layers
     /// and holds their own colours, but not the palette's (`layer_paint`).
     pub layered_base: Vec<bool>,
-    /// Per-submaterial: the mean smoothness (0 to 1) in the gloss texture of the
-    /// first layer, when `layered_base` is true and the layer has that texture.
-    pub layer_gloss: Vec<Option<f32>>,
+    /// Per-submaterial: the gloss of the first layer, when `layered_base` is true
+    /// and the layer has a gloss texture. Its repeat is `roughness_transform`.
+    /// `roughness` is then `None`: the palette of the instance is a part of it.
+    pub layer_gloss: Vec<Option<LayerGloss>>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
     /// Per-submaterial alpha mode that replaces the material's own

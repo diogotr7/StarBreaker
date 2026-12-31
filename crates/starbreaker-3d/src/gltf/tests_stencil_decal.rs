@@ -69,7 +69,17 @@ fn srgb(linear: f32) -> u8 {
 
 pub(super) fn document(game: &SyntheticArchive, materials: MtlFile, palette: Option<TintPalette>) -> serde_json::Value {
     let textures = load(game, &materials, palette.as_ref());
-    let glb = write_glb(
+    json(&glb(materials, textures, palette))
+}
+
+/// The document in the bytes of a GLB.
+pub(super) fn json(glb: &[u8]) -> serde_json::Value {
+    let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    serde_json::from_slice(&glb[20..20 + length]).unwrap()
+}
+
+pub(super) fn glb(materials: MtlFile, textures: MaterialTextures, palette: Option<TintPalette>) -> Vec<u8> {
+    write_glb(
         GlbInput {
             root_mesh: Some(quad_mesh()),
             root_materials: Some(materials),
@@ -84,9 +94,7 @@ pub(super) fn document(game: &SyntheticArchive, materials: MtlFile, palette: Opt
         &mut GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None },
         &opts(MaterialMode::Textures),
     )
-    .unwrap();
-    let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
-    serde_json::from_slice(&glb[20..20 + length]).unwrap()
+    .unwrap()
 }
 
 #[test]

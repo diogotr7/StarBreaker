@@ -1,6 +1,7 @@
 //! GLB scene assembly, including stable sidecar material slots for decomposed meshes.
 mod animation;
 mod glb_builder;
+mod layer_gloss;
 mod vertex_color;
 
 use gltf_json as json;
@@ -342,6 +343,8 @@ mod tests_decal_visibility;
 mod tests_empty_mesh;
 #[cfg(test)]
 mod tests_interiors;
+#[cfg(test)]
+mod tests_layer_gloss;
 #[cfg(test)]
 mod tests_layer_normal;
 #[cfg(test)]
@@ -1518,6 +1521,11 @@ mod tests {
         })
     }
 
+    /// A gloss texture of one texel with a perceptual roughness of 0.6.
+    fn gloss_png() -> Vec<u8> {
+        crate::pipeline::encode_png_rgba(1, 1, vec![153, 153, 153, 255]).unwrap()
+    }
+
     /// The document of a layered material: paint, with the given shading model, over bare metal.
     fn painted_layer_doc(
         palette: Option<crate::mtl::TintPalette>,
@@ -1532,7 +1540,7 @@ mod tests {
         materials.materials[0].layers[1].snapshot = layer_snapshot(1.0, 1.0, 1.0);
         let textures = crate::types::MaterialTextures {
             layered_base: vec![true],
-            layer_gloss: vec![Some(0.8)],
+            layer_gloss: vec![Some(crate::types::LayerGloss { roughness: gloss_png(), large_map: 1.0 })],
             ..shared_textures()
         };
         let glb = write_glb(
@@ -1578,15 +1586,15 @@ mod tests {
         assert_eq!(painted_layer_factors(None, true), ([1.0, 1.0, 1.0], 0.0));
     }
 
-    /// The gloss of the layer's texture, times the gloss of the palette entry: 0.8 each.
+    /// The texture holds all of the gloss. Without it the material keeps its own roughness.
     #[test]
-    fn a_layered_texture_takes_its_roughness_from_the_first_layer_and_the_palette() {
-        let roughness = |palette, textured| painted_layer_pbr(palette, textured)["roughnessFactor"].as_f64().unwrap();
-        assert!((roughness(Some(named_palette()), true) - 0.6).abs() < 1e-6);
-        assert!((roughness(None, true) - 0.2f64.sqrt()).abs() < 1e-6);
-        // Without the texture the material keeps its own roughness.
-        let own = layered_material_file().materials[0].roughness();
-        assert_eq!(roughness(Some(named_palette()), false) as f32, own);
+    fn a_layered_texture_has_its_roughness_in_a_texture() {
+        let textured = painted_layer_pbr(Some(named_palette()), true);
+        assert!(textured["metallicRoughnessTexture"]["index"].is_u64(), "{textured}");
+        assert!(textured["roughnessFactor"].is_null(), "1 is the default");
+        let flat = painted_layer_pbr(Some(named_palette()), false);
+        assert!(flat["metallicRoughnessTexture"].is_null());
+        assert_eq!(flat["roughnessFactor"].as_f64().unwrap() as f32, layered_material_file().materials[0].roughness());
     }
 
     /// `ShadingModel` 1 is ClearCoat, 2 is Paint and 3 is ClearCoat Paint.

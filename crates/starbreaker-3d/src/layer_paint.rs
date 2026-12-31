@@ -7,7 +7,8 @@
 //! and "Diffuse tint of a layer"). The surface colour is the layer's texture
 //! times two linear factors: [`own_colour`], which the base colour texture
 //! holds, and [`palette_colour`], which the base colour factor holds. The
-//! roughness factor is [`roughness`], and [`has_clear_coat`] gives the coat. All
+//! roughness texture is the layer's gloss texture times [`gloss`]
+//! (`gltf/layer_gloss.rs`), and [`has_clear_coat`] gives the coat. All
 //! textures of the layer repeat [`uv_tiling`] times over the first UV set.
 
 use crate::mtl::{MatLayer, TintPalette, TintPaletteFinishEntry};
@@ -50,16 +51,15 @@ pub(crate) fn palette_colour(layer: &MatLayer, palette: Option<&TintPalette>) ->
     }
 }
 
-/// The perceptual roughness of the layer. `texture_gloss` is the smoothness in
-/// its gloss texture. The shader multiplies it by the gloss of the layer and, in
-/// every tint mode, by that of the palette entry.
-pub(crate) fn roughness(layer: &MatLayer, palette: Option<&TintPalette>, texture_gloss: f32) -> Option<f32> {
+/// The factor by which the shader multiplies the smoothness in the gloss texture
+/// of the layer: the gloss of the layer and, in every tint mode, that of the
+/// palette entry.
+pub(crate) fn gloss(layer: &MatLayer, palette: Option<&TintPalette>) -> Option<f32> {
     let layer_gloss = layer.snapshot.as_ref()?.shininess / 255.0 * layer.gloss_mult;
     // An entry with no gloss of its own changes nothing.
     let palette_gloss = palette_entry(layer, palette).and_then(|(_, finish)| finish.glossiness).unwrap_or(1.0);
     // The packer holds the gloss of a layer in 8 bits, 0 to 1.
-    let smoothness = texture_gloss * layer_gloss.clamp(0.0, 1.0) * palette_gloss;
-    Some((1.0 - smoothness).sqrt())
+    Some(layer_gloss.clamp(0.0, 1.0) * palette_gloss)
 }
 
 /// `layerLib` gives a full clear coat to the shading models 1 (ClearCoat) and
@@ -206,23 +206,23 @@ mod tests {
 
     /// 125a hull paint: `GlossMult` 0.98 and a palette gloss of 1.
     #[test]
-    fn roughness_is_texture_times_layer_times_palette_gloss() {
+    fn gloss_is_layer_times_palette_gloss() {
         let mut paint = layer([0.5; 3], [0.04; 3], 0.0, "0");
         paint.gloss_mult = 0.98;
         let mut palette = palette();
         palette.finish.primary.glossiness = Some(1.0);
-        let near = |found: Option<f32>, smoothness: f32| {
-            assert!((found.unwrap() - (1.0 - smoothness).sqrt()).abs() < 1e-6, "{found:?}");
+        let near = |found: Option<f32>, factor: f32| {
+            assert!((found.unwrap() - factor).abs() < 1e-6, "{found:?}");
         };
-        near(roughness(&paint, Some(&palette), 0.9), 0.9 * 0.98);
+        near(gloss(&paint, Some(&palette)), 0.98);
         palette.finish.primary.glossiness = Some(0.5);
-        near(roughness(&paint, Some(&palette), 0.9), 0.9 * 0.98 * 0.5);
+        near(gloss(&paint, Some(&palette)), 0.98 * 0.5);
         paint.palette_tint = 0;
-        near(roughness(&paint, Some(&palette), 0.9), 0.9 * 0.98);
+        near(gloss(&paint, Some(&palette)), 0.98);
         paint.snapshot.as_mut().unwrap().shininess = 51.0;
-        near(roughness(&paint, None, 0.9), 0.9 * 0.98 * 0.2);
+        near(gloss(&paint, None), 0.98 * 0.2);
         paint.snapshot = None;
-        assert_eq!(roughness(&paint, None, 0.9), None);
+        assert_eq!(gloss(&paint, None), None);
     }
 
     #[test]
