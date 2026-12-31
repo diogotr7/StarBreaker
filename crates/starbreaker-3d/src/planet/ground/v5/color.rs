@@ -13,6 +13,7 @@ use glam::{DVec2, DVec3};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 
 use super::GroundV5;
+use super::cells::cell_number;
 use super::relief::{Page, Shape, from_above, random};
 use super::rock::{Rock, Soil};
 use super::scatter::ScatterSite;
@@ -27,8 +28,6 @@ const SNOW_DITHER: f64 = 0.1;
 const SNOW_CELL: DVec2 = DVec2::new(37.0, 113.0);
 /// `BedrockGradientHeightScale`: images of the bands in the rock for a metre of height.
 const BANDS: f64 = 0.0005;
-/// The game counts the small cells of the ground in 16 bits.
-const CELL_NUMBERS: f64 = 65536.0;
 
 type Rgb = DVec3;
 
@@ -163,10 +162,7 @@ impl GroundV5 {
         let uv = self.color_place(shape);
         let [plain_soil, plain_rock] = self.plain_colors(uv, step);
 
-        // Cells of about 2 m with a random number each.
-        let small = self.mapping.radius * (-(self.mapping.radius / 2.0).log2().round()).exp2();
-        let cell = Page::of(up, self.mapping.radius).cells(small).floor();
-        let cell = cell - (cell / CELL_NUMBERS).floor() * CELL_NUMBERS;
+        let cell = cell_number(Page::of(up, self.mapping.radius).small_cells(self.small_cell()));
         if self.has_snow(shape, soil, uv, cell, step) {
             return DVec3::splat(SNOW);
         }

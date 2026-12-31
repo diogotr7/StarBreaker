@@ -12,6 +12,7 @@
 //! What is not in the rule: rivers, ground that was shaped by hand, plants and stones that colour the ground from far away, and
 //! the images of the ground that the game shows below 512 m.
 
+mod cells;
 mod color;
 mod relief;
 mod rock;

@@ -99,6 +99,12 @@ impl Page {
     pub(super) fn cells(self, size: f64) -> DVec2 {
         self.at / size
     }
+
+    /// The same for the small cells of the ground. The game counts them the other way along the first axis on the sides -x, +y and -z, and
+    /// those of the middle grid not.
+    pub(super) fn small_cells(self, size: f64) -> DVec2 {
+        self.cells(size) * DVec2::new(if matches!(self.side, 1 | 2 | 5) { -1.0 } else { 1.0 }, 1.0)
+    }
 }
 
 /// The place seen from the pole on its side, 0 to 1 over that half of the body.
