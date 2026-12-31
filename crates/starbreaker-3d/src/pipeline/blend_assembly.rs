@@ -482,7 +482,7 @@ fn lookup_named_ptr(map: &HashMap<String, u64>, name: &str) -> Option<u64> {
         })
 }
 
-fn interior_parent_empty_name(
+pub(super) fn interior_parent_empty_name(
     container_name: &str,
     parent_entity_name: Option<&str>,
     container_index: Option<usize>,
@@ -5783,6 +5783,7 @@ mod mesh_steps;
 mod part_tree;
 mod planet_clouds;
 mod planet_scene;
+mod placed_objects;
 pub(crate) use planet_clouds::PlanetClouds;
 pub(crate) use planet_scene::{BodySurface, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, METERS_PER_UNIT};
 mod face_zones;
@@ -7867,6 +7868,9 @@ pub fn validate_complete_phase_3_4_export(
 
 #[cfg(test)]
 mod tests_5d;
+
+#[cfg(test)]
+mod tests_placed_objects;
 
 #[cfg(test)]
 mod tests_4c;

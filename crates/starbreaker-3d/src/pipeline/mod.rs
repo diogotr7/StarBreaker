@@ -80,6 +80,8 @@ pub(crate) use vehicle_lights::load_owner_light_ports;
 mod light_catalogue;
 pub use light_catalogue::{EntityLight, LightCatalogue, entity_light_catalogue};
 pub(crate) use light_catalogue::collect_entity_lights;
+mod model_library;
+pub use model_library::{ModelLibrary, export_models};
 pub(crate) mod animation_sources;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
@@ -628,7 +630,6 @@ pub fn socpaks_to_decomposed_blend_reusing_assets<F>(
 where
     F: FnMut(SocpakExportProgress),
 {
-    use crate::decomposed::DecomposedInput;
     use crate::socpak;
 
     check_socpak_decomposed_options(opts)?;
@@ -705,8 +706,17 @@ where
         children.len(),
         anim_children_start.elapsed().as_secs_f32()
     );
-    let input = DecomposedInput {
-        entity_name: export_name.to_string(),
+    let input = placements_input(export_name, children, interiors);
+
+    write_decomposed_export_blend(
+        db, p4k, input, opts, None, existing_asset_paths, None, existing_asset_loader,
+    )
+}
+
+/// The input of a package with no root mesh: its content is the `children` and the `interiors`.
+fn placements_input(name: &str, children: Vec<crate::types::EntityPayload>, interiors: LoadedInteriors) -> crate::decomposed::DecomposedInput {
+    crate::decomposed::DecomposedInput {
+        entity_name: name.to_string(),
         geometry_path: String::new(),
         material_path: String::new(),
         assembly_kind: None,
@@ -730,11 +740,7 @@ where
         landing: None,
         vehicle_length: None,
         character: None,
-    };
-
-    write_decomposed_export_blend(
-        db, p4k, input, opts, None, existing_asset_paths, None, existing_asset_loader,
-    )
+    }
 }
 
 /// Socpak packages are decomposed exports; the mesh format is the caller's (`Blend` native assets, or `Glb` mesh

@@ -201,6 +201,7 @@ pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Err
         picture: PICTURE,
         sky: sky_image,
         sky_strength,
+        placed: None,
     };
     let blend = scene.write()?;
     let record = record(p4k, star, &shot, image.as_ref().map(|(path, _)| path.as_str()));

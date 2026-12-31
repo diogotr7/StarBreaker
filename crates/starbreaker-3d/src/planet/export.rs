@@ -87,6 +87,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         picture: PICTURE,
         sky: sky_image,
         sky_strength,
+        placed: None,
     };
     let blend = scene.write()?;
     let mut record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);

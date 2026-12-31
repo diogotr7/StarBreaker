@@ -4,7 +4,7 @@
 
 - `fixed_groups.json`: each node group that does not depend on a material (`SB To Principled <type>`,
   `SB Projected Decal`, `SB_MissingData` and so on), with its nodes, settings, sockets and links.
-- `node_catalogue.json`: a new node of each type that a material uses, as Blender makes it.
+- `node_catalogue.json`: a new node of each type that a material or a modifier uses, as Blender makes it.
 - `mesh_objects.json`: the meshes of the fog volumes and of the radar hologram card, and the fields of a new
   object and a new mesh.
 - `view_objects.json`: the fields of a new camera, a new sun lamp and their objects, for the scene of a planet.

@@ -179,6 +179,7 @@ fn socket_value(default: &'static StoredDefault) -> SocketValue {
     match (&*default.name, &default.value) {
         ("bNodeSocketValueString", Value::String(text)) => return SocketValue::Text(text),
         ("bNodeSocketValueObject", Value::Null) => return SocketValue::Object(0),
+        ("bNodeSocketValueCollection", Value::Null) => return SocketValue::Collection(0),
         ("bNodeSocketValueMaterial", Value::Null) => return SocketValue::Material(0),
         _ => {}
     }

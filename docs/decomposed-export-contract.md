@@ -3776,6 +3776,25 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are th
 - Not in the package: relief and shadow of one cloud on another, `UseSunlightOctaveAttenuation` (`stanton3`), and the factors that the game has only for the shadow (`OpticalDepthControl` and `Strength`).
 - The strength and colour of the lamp are numbers in this material too (`Air Light` and `Cloud Light`).
 
+### Placed objects
+
+No command writes these yet (WOR-4757): `scene.blend` can have them, `scene.json` has no record of them.
+
+- Each kind (rocks, trees, plants) is one object, `<body> Rocks` and so on, whose mesh has one point for each placed object and
+  no face. A kind with no object is not in the file.
+- The points are in metres from the location of that object, which stands near them, and the object has the scale 0.001. So the
+  points keep single precision over an area, not over the body.
+- Three point attributes: `starbreaker_rotation` (quaternion), `starbreaker_size` (a factor) and `starbreaker_model` (the number
+  of the model, from 0). A material can read them with the type `Instancer` of the Attribute node.
+- The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
+- The models are objects of the `scene.blend` of another package, linked from there, so each is stored one time. The collection
+  `<body> Models` has a child collection for each model and is not in the scene. `Collection Info` sorts by name, so the name of
+  a child starts with the number of its model.
+- The viewport shows the box of each model, the render shows the model. To see the models in the viewport, mute the node
+  `Is Viewport`.
+- Such a scene has 32 see-through surfaces on one ray in Cycles (`transparent_max_bounces`): with the 8 of a new scene thick
+  grass is black. A scene with no placed object keeps 1024.
+
 ### Sun, world and camera
 
 - The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The

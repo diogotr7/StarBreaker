@@ -4,7 +4,7 @@
 //! the world. A planet has its air too (a shell around it that turns with the sun) and one sun lamp, and a
 //! sea of water has three empties that turn with the sun;
 //! a star has neither, its surface gives light. The clouds of a planet are in a collection of their own (`planet_clouds.rs`),
-//! and so is the air under them. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
+//! and so is the air under them. Placed rocks, trees and plants: `placed_objects.rs`. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
 //! are those of the star system; the body object has the rotation of the body.
 
 use starbreaker_blend::dna::Record;
@@ -14,6 +14,7 @@ use starbreaker_nodes::{
     write_sphere, AirShell, Camera, Ground, GroundAir, Ice, Library, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
+use super::placed_objects::{PlacedScene, LEAF_DEPTH};
 use super::planet_clouds::{write_collection, CloudSun, PlanetClouds};
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
@@ -88,6 +89,7 @@ pub(crate) struct PlanetScene<'a> {
     pub picture: [u32; 2],
     pub sky: &'a str,
     pub sky_strength: f64,
+    pub placed: Option<PlacedScene<'a>>,
 }
 
 /// The name of a collection and its objects.
@@ -125,6 +127,7 @@ impl PlanetScene<'_> {
                 library.star_tree(&mut ptrs, &StarSurface { image, ..star })
             }
         };
+        let linked = self.placed.map(|placed| self.write_placed(&placed, &mut ptrs, &mut objects, &mut blocks)).transpose()?;
         let camera = object("Camera", Shows::Camera(camera_data), self.camera).write(&mut ptrs, &mut blocks);
         objects.push(camera);
         let material = SceneMaterial::plain(&mut ptrs, tree);
@@ -142,6 +145,7 @@ impl PlanetScene<'_> {
             clip_end: units(self.clip_end),
         }
         .write(&mut out, camera_data);
+        out.extend(linked.into_iter().flatten());
         write_block(&mut out, b"DNA1", SDNA_IDX_DNA1, 0x01, 1, DNA1_BYTES);
         write_block_header(&mut out, b"ENDB", 0, 0, 0, 0);
         Ok(starbreaker_blend::compress_blend_bytes(&out))
@@ -244,7 +248,7 @@ impl PlanetScene<'_> {
         let [collections, children, layers]: [Vec<u64>; 3] = std::array::from_fn(|_| groups.iter().map(|_| ptrs.alloc()).collect());
         let entries_of = |entries: &[u64]| -> Vec<(u64, u64)> { entries.iter().copied().zip(collections.iter().copied()).collect() };
         let ends = |list: &[u64]| [list.first(), list.last()].map(|end| end.copied().unwrap_or(0));
-        let cycles = allocate_cycles_scene_props(ptrs, &[TRANSPARENT_DEPTH]);
+        let cycles = allocate_cycles_scene_props(ptrs, &[if self.placed.is_some() { LEAF_DEPTH } else { TRANSPARENT_DEPTH }]);
         let entries: Vec<(u64, u64)> = objects.iter().map(|object| (ptrs.alloc(), *object)).collect();
         write_block(out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &build_file_global(STARTUP_UI_SCREEN_PTR, scene, view_layer));
         out.extend(startup_ui_through_camera(camera, units(self.clip_start), units(self.clip_end)));
@@ -283,7 +287,7 @@ impl PlanetScene<'_> {
             write_block(out, b"DATA", SDNA_IDX_COLLECTION_CHILD, ptr, 1, &data);
         }
         for (ptr, (name, objects)) in collections.iter().zip(groups) {
-            write_collection(ptrs, out, *ptr, name, objects);
+            write_collection(ptrs, out, *ptr, name, objects, &[]);
         }
         sky.write(out, world, world_tree)
     }
@@ -309,7 +313,7 @@ mod tests {
             package: "moon1", body: "moon1", radius: 295_000.0, body_rotation: [0.0, 0.0, 1.5],
             surface: BodySurface::Planet(planet),
             camera: Place { position: [0.0, -1_800_000.0, 0.0], rotation: [1.5, 0.0, 0.0] }, lens_mm: 50.0, sensor_width_mm: 36.0,
-            clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0,
+            clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0, placed: None,
         };
         let file = BlendFile::parse(&scene.write().unwrap()).unwrap();
         let number = |name: &str, data: &[u8], field: &str| f32_at(data, layout(name).offset(field));

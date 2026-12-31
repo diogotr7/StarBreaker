@@ -17,7 +17,7 @@ use starbreaker_blend::dna::{layout, Record};
 use starbreaker_blend::{
     allocate_idprop_blocks, build_attribute, build_attribute_array, write_block, write_idprop_blocks, IdPropValue, PtrAlloc,
     ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT,
-    ATTR_TYPE_INT32_2D,
+    ATTR_TYPE_INT32_2D, NodesModifier,
 };
 
 use crate::data::record;
@@ -154,6 +154,8 @@ impl MeshObject<'_> {
 pub enum Shows<'a> {
     /// The mesh at this address. `slots`: the material that the object has in each slot, 0 for the one of the mesh.
     Mesh { ptr: u64, slots: &'a [u64] },
+    /// The mesh at this address through a modifier with this name.
+    Modified { ptr: u64, name: &'a str, modifier: NodesModifier },
     /// An empty: the box from -1 to 1.
     Cube,
     /// An empty: its three axes.
@@ -192,7 +194,7 @@ impl SceneObject<'_> {
         let mut object = record("Object", match self.shows {
             Shows::Camera(_) => camera_object(),
             Shows::Light(_) => light_object(),
-            Shows::Mesh { .. } | Shows::Cube | Shows::Axes => &mesh_objects().object,
+            Shows::Mesh { .. } | Shows::Modified { .. } | Shows::Cube | Shows::Axes => &mesh_objects().object,
         });
         let new_flags = object.whole_number("restrictflag") as i16;
         object
@@ -220,6 +222,7 @@ impl SceneObject<'_> {
                     slots = Some((materials, links, own));
                 }
             }
+            Shows::Modified { ptr, modifier, .. } => _ = object.ptr("data", ptr).list("modifiers", &[modifier.ptr]),
             Shows::Camera(ptr) | Shows::Light(ptr) => _ = object.ptr("data", ptr),
             Shows::Cube => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_CUBE).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
             Shows::Axes => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_AXES).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
@@ -230,6 +233,9 @@ impl SceneObject<'_> {
         }
         if let Some(constraint) = constraint {
             constraint.write(out);
+        }
+        if let Shows::Modified { name, modifier, .. } = self.shows {
+            modifier.write(out, name, (0, 0), 0, true);
         }
         if let Some((materials, links, own)) = slots {
             let mut is_linked: Vec<u8> = own.iter().map(|material| (*material != 0).into()).collect();
@@ -247,12 +253,12 @@ pub fn new_mesh() -> Record {
 }
 
 /// One attribute of a mesh, as the file has it.
-struct Attribute<'a> {
-    name: &'a str,
-    data_type: i16,
-    domain: u8,
-    count: usize,
-    data: Vec<u8>,
+pub(crate) struct Attribute<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) data_type: i16,
+    pub(crate) domain: u8,
+    pub(crate) count: usize,
+    pub(crate) data: Vec<u8>,
 }
 
 pub(crate) fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shape: &ShapeData, vertex_scale: [f32; 3], material: u64) {
@@ -296,9 +302,15 @@ pub(crate) fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name:
     }
     mesh.write(out, b"ME\0\0", ptr);
     write_block(out, b"DATA", 0, slots, 1, &material.to_le_bytes());
+    write_attributes(ptrs, out, attributes_ptr, &attributes, texts);
+    write_block(out, b"DATA", 0, offsets_ptr, 1, &int_bytes(&offsets));
+}
+
+/// Write the list of `attributes` at `ptr`, and the `texts` (address, content) with the names.
+pub(crate) fn write_attributes<'a>(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, attributes: &[Attribute<'a>], mut texts: Vec<(u64, &'a str)>) {
     let blocks: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
     let heads: Vec<u8> = attributes.iter().zip(&blocks).flat_map(|(a, [name, array, _])| build_attribute(*name, a.data_type, a.domain, *array)).collect();
-    write_block(out, b"DATA", layout("Attribute").sdna_index, attributes_ptr, attributes.len() as u32, &heads);
+    write_block(out, b"DATA", layout("Attribute").sdna_index, ptr, attributes.len() as u32, &heads);
     for (attribute, [name, array, data]) in attributes.iter().zip(&blocks) {
         texts.push((*name, attribute.name));
         write_block(out, b"DATA", layout("AttributeArray").sdna_index, *array, 1, &build_attribute_array(*data, attribute.count as i64));
@@ -307,10 +319,9 @@ pub(crate) fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name:
     for (ptr, text) in texts {
         write_block(out, b"DATA", 0, ptr, 1, &[text.as_bytes(), &[0]].concat());
     }
-    write_block(out, b"DATA", 0, offsets_ptr, 1, &int_bytes(&offsets));
 }
 
-fn int_bytes(values: &[i32]) -> Vec<u8> {
+pub(crate) fn int_bytes(values: &[i32]) -> Vec<u8> {
     values.iter().flat_map(|value| value.to_le_bytes()).collect()
 }
 
