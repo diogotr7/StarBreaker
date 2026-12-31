@@ -98,13 +98,15 @@ struct Stand {
     /// The ground is over the sea.
     dry: bool,
     seed: u32,
+    /// Humidity and temperature, 0 to 65535.
+    climate: [u16; 2],
 }
 
 impl ObjectRules {
     /// The ground cover that stands in `area`, in the same order each time. `ground` is that of the same body. The
     /// layer is dense, so `area` can be a smaller one than for [`Self::place`]: inside it, every object is there.
     pub fn place_ground_cover(&self, ground: &Ground, area: &Area) -> PlacedObjects {
-        self.collect(self.patches(area), |patch, add| self.fill_patch(ground, area, patch, add))
+        self.collect(ground, self.patches(area), |patch, add| self.fill_patch(ground, area, patch, add))
     }
 
     /// How many objects of each kind [`Self::place_ground_cover`] gives. It does all of the work but keeps no object.
@@ -173,7 +175,7 @@ impl ObjectRules {
         let bend = bend(up * distance, normal, axes, |up| self.radius + height_of(up));
         let radius = self.radius as f32;
         let dry = elevation + (radius - (radius + self.sea_level)) > 0.0;
-        self.cover(&Stand { up, distance, normal, bend, dry, seed }, group, height_of, add);
+        self.cover(&Stand { up, distance, normal, bend, dry, seed, climate: soil.place_climate }, group, height_of, add);
     }
 
     /// The group that wins the middle of a cell. The groups share one roll.
@@ -243,6 +245,7 @@ impl ObjectRules {
                     position,
                     rotation: DQuat::from_mat3(&turn).normalize().as_quat(),
                     size: size_between(source.smallest, source.largest, table(roll)),
+                    climate: stand.climate,
                 });
             }
         }
@@ -292,7 +295,7 @@ mod tests {
     use crate::planet::objects::presets::Cover;
 
     const SITE: Site = Site { seed: 0, preset: 0, ground: Some(0), height: 100.0, stepped_height: 100.0, slope: 0.0, mask: 100 };
-    const STAND: Stand = Stand { up: DVec3::Z, distance: RADIUS, normal: DVec3::Z, bend: 0.1, dry: true, seed: 10 };
+    const STAND: Stand = Stand { up: DVec3::Z, distance: RADIUS, normal: DVec3::Z, bend: 0.1, dry: true, seed: 10, climate: [7, 8] };
 
     fn grass(chance: f32, covers: Vec<Cover>) -> Group {
         Group { ground_cover: covers, brushes: Vec::new(), ..group(chance) }

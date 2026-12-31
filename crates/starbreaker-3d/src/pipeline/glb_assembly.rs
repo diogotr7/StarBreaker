@@ -664,10 +664,10 @@ pub fn assemble_glb_with_loadout_with_progress(
     })
 }
 
-/// A preloaded mesh carries its material, so its key names both: one geometry can
+/// A preloaded mesh carries its material, so its key names both, and the cover: one geometry can
 /// have an entry per material.
 fn preloaded_mesh_key(entry: &InteriorCgfEntry) -> String {
-    crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref())
+    crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref(), entry.cover.as_deref())
 }
 
 fn preloaded_mesh_indices(entries: &[InteriorCgfEntry]) -> HashMap<String, usize> {
@@ -758,6 +758,7 @@ mod tests {
             animation_controller: None,
             cgf_path: "objects/test/wall.cgf".to_string(),
             material_path: material.map(Into::into),
+            cover: None,
             name: "wall".to_string(),
         });
         let indices = preloaded_mesh_indices(&entries);

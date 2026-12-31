@@ -24,6 +24,8 @@ pub(super) struct Stand<'a> {
     pub mask: i32,
     /// Humidity and temperature of the tiles, 0 to 255.
     pub climate: [u8; 2],
+    /// Humidity and temperature of the place, 0 to 65535. All its objects get them.
+    pub place_climate: [u16; 2],
     /// The point is on the ice of the sea, which is flat.
     pub on_ice: bool,
     pub seed: u32,
@@ -53,6 +55,7 @@ impl ObjectRules {
                 position,
                 rotation: DQuat::from_mat3(&turn).normalize().as_quat(),
                 size: size(source, stand.climate, numbers.at(0)),
+                climate: stand.place_climate,
             });
         }
     }

@@ -1,4 +1,5 @@
-//! Many placed objects as the points of one mesh: [`write_points`] writes the points, and
+//! Many placed objects as the points of one mesh: [`write_points`] writes the points with the [`PointValue`]s that the
+//! materials of the models read, and
 //! [`placed_objects_group`] is the node group of the modifier that puts a model on each point.
 //!
 //! The nodes choose nothing: a point has the position, the rotation, the size and the number of its model. A model is a
@@ -11,6 +12,7 @@ use starbreaker_blend::node_tree::{NodeGroup, SocketValue, TreeKind};
 use starbreaker_blend::{PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, ATTR_TYPE_QUATERNION};
 
 use crate::builder::{Builder, Setting};
+use crate::emit::object_value_attribute;
 use crate::mesh_data::{write_attributes, Attribute};
 use crate::mesh_object::new_mesh;
 
@@ -31,18 +33,40 @@ pub struct Point {
     pub model: i32,
 }
 
+/// A value of the object of the shader graph contract ([`object_value_attribute`]), with one entry for each point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointValue {
+    pub name: &'static str,
+    pub values: PointValues,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PointValues {
+    Numbers(Vec<f32>),
+    Vectors(Vec<[f32; 3]>),
+}
+
 /// Write a mesh of points, with no edge and no face, at `ptr`.
-pub fn write_points(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, points: &[Point]) {
+pub fn write_points(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, points: &[Point], values: &[PointValue]) {
     fn column<const N: usize>(points: &[Point], of: impl Fn(&Point) -> [[u8; 4]; N]) -> Vec<u8> {
         points.iter().flat_map(|point| of(point).into_iter().flatten()).collect()
     }
     let attribute = |name, data_type, data| Attribute { name, data_type, domain: ATTR_DOMAIN_POINT, count: points.len(), data };
-    let attributes = [
+    let names: Vec<String> = values.iter().map(|value| object_value_attribute(value.name)).collect();
+    let mut attributes = vec![
         attribute("position", ATTR_TYPE_FLOAT3, column(points, |point| point.position.map(f32::to_le_bytes))),
         attribute(ROTATION, ATTR_TYPE_QUATERNION, column(points, |point| point.rotation.map(f32::to_le_bytes))),
         attribute(SIZE, ATTR_TYPE_FLOAT, column(points, |point| [point.size.to_le_bytes()])),
         attribute(MODEL, ATTR_TYPE_INT, column(points, |point| [point.model.to_le_bytes()])),
     ];
+    for (name, value) in names.iter().zip(values) {
+        let (data_type, count, data) = match &value.values {
+            PointValues::Numbers(numbers) => (ATTR_TYPE_FLOAT, numbers.len(), numbers.iter().flat_map(|number| number.to_le_bytes()).collect()),
+            PointValues::Vectors(vectors) => (ATTR_TYPE_FLOAT3, vectors.len(), vectors.iter().flatten().flat_map(|number| number.to_le_bytes()).collect()),
+        };
+        assert_eq!(count, points.len(), "{name} has a value for each point");
+        attributes.push(attribute(name.as_str(), data_type, data));
+    }
     let attributes_ptr = ptrs.alloc();
     new_mesh()
         .text("id.name", &format!("ME{name}"))
@@ -127,7 +151,11 @@ mod tests {
             Point { position: [-4.0, 5.0, 6.0], rotation: [0.5, 0.5, -0.5, 0.5], size: 1.25, model: 7 },
         ];
         let mut out = BLEND_MAGIC.to_vec();
-        write_points(&mut PtrAlloc::new(0x1000), &mut out, 0x99, "things", &points);
+        let values = [
+            PointValue { name: "cover_falloff", values: PointValues::Numbers(vec![0.25, 0.5]) },
+            PointValue { name: "ground_color", values: PointValues::Vectors(vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]) },
+        ];
+        write_points(&mut PtrAlloc::new(0x1000), &mut out, 0x99, "things", &points, &values);
         let file = BlendFile::parse(&out).unwrap();
         let mesh = file.ids(b"ME").next().unwrap();
         let count = |field: &str| i32_at(mesh.data, layout("Mesh").offset(field));
@@ -142,11 +170,14 @@ mod tests {
             (cstr(name, 0, name.len()), i16_at(head, 8), data(ptr_at(array, 0)))
         }).collect();
         let floats = |data: &[u8]| (0..data.len() / 4).map(|index| f32_at(data, 4 * index)).collect::<Vec<_>>();
-        assert_eq!(read.iter().map(|(name, kind, _)| (*name, *kind)).collect::<Vec<_>>(), [("position", 7), (ROTATION, 11), (SIZE, 5), (MODEL, 3)]);
+        assert_eq!(read.iter().map(|(name, kind, _)| (*name, *kind)).collect::<Vec<_>>(), [
+            ("position", 7), (ROTATION, 11), (SIZE, 5), (MODEL, 3), ("starbreaker_cover_falloff", 5), ("starbreaker_ground_color", 7),
+        ]);
         assert_eq!(floats(read[0].2), [1.0, 2.0, 3.0, -4.0, 5.0, 6.0]);
         assert_eq!(floats(read[1].2), [1.0, 0.0, 0.0, 0.0, 0.5, 0.5, -0.5, 0.5]);
         assert_eq!(floats(read[2].2), [0.5, 1.25]);
         assert_eq!([0, 4].map(|at| i32_at(read[3].2, at)), [0, 7]);
+        assert_eq!([floats(read[4].2), floats(read[5].2)], [vec![0.25, 0.5], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]]);
     }
 
     #[test]

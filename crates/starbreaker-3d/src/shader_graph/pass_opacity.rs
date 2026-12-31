@@ -4,6 +4,7 @@
 //! `starbreaker-shadergraph` (WOR-2133).
 //!
 //! - [`binding_tables`]: the parsed binding tables, read once.
+//! - [`takes_cover`]: whether another material can cover a material.
 //! - [`pass_opacity`]: the material opacity when its pass blends with it,
 //!   else 1.
 //! - [`pass_blends`]: whether that pass blends with what is behind it.
@@ -20,6 +21,12 @@ use crate::mtl::SubMaterial;
 pub(crate) fn binding_tables() -> &'static [Table] {
     static TABLES: OnceLock<Vec<Table>> = OnceLock::new();
     TABLES.get_or_init(|| tables().expect("the binding tables built into starbreaker-shadergraph parse"))
+}
+
+/// Whether a second material can cover `sub` ([`SubMaterial::cover`], the rule `cover` of the table of its family).
+pub(crate) fn takes_cover(sub: &SubMaterial) -> bool {
+    let mut rules = binding_tables().iter().filter(|table| table.family.eq_ignore_ascii_case(&sub.shader)).filter_map(|table| table.cover.as_ref());
+    rules.any(|rule| rule.applies(&sub.string_gen_mask))
 }
 
 /// The opacity that the pass of `sub` blends with ([`Table::pass`]): the

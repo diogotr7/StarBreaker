@@ -1,5 +1,5 @@
 //! LIVE test of where the trees, the rocks and the ground cover of a planet stand (`starbreaker_3d::planet::ObjectRules`):
-//! the objects of a frame of the game are there. The ids and the place are test subjects, never production selectors.
+//! the objects of a frame of the game are there, and rocks have the climate and the cover that they have in the game. The ids and the place are test subjects, never production selectors.
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
@@ -11,6 +11,7 @@ use starbreaker_p4k::MappedP4k;
 
 const TREES_AND_ROCKS: &str = include_str!("fixtures/planet_objects_microtech_forest.tsv");
 const GROUND_COVER: &str = include_str!("fixtures/planet_ground_cover_microtech_forest.tsv");
+const CLIMATE: &str = include_str!("fixtures/planet_object_climate_microtech.tsv");
 
 fn p4k() -> Option<MappedP4k> {
     let path = std::env::var_os("STARBREAKER_TEST_P4K")
@@ -52,6 +53,46 @@ fn the_trees_and_rocks_of_a_forest_are_where_the_game_has_them() {
 #[test]
 fn the_ground_cover_of_a_forest_is_where_the_game_has_it() {
     compare(GROUND_COVER, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
+}
+
+/// The climate of a rock is that of the point that spawned it, bit for bit. It decides the colours and the cover.
+#[test]
+fn a_rock_has_the_climate_and_the_cover_of_the_game() {
+    let Some(p4k) = p4k() else { return };
+    let planet = find_planet(&p4k, "stanton4").unwrap();
+    let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
+    let rows: Vec<Vec<&str>> = CLIMATE.lines().filter(|line| !line.starts_with('#')).skip(1).map(|line| line.split('\t').collect()).collect();
+    let number = |text: &str| text.parse::<f64>().unwrap();
+    let position = |row: &[&str]| DVec3::new(number(row[2]), number(row[3]), number(row[4]));
+    // Slope limit and falloff of the groups in the buffer of the frames: sand and soil, then snow.
+    let covers: [&[(f32, f32)]; 2] = [&[(0.9, 0.1), (0.75, 0.2)], &[(0.2, 0.001)]];
+    for (place, covers) in ["0", "1"].into_iter().zip(covers) {
+        let rows: Vec<_> = rows.iter().filter(|row| row[0] == place).collect();
+        let centre = rows.iter().map(|row| position(row)).sum::<DVec3>().normalize();
+        let farthest = rows.iter().map(|row| position(row).normalize().angle_between(centre) * f64::from(planet.radius)).fold(0.0, f64::max);
+        let area = Area::new(&planet, centre.to_array(), 2.0 * farthest + 20.0, 100.0).unwrap();
+        let layers = [rules.place(&ground, &area), rules.place_ground_cover(&ground, &area)];
+        let mut seen = Vec::new();
+        for row in &rows {
+            let found = layers.iter().flat_map(|placed| placed.objects.iter().map(move |object| (placed, object)))
+                .filter(|(placed, object)| placed.models[object.model as usize].geometry.to_ascii_lowercase().ends_with(row[1]))
+                .min_by(|(_, a), (_, b)| a.position.distance(position(row)).total_cmp(&b.position.distance(position(row))));
+            let (placed, object) = found.unwrap_or_else(|| panic!("no {row:?}"));
+            assert!(object.position.distance(position(row)) < 0.3, "{row:?}: {}", object.position);
+            assert_eq!(object.climate.map(f64::from), [number(row[5]), number(row[6])], "{row:?}");
+
+            let look = placed.soils[&object.climate];
+            let cover = look.cover.unwrap();
+            let material = placed.models[object.model as usize].cover.as_deref().unwrap();
+            assert!(covers.contains(&(cover.slope_limit, cover.falloff)), "{row:?}: {cover:?}");
+            // Snow has a colour of its own.
+            let color = if place == "0" { [look.ground[0], look.ground[1], look.ground[2]] } else { [0.8; 3] };
+            assert_eq!((cover.color, cover.smoothness, cover.faces_up), (color, 0.2, true), "{row:?}");
+            assert!(p4k.entry_case_insensitive(material).is_some(), "{material}");
+            seen.push((cover.slope_limit, cover.falloff));
+        }
+        assert!(covers.iter().all(|cover| seen.contains(cover)), "{place}: {seen:?}");
+    }
 }
 
 fn compare(

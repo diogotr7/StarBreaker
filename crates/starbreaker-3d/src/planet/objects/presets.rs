@@ -257,7 +257,7 @@ impl Presets {
 
     /// The number and the kind of a model.
     fn model(&mut self, path: &str, material: &str, numbers: &mut HashMap<ObjectModel, u32>) -> (u32, ObjectKind) {
-        let model = ObjectModel { geometry: path.to_string(), material: (!material.is_empty()).then(|| material.to_string()) };
+        let model = ObjectModel { geometry: path.to_string(), material: (!material.is_empty()).then(|| material.to_string()), cover: None };
         let number = *numbers.entry(model).or_insert_with_key(|model| {
             self.models.push(model.clone());
             self.models.len() as u32 - 1

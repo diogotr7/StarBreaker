@@ -1187,7 +1187,7 @@ pub fn write_decomposed_export_blend(
         .zip(preloaded_interior_meshes.into_iter())
         .map(|(entry, loaded)| {
             (
-                crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref()),
+                crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref(), entry.cover.as_deref()),
                 loaded,
             )
         })
@@ -1220,6 +1220,7 @@ pub fn write_decomposed_export_blend(
         let lookup_key = crate::decomposed::interior_asset_lookup_key(
             &entry.cgf_path,
             entry.material_path.as_deref(),
+            entry.cover.as_deref(),
         );
         if let Some(Some((_mesh, materials, _nmc))) = preloaded_interior_mesh_map.get(&lookup_key) {
             let (sidecar_materials, _) =
@@ -1264,7 +1265,7 @@ pub fn write_decomposed_export_blend(
         (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let mut interior_mesh_loader = |entry: &crate::pipeline::InteriorCgfEntry|
         -> Option<(Mesh, Option<crate::mtl::MtlFile>, Option<crate::nmc::NodeMeshCombo>)> {
-        let lookup_key = crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref());
+        let lookup_key = crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref(), entry.cover.as_deref());
         let loaded = preloaded_interior_mesh_map
             .remove(&lookup_key)
             .flatten()

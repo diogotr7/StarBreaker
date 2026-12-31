@@ -17,7 +17,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::map::Map;
 use super::mapping::Mapping;
-use super::{Ground, TILE_HEIGHT_RANGE, Tile, is_bedrock};
+use super::{Ground, TABLE_LEVEL, TILE_HEIGHT_RANGE, Tile, is_bedrock};
 use crate::Error;
 use crate::planet::images::read_dds;
 use crate::planet::{Planet, planet_error};
@@ -55,6 +55,8 @@ pub(in crate::planet) struct Soil {
     pub mask: i32,
     /// Humidity and temperature of the tiles, 0 to 255.
     pub climate: [u8; 2],
+    /// Humidity and temperature of the place, 0 to 65535, as the game gives them to the objects of a point.
+    pub place_climate: [u16; 2],
 }
 
 /// A point in the maps, in 32 bits.
@@ -167,11 +169,18 @@ impl Ground {
         let mask = (equator * equator_part + pole * pole_part).floor() as i32;
 
         let global = self.footing_climate.between(place.global);
-        let entry = std::array::from_fn(|axis| {
+        let place_climate: [u16; 2] = std::array::from_fn(|axis| {
             let value = global[axis] + (climate[axis] / 255.0 - 0.5) * self.influence[axis] * 255.0;
-            (value.clamp(0.0, 255.0) * 257.0 + 0.499) as usize >> 9
+            (value.clamp(0.0, 255.0) * 257.0 + 0.499) as u16
         });
-        Soil { entry, mask, climate: climate.map(|value| value as u8) }
+        Soil { entry: place_climate.map(|value| usize::from(value >> 9)), mask, climate: climate.map(|value| value as u8), place_climate }
+    }
+
+    /// The colour and the gloss of the soil and of the bedrock for an object whose point has this climate. The shaders of
+    /// the objects read the tables with the function and the sampler of the ground (`PlanetTerrainBlending`).
+    pub(in crate::planet) fn object_colors(&self, climate: [u16; 2]) -> [[f32; 4]; 2] {
+        let climate = climate.map(|value| f64::from(value) / f64::from(u16::MAX));
+        [&self.near_colors, &self.bedrock_colors].map(|table| table.read(climate, TABLE_LEVEL).map(|channel| channel as f32))
     }
 
     /// The place of `up` in its tile, in texels of the splat map, always by longitude and latitude. The game makes the

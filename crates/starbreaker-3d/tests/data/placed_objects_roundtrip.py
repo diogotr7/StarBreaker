@@ -106,7 +106,10 @@ for plural in KINDS:
     points = bpy.data.objects[f"{name} {plural}"].data
     same(f"{plural} mesh", points.validate(verbose=True), False)
     same(f"{plural} attributes", {key: points.attributes[key].data_type for key in points.attributes.keys() if key.startswith("starbreaker")},
-         {"starbreaker_rotation": "QUATERNION", "starbreaker_size": "FLOAT", "starbreaker_model": "INT"})
+         {"starbreaker_rotation": "QUATERNION", "starbreaker_size": "FLOAT", "starbreaker_model": "INT",
+          **{f"starbreaker_{key}": "FLOAT_VECTOR" for key in ("ground_color", "ground_color_srgb", "bedrock_color", "up_direction", "cover_color")},
+          **{f"starbreaker_{key}": "FLOAT" for key in ("ground_gloss", "bedrock_gloss", "cover_smoothness", "cover_slope_limit", "cover_falloff",
+                                                       "cover_faces_up")}})
 same("models in the scene", [obj.name for obj in scene.objects if obj.library], [])
 
 # The camera sees nothing: a render engine gets every instance.

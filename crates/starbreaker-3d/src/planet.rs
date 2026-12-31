@@ -23,7 +23,8 @@
 //! [`GroundView`] draws the body and an area from above, to choose on.
 //!
 //! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them, and in a layer of its own the
-//! grass and the small stones. [`PlacedObjects`] is the list of them for the scene, which no command writes yet.
+//! grass and the small stones. [`PlacedObjects`] is the list of them for the scene, with what their materials take from
+//! the ground ([`SoilLook`]). No command writes it yet.
 //!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
@@ -72,7 +73,7 @@ pub use ground::{Area, AreaCost, Ground, GroundSettings, plan_area};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::ObjectRules;
-pub use placed::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
+pub use placed::{CoverLook, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};

@@ -3,16 +3,21 @@
 //! Each kind is one mesh of points (`starbreaker_nodes`, `placed_objects.rs` has the modifier). The models are linked
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
 //! model and is not in the scene: only the modifier reads it.
+//!
+//! A point also has the values that the material of its model takes from the ground there ([`point_values`]).
 
-use glam::DVec3;
+use std::collections::HashMap;
+
+use glam::{DQuat, DVec3, EulerRot};
+use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_blend::{build_id_stub, build_library_block, NodesModifier, PtrAlloc};
-use starbreaker_nodes::{placed_objects_group, write_points, Point, SceneObject, Shows, PLACED_OBJECTS_MODIFIER};
+use starbreaker_nodes::{placed_objects_group, write_points, Point, PointValue, PointValues, SceneObject, Shows, PLACED_OBJECTS_MODIFIER};
 
 use super::planet_clouds::write_collection;
 use super::planet_scene::{object, Place, PlanetScene};
 use super::*;
 use crate::pipeline::ModelLibrary;
-use crate::planet::{ObjectKind, PlacedObjects};
+use crate::planet::{CoverLook, ObjectKind, PlacedObject, PlacedObjects, SoilLook};
 
 /// The Cycles setting for the number of see-through surfaces on one ray. With the 8 of a new scene thick grass is black
 /// (WOR-4696). A chosen value, not game data.
@@ -46,17 +51,22 @@ impl PlanetScene<'_> {
             // Blender would take another model with no error.
             return Err(Error::Other(format!("a placed object has model {} of {count}", object.model)));
         }
+        if let Some(object) = placed.objects.iter().find(|object| !placed.soils.contains_key(&object.climate)) {
+            return Err(Error::Other(format!("the ground with the climate {:?} has no look", object.climate)));
+        }
 
         let [library_ptr, models] = std::array::from_fn(|_| ptrs.alloc());
         let path = self.from_package(&library.blend);
         let mut linked = Vec::new();
         write_block(&mut linked, b"LI\0\0", SDNA_IDX_LIBRARY, library_ptr, 1, &build_library_block(blend_library_basename(&path), &path));
+        // Two models can have the same objects.
+        let mut stubs = HashMap::new();
         let children: Vec<u64> = library.models.iter().enumerate().map(|(number, names)| {
-            let parts: Vec<u64> = names.iter().map(|name| {
+            let parts: Vec<u64> = names.iter().map(|name| *stubs.entry(name).or_insert_with(|| {
                 let part = ptrs.alloc();
                 write_block(&mut linked, b"ID\0\0", SDNA_IDX_ID, part, 1, &build_id_stub("OB", name, library_ptr));
                 part
-            }).collect();
+            })).collect();
             let child = ptrs.alloc();
             // Blender counts the models in the order of these names.
             write_collection(ptrs, blocks, child, &format!("{number:05} {}", names[0]), &parts, &[]);
@@ -66,7 +76,8 @@ impl PlanetScene<'_> {
         let group = placed_objects_group(ptrs, models);
 
         for kind in ObjectKind::ALL {
-            let points: Vec<Point> = placed.objects.iter().filter(|object| object.kind == kind).map(|object| Point {
+            let of_kind: Vec<&PlacedObject> = placed.objects.iter().filter(|object| object.kind == kind).collect();
+            let points: Vec<Point> = of_kind.iter().map(|object| Point {
                 position: (object.position - origin).as_vec3().to_array(),
                 rotation: [object.rotation.w, object.rotation.x, object.rotation.y, object.rotation.z],
                 size: object.size,
@@ -79,9 +90,37 @@ impl PlanetScene<'_> {
             let shows = Shows::Modified { ptr: mesh, name: PLACED_OBJECTS_MODIFIER, modifier: NodesModifier::new(ptrs, group.ptr()) };
             // The points and the models are in metres.
             objects.push(SceneObject { scale: [(1.0 / METERS_PER_UNIT) as f32; 3], ..object(&name, shows, place) }.write(ptrs, blocks));
-            write_points(ptrs, blocks, mesh, &name, &points);
+            write_points(ptrs, blocks, mesh, &name, &points, &point_values(&of_kind, placed, place));
         }
         group.write(blocks).map_err(|error| Error::Other(format!("the node group of the placed objects: {error}")))?;
         Ok(linked)
     }
+}
+
+/// The values of the objects that their materials read, by the names of the shader graph contract ("Values of the object").
+/// `place` has the rotation of the axes of the body in the scene.
+fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place) -> Vec<PointValue> {
+    let soils: Vec<&SoilLook> = objects.iter().map(|object| &placed.soils[&object.climate]).collect();
+    // A model with no cover does not read the values of one.
+    let no_cover = CoverLook { color: [0.0; 3], smoothness: 0.0, slope_limit: 0.0, falloff: 0.0, faces_up: false };
+    let covers: Vec<CoverLook> = soils.iter().map(|soil| soil.cover.unwrap_or(no_cover)).collect();
+    let numbers = |name, values: Vec<f32>| PointValue { name, values: PointValues::Numbers(values) };
+    let vectors = |name, values: Vec<[f32; 3]>| PointValue { name, values: PointValues::Vectors(values) };
+    let color = |[red, green, blue, _]: [f32; 4]| [red, green, blue];
+    let cover = |of: fn(&CoverLook) -> f32| covers.iter().map(of).collect::<Vec<_>>();
+    let [x, y, z] = place.rotation;
+    let turn = DQuat::from_euler(EulerRot::ZYX, z, y, x);
+    vec![
+        vectors("ground_color", soils.iter().map(|soil| color(soil.ground)).collect()),
+        vectors("ground_color_srgb", soils.iter().map(|soil| color(soil.ground).map(linear_to_srgb)).collect()),
+        numbers("ground_gloss", soils.iter().map(|soil| soil.ground[3]).collect()),
+        vectors("bedrock_color", soils.iter().map(|soil| color(soil.bedrock)).collect()),
+        numbers("bedrock_gloss", soils.iter().map(|soil| soil.bedrock[3]).collect()),
+        vectors("up_direction", objects.iter().map(|object| (turn * object.position.normalize()).as_vec3().to_array()).collect()),
+        vectors("cover_color", covers.iter().map(|cover| cover.color).collect()),
+        numbers("cover_smoothness", cover(|cover| cover.smoothness)),
+        numbers("cover_slope_limit", cover(|cover| cover.slope_limit)),
+        numbers("cover_falloff", cover(|cover| cover.falloff)),
+        numbers("cover_faces_up", cover(|cover| f32::from(u8::from(cover.faces_up)))),
+    ]
 }

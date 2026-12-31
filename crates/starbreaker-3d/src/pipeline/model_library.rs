@@ -3,8 +3,12 @@
 //!
 //! The package is that of a socpak with one container for each model, so the models get the meshes, modifiers and
 //! materials of every other static object.
+//!
+//! A model can have a cover ([`ObjectModel::cover`]). Two covers of a rock are two models with one mesh. Most materials show
+//! no cover, so there all covers are one model.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::Mat4;
 use starbreaker_blend::dna::layout;
@@ -13,13 +17,16 @@ use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
 use super::blend_assembly::interior_parent_empty_name;
+use super::palette::{load_mtl_with_reason, resolve_material};
 use super::{
-    DecomposedExport, ExportOptions, InteriorCgfEntry, InteriorContainerData, LoadedInteriors, check_socpak_decomposed_options,
+    DecomposedExport, ExportOptions, InteriorCgfEntry, InteriorContainerData, LoadedInteriors, check_socpak_decomposed_options, datacore_path_to_p4k,
     ensure_supported_export_options, placements_input, write_decomposed_export_blend,
 };
 use crate::Error;
 use crate::decomposed::package_scene_path;
+use crate::mtl::SubMaterial;
 use crate::planet::ObjectModel;
+use crate::shader_graph::takes_cover;
 use crate::types::{InteriorPlacement, PlacementIdentity};
 
 /// `OB_MESH`.
@@ -31,6 +38,7 @@ pub struct ModelLibrary {
     /// Export-root-relative path of the `.blend`.
     pub blend: String,
     /// For each model the names of its mesh objects in the file. A model stands at the origin, in its own axes and in metres.
+    /// Models that differ only in a cover that they do not show have the same objects.
     pub models: Vec<Vec<String>>,
 }
 
@@ -40,16 +48,57 @@ pub fn export_models(
 ) -> Result<(DecomposedExport, ModelLibrary), Error> {
     check_socpak_decomposed_options(opts)?;
     ensure_supported_export_options(opts)?;
-    let export = write_decomposed_export_blend(db, p4k, placements_input(name, Vec::new(), containers(models)), opts, None, None, None, None)?;
+    let (models, numbers) = distinct(models, |model| {
+        let path = datacore_path_to_p4k(&model.geometry);
+        let file = crate::socpak::read_geometry_file(p4k, &path);
+        let materials = resolve_material(p4k, model.material.as_deref().unwrap_or_default(), &path, file.as_deref());
+        materials.is_some_and(|set| set.materials.iter().any(takes_cover))
+    });
+    let covers = covers(p4k, &models)?;
+    let export = write_decomposed_export_blend(db, p4k, placements_input(name, Vec::new(), containers(&models, &covers)), opts, None, None, None, None)?;
     let scene = package_scene_path(name, opts);
     let blend = scene.strip_suffix(".json").map(|path| format!("{path}.blend")).expect("the scene record is a JSON file");
     let file = export.files.iter().find(|file| file.relative_path == blend).ok_or_else(|| Error::Other(format!("the export of {name} has no {blend}")))?;
-    let models = objects_of(&file.bytes, models)?;
+    let objects = objects_of(&file.bytes, &models)?;
+    let models = numbers.into_iter().map(|number| objects[number].clone()).collect();
     Ok((export, ModelLibrary { blend, models }))
 }
 
+/// Each model one time, with no cover if it does not show one, and the number of each of `models` in that list.
+/// `shows_cover` gets a model with no cover.
+fn distinct(models: &[ObjectModel], shows_cover: impl Fn(&ObjectModel) -> bool) -> (Vec<ObjectModel>, Vec<usize>) {
+    let (mut distinct, mut numbers, mut shows) = (Vec::new(), HashMap::new(), HashMap::new());
+    let places = models.iter().map(|model| {
+        let mut bare = ObjectModel { cover: None, ..model.clone() };
+        if model.cover.is_some() && *shows.entry(bare.clone()).or_insert_with_key(&shows_cover) {
+            bare.cover = model.cover.clone();
+        }
+        *numbers.entry(bare).or_insert_with_key(|model| {
+            distinct.push(model.clone());
+            distinct.len() - 1
+        })
+    }).collect();
+    (distinct, places)
+}
+
+/// The materials that cover the models, by path.
+fn covers(p4k: &MappedP4k, models: &[ObjectModel]) -> Result<HashMap<String, Arc<SubMaterial>>, Error> {
+    let mut covers = HashMap::new();
+    for path in models.iter().filter_map(|model| model.cover.as_ref()) {
+        if covers.contains_key(path) {
+            continue;
+        }
+        let mut set = load_mtl_with_reason(p4k, path).map_err(Error::Other)?;
+        if set.materials.len() != 1 {
+            return Err(Error::Other(format!("{path} has {} materials and a cover is one", set.materials.len())));
+        }
+        covers.insert(path.clone(), Arc::new(set.materials.remove(0)));
+    }
+    Ok(covers)
+}
+
 /// One container at the origin for each model.
-fn containers(models: &[ObjectModel]) -> LoadedInteriors {
+fn containers(models: &[ObjectModel], covers: &HashMap<String, Arc<SubMaterial>>) -> LoadedInteriors {
     let origin = Mat4::IDENTITY.to_cols_array_2d();
     let container = |(index, model): (usize, &ObjectModel)| InteriorContainerData {
         name: stem(model).to_owned(),
@@ -70,6 +119,7 @@ fn containers(models: &[ObjectModel]) -> LoadedInteriors {
     };
     let entry = |model: &ObjectModel| InteriorCgfEntry {
         animation_controller: None, cgf_path: model.geometry.clone(), material_path: model.material.clone(), name: stem(model).to_owned(),
+        cover: model.cover.as_ref().map(|path| covers[path].clone()),
     };
     LoadedInteriors { unique_cgfs: models.iter().map(entry).collect(), containers: models.iter().enumerate().map(container).collect() }
 }
@@ -107,7 +157,16 @@ mod tests {
     use starbreaker_nodes::{SceneObject, Shows};
 
     fn model(geometry: &str) -> ObjectModel {
-        ObjectModel { geometry: geometry.into(), material: None }
+        ObjectModel { geometry: geometry.into(), material: None, cover: None }
+    }
+
+    #[test]
+    fn a_cover_makes_a_model_of_its_own_only_where_it_shows() {
+        let on = |geometry: &str, cover: &str| ObjectModel { cover: Some(cover.into()), ..model(geometry) };
+        let models = [on("rock", "sand"), on("fern", "sand"), on("rock", "snow"), on("fern", "snow"), model("fern"), model("rock"), on("rock", "sand")];
+        let (distinct, numbers) = distinct(&models, |model| model.geometry == "rock");
+        assert_eq!(distinct, [on("rock", "sand"), model("fern"), on("rock", "snow"), model("rock")]);
+        assert_eq!(numbers, [0, 1, 2, 1, 1, 3, 0]);
     }
 
     #[test]

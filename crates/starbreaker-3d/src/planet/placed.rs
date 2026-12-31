@@ -1,6 +1,8 @@
 //! The list of the objects that stand on a body: [`PlacedObjects`]. The rule that places the rocks, trees and plants
 //! (`objects`) makes it, and the writer of `scene.blend` takes it as it is.
 
+use std::collections::HashMap;
+
 use glam::{DVec3, Quat};
 
 /// What a placed object is. Each kind can be shown and hidden alone.
@@ -33,6 +35,8 @@ pub struct ObjectModel {
     pub geometry: String,
     /// `None`: the material that the geometry names.
     pub material: Option<String>,
+    /// The material that covers it where it stands, such as snow. Only some materials of models show a cover.
+    pub cover: Option<String>,
 }
 
 /// One object at its place.
@@ -47,6 +51,33 @@ pub struct PlacedObject {
     pub rotation: Quat,
     /// A factor on the size of the model.
     pub size: f32,
+    /// Humidity and temperature at the point that spawned it, of 65535: its place in [`PlacedObjects::soils`].
+    pub climate: [u16; 2],
+}
+
+/// What the material of an object takes from the ground at its point. The colours are linear.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoilLook {
+    /// Colour and gloss of the soil.
+    pub ground: [f32; 4],
+    /// Colour and gloss of the bedrock.
+    pub bedrock: [f32; 4],
+    /// How [`ObjectModel::cover`] lies on it. `None`: nothing covers it.
+    pub cover: Option<CoverLook>,
+}
+
+/// How the cover lies on an object.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoverLook {
+    /// That of the soil, if the surface group says so.
+    pub color: [f32; 3],
+    pub smoothness: f32,
+    /// The cosine of the slope where the cover ends.
+    pub slope_limit: f32,
+    /// How soft the end is. More than 0.
+    pub falloff: f32,
+    /// It lies on what faces up.
+    pub faces_up: bool,
 }
 
 /// The objects of an area, and each of their models one time.
@@ -54,4 +85,6 @@ pub struct PlacedObject {
 pub struct PlacedObjects {
     pub models: Vec<ObjectModel>,
     pub objects: Vec<PlacedObject>,
+    /// The look of the objects by their climate.
+    pub soils: HashMap<[u16; 2], SoilLook>,
 }

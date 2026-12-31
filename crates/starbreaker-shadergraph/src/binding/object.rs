@@ -63,6 +63,13 @@ pub struct CoverRule {
     pub why: String,
 }
 
+impl CoverRule {
+    /// True for a material with the flag of the rule in its `StringGenMask`.
+    pub fn applies(&self, string_gen_mask: &str) -> bool {
+        string_gen_mask.split('%').any(|token| token.eq_ignore_ascii_case(&self.flag))
+    }
+}
+
 /// One component of a value of the object, as the source of a leaf.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectValue {
