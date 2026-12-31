@@ -73,15 +73,8 @@ impl ObjectRulesV5 {
     }
 
     fn stand(&self, seat: &Seat, figure: &Figure, cover: bool, place: Place, size: f64, health: Option<f64>) -> ScatteredObject {
-        let random = seat.point.random;
-        let [least, most, step] = figure.turn;
-        let turn = |axis: usize, factor: u32, shift: u32| {
-            let angle = mix([least[axis], most[axis]], chance(random.wrapping_mul(factor).wrapping_add(shift)));
-            if step[axis] == 0.0 { angle } else { (angle / step[axis]).trunc() * step[axis] }
-        };
-        let lean = DMat3::from_rotation_y(turn(1, 10, 34)) * DMat3::from_rotation_x(turn(0, 25, 2));
         let axes = axes(figure, self.along_side(place), place.up, seat.site.ground.normal);
-        let rotation = DQuat::from_mat3(&(axes * lean * DMat3::from_rotation_z(turn(2, 14, 19))));
+        let rotation = DQuat::from_mat3(&(axes * own_turn(figure, cover, seat.point.random)));
         ScatteredObject {
             kind: figure.kind,
             cover,
@@ -115,6 +108,17 @@ impl ObjectRulesV5 {
     }
 }
 
+/// The turn of a model on its place, by chance. The ground cover turns only around its third axis.
+fn own_turn(figure: &Figure, cover: bool, random: u32) -> DMat3 {
+    let [least, most, step] = figure.turn;
+    let turn = |axis: usize, factor: u32, shift: u32| {
+        let angle = mix([least[axis], most[axis]], chance(random.wrapping_mul(factor).wrapping_add(shift)));
+        if step[axis] == 0.0 { angle } else { (angle / step[axis]).trunc() * step[axis] }
+    };
+    let lean = if cover { DMat3::IDENTITY } else { DMat3::from_rotation_y(turn(1, 10, 34)) * DMat3::from_rotation_x(turn(0, 25, 2)) };
+    lean * DMat3::from_rotation_z(turn(2, 14, 19))
+}
+
 /// The axes of a model before its own turn, as columns. `along` is the first one for a model that stands up.
 fn axes(figure: &Figure, along: DVec3, up: DVec3, normal: DVec3) -> DMat3 {
     let third = if figure.upright { up } else { normal };
@@ -134,6 +138,14 @@ mod tests {
 
     fn figure(upright: bool, along_slope: f64) -> Figure {
         Figure { model: 0, kind: ObjectKind::Rock, upright, along_slope, turn: [DVec3::ZERO; 3], scale: [1.0; 2], raise: [0.0; 2] }
+    }
+
+    #[test]
+    fn the_ground_cover_does_not_lean() {
+        let figure = Figure { turn: [DVec3::splat(0.5), DVec3::splat(1.0), DVec3::ZERO], ..figure(true, 0.0) };
+        let [large, cover] = [false, true].map(|cover| own_turn(&figure, cover, 7));
+        assert!(large.z_axis.z < 0.95 && cover.z_axis == DVec3::Z);
+        assert!(cover.x_axis.y > 0.4, "{cover}");
     }
 
     #[test]

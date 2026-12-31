@@ -7,7 +7,9 @@
 //!
 //! The rule was read from the shaders `PlanetScattering` and `Planet_SpawnPointPopulator` and compared with the objects of two frames of
 //! the game on Nyx I, one by one (WOR-4841): `tests` has a part of them. Not in it are animals, the rocks and plants that
-//! carry something to mine or to harvest, and areas that keep objects away.
+//! carry something to mine or to harvest, and areas that keep objects away. The game also skips the species of a mask
+//! (`arrAvailableSpecies`): those that cannot grow near the place. The climate gives them no chance there, so the objects are the
+//! same without it.
 
 mod choice;
 mod points;
