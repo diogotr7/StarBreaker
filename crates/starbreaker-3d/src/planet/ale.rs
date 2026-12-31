@@ -139,8 +139,16 @@ pub(super) struct Atmosphere {
     pub shading: Shading,
     #[serde(rename = "NightSky")]
     pub night_sky: NightSky,
+    #[serde(rename = "Radiometry")]
+    pub radiometry: Radiometry,
     #[serde(rename = "UnifiedRaymarching")]
     pub raymarching: Raymarching,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Radiometry {
+    #[serde(rename = "UseSolarIrradiance")]
+    pub solar_irradiance: bool,
 }
 
 #[derive(Deserialize)]

@@ -30,6 +30,7 @@ pub(crate) struct PlanetClouds<'a> {
     pub scatter: [f64; 3],
     pub extinction: [f64; 3],
     pub light_tint: [f64; 3],
+    pub sun_color: [f64; 3],
     pub phases: CloudPhases,
 }
 
@@ -67,6 +68,7 @@ impl PlanetScene<'_> {
             scatter: clouds.scatter,
             extinction: clouds.extinction,
             light_tint: clouds.light_tint,
+            sun_color: clouds.sun_color,
             phases: clouds.phases,
             sun_shell: sun.air_shell,
             sun_axes,

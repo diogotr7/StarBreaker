@@ -453,7 +453,7 @@ mod tests {
         };
         let clouds = PlanetClouds {
             layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005,
-            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], phases,
+            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], sun_color: [1.0; 3], phases,
         };
         let surface = BodySurface::Planet(PlanetBody { clouds: Some(clouds), ..planet });
         let cloudy = BlendFile::parse(&PlanetScene { surface, ..scene.clone() }.write().unwrap()).unwrap();

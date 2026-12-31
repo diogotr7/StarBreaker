@@ -12,6 +12,8 @@
 //! - The light to the viewer is the sum over the ray of
 //!   `through * (rayleigh * phase * (sun + night) + mie * phase * sun + (rayleigh + mie) * many)`.
 //!   The night light is a second, weak light from the side opposite to the sun.
+//! - On some bodies the sunlight has a colour, [`SOLAR_IRRADIANCE`], in each place of the rule: in the first scatter, on the ground and
+//!   on the clouds, and so in `many` too. The night light does not have it.
 //! - `many`, the light after all further scatters, is taken as equal from all sides:
 //!   `first / (1 - part)`. `first` is the mean light of one scatter and of the ground at that point,
 //!   and `part` is how much of a light that is 1 everywhere the air scatters to that point.
@@ -19,7 +21,7 @@
 //! - Some bodies have a second table of `many`, with clouds in the air (`clouded`, [`Air::under`]). The light that the air
 //!   sends to a viewer or to a cloud comes from that one. The light of the sky on the ground does not (WOR-4803).
 //!
-//! [`Air::eye`], [`Air::sun_through`] and [`Air::sky_light`] are for a sun of 1 W/m2 in front of the
+//! [`Air::eye`], [`Air::sun_light`] and [`Air::sky_light`] are for a sun of 1 W/m2 in front of the
 //! air. [`Air::inside`] and [`Air::light_inside`] are what the nodes need to do the sum from a camera inside it.
 //! Lengths in this file are in radii of the ground of the air, and a light is linear RGB.
 
@@ -39,6 +41,10 @@ mod clouded;
 pub(super) const GAME_RADIUS: f64 = 6360.0;
 /// The part of the Mie extinction that is scatter. A constant of the engine, seen in the same buffers.
 const MIE_ALBEDO: f64 = 0.9;
+/// The sunlight in the air of a body with `UseSolarIrradiance`: `SolarIrradiance` of the shaders, seen in a GPU frame of `stanton2`
+/// (WOR-4878). It is the spectrum of the sun at 680, 550 and 440 nm divided by 1.5. That spectrum is a table in the program of the
+/// game, the one of the public code of Bruneton (`precomputed_atmospheric_scattering`), and it is not in the data of a body.
+const SOLAR_IRRADIANCE: DVec3 = DVec3::new(1.474 / 1.5, 1.8504 / 1.5, 1.91198 / 1.5);
 
 /// How finely the sums are done. The tests compare them with sums of 1500 steps.
 const STEPS: usize = 50;
@@ -61,6 +67,8 @@ pub(super) struct Air {
     absorption: Layer,
     /// The light that the ground gives back, for a light of 1 on it.
     ground: DVec3,
+    /// The colour of the sunlight. [`Air::sun_through`] does not have it, all other light of the sun here does.
+    pub sun_color: DVec3,
     night: DVec3,
     /// By day and by night.
     sky_boost: [f64; 2],
@@ -146,6 +154,7 @@ impl Air {
                 absorb: coefficient(absorption.beta),
             },
             ground: rgb(atmosphere.ground.tint) * f64::from(atmosphere.ground.reflectance) / PI,
+            sun_color: if atmosphere.solar_irradiance { SOLAR_IRRADIANCE } else { DVec3::ONE },
             night: rgb(atmosphere.night_sky.tint) * f64::from(atmosphere.night_sky.brightness),
             sky_boost: [atmosphere.shading.sky_boost, atmosphere.shading.night_sky_boost].map(f64::from),
             tint: rgb(atmosphere.shading.inscatter_tint),
@@ -186,8 +195,9 @@ impl Air {
         self.through(self.depth(&self.sight(floor, nearest, hits_floor, 0.0, 0.0)))
     }
 
-    /// What lights a cloud at the distance `radius` from the centre: the sun through the air, and the light that the air
-    /// scatters many times. The tint is not in them.
+    /// What lights a cloud at the distance `radius` from the centre: the part of the sun that comes through the air, and the light
+    /// that the air scatters many times. The tint is not in them, and `sun_color` is not in the first: the rule of the clouds has
+    /// powers of that part.
     pub(super) fn cloud_light(&self, radius: f64, sun_height: f64) -> [DVec3; 2] {
         [self.sun_through(radius, sun_height), self.many_at(self.seen(), radius, sun_height)]
     }
@@ -215,8 +225,8 @@ impl Air {
     /// The light at a point of the air that each part of it scatters.
     pub(super) fn light_inside(&self, light: LightInside, radius: f64, sun_height: f64) -> DVec3 {
         match light {
-            LightInside::Rayleigh => self.sun_through(radius, sun_height) + self.night * self.sun_through(radius, -sun_height),
-            LightInside::Mie => self.sun_through(radius, sun_height),
+            LightInside::Rayleigh => self.sun_light(radius, sun_height) + self.night * self.sun_through(radius, -sun_height),
+            LightInside::Mie => self.sun_light(radius, sun_height),
             LightInside::Many => self.many_at(self.seen(), radius, sun_height),
         }
     }
@@ -248,7 +258,7 @@ impl Air {
             first += sums.rayleigh * rayleigh_phase(ray.to_sun) + sums.mie * mie_phase(self.mie_g, ray.to_sun) + sums.night / (4.0 * PI);
             if ray.hits_ground {
                 let sun_height = ray.sun_height_at(ray.length, 1.0);
-                first += sums.through * self.ground * sun_height.max(0.0) * self.sun_through(1.0, sun_height);
+                first += sums.through * self.ground * sun_height.max(0.0) * self.sun_light(1.0, sun_height);
             }
             part += sums.part;
         }
@@ -312,7 +322,7 @@ impl Air {
             let loss = -(-extinction * length).map(f64::exp_m1);
             let weight = sums.through * loss.map_with(extinction, |loss, extinction| if extinction > 0.0 { loss / extinction } else { length });
             let (rayleigh, mie) = (self.rayleigh.scatter * density.x * weight, self.mie.scatter * density.y * weight);
-            let sun = self.sun_through(radius, sun_height);
+            let sun = self.sun_light(radius, sun_height);
             sums.rayleigh += rayleigh * sun;
             sums.mie += mie * ramp * sun;
             sums.night += rayleigh * self.night * self.sun_through(radius, -sun_height);
@@ -331,6 +341,11 @@ impl Air {
     /// `many` of the rule from a table, 0 while that is made.
     fn many_at(&self, many: Option<&Table>, radius: f64, sun_height: f64) -> DVec3 {
         many.map_or(DVec3::ZERO, |many| many.at([(sun_height + 1.0) / 2.0, self.level(radius)]))
+    }
+
+    /// The sunlight at a point, 0 behind the ground.
+    pub(super) fn sun_light(&self, radius: f64, sun_height: f64) -> DVec3 {
+        self.sun_color * self.sun_through(radius, sun_height)
     }
 
     /// The part of the sun that comes to a point, 0 behind the ground.

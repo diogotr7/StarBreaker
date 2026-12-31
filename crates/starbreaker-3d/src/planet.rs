@@ -167,6 +167,8 @@ pub struct Atmosphere {
     pub absorption: Absorption,
     pub shading: Shading,
     pub night_sky: NightSky,
+    /// The sunlight in this air has the colour of the spectrum of the sun, else it is white.
+    pub solar_irradiance: bool,
     /// The light that this air scatters many times has the clouds of the body in it, where it has some.
     pub clouds_in_air: bool,
 }
@@ -445,6 +447,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             absorption: atmosphere.absorption,
             shading: atmosphere.shading,
             night_sky: atmosphere.night_sky,
+            solar_irradiance: atmosphere.radiometry.solar_irradiance,
             clouds_in_air: atmosphere.raymarching.clouds_in_air,
         },
         ocean_offset,

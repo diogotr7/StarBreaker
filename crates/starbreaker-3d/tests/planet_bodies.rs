@@ -39,6 +39,10 @@ fn every_body_reads() {
     assert_eq!(ids(&planets, |planet| planet.tech == PlanetTech::V5), ["nyx1"]);
     assert_eq!(ids(&planets, |planet| planet.gas_giant), ["pyro5", "stanton2"]);
     assert_eq!(ids(&planets, |planet| planet.ocean.is_some()).len(), 13);
+    assert_eq!(
+        ids(&planets, |planet| planet.atmosphere.solar_irradiance),
+        ["pyro1", "pyro4", "pyro5", "pyro5d", "pyro5e", "pyro5f", "stanton2", "stanton3"],
+    );
     // The ground that you see is over the ground of the air, or as good as at it.
     assert_eq!(ids(&planets, |planet| planet.ocean_offset > 0.0), ["pyro5d"]);
     assert!(planets.iter().all(|planet| planet.ocean_offset <= 0.25));

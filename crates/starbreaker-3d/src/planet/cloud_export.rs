@@ -41,6 +41,8 @@ pub(super) struct CloudImages<'a> {
     forward_through: [f64; 3],
     /// `InscatterTint` of the air, which the game gives the light of the clouds too.
     light_tint: [f64; 3],
+    /// The colour of the sunlight on the clouds.
+    sun_color: [f64; 3],
     /// The part of the body that they hide.
     cover: f64,
 }
@@ -82,6 +84,7 @@ impl<'a> CloudImages<'a> {
             extinction: extinction.to_array(),
             forward_through: map.forward_through,
             light_tint: planet.atmosphere.shading.inscatter_tint.map(f64::from),
+            sun_color: air.sun_color.to_array(),
             cover: map.cover(extinction.element_sum() / 3.0),
         }))
     }
@@ -100,6 +103,7 @@ impl<'a> CloudImages<'a> {
             scatter: self.scatter,
             extinction: self.extinction,
             light_tint: self.light_tint,
+            sun_color: self.sun_color,
             phases: CloudPhases {
                 forward: scattering.forward.into(),
                 backward: scattering.backward.into(),

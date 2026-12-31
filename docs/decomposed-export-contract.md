@@ -3604,6 +3604,7 @@ rest. All lengths are in metres.
 | `air.top_radius` | Radius of the top of the air. |
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
+| `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
 | `air.inside` | The package of an area only: the image for a camera inside the air. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
@@ -3737,6 +3738,12 @@ factor. The ground that you see stays at `radius`, and has the sun and the sky o
 Light that is scattered one time is summed along each line of sight. All further scatters are one number for each
 height and height of the sun, equal from all sides. `crates/starbreaker-3d/src/planet/air.rs` has all steps.
 
+On a body with `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`) the sunlight in the air has the colour
+`air.sun_color`: 0.98267, 1.23360, 1.27465. It counts for the light that is scattered one time and many times, for the sun on the ground and for the sun on the clouds, not for the
+light of the night. The three numbers are the spectrum of the sun at 680, 550 and 440 nm (1.474, 1.8504, 1.91198) divided by 1.5. That spectrum is a table in the program of the game, the one of
+the public code of Bruneton; the numbers are not in `Data.p4k`. They were seen in one GPU frame only, that of `stanton2` (WOR-4878). Those of `stanton1` and `stanton4`, with the switch off,
+have 1, 1, 1. That the other seven bodies have the same colour as `stanton2` is not seen in a frame.
+
 On a body with clouds and `UseNewMultiscatterLut` (`nyx1`, `pyro1` to `pyro4`, `stanton1`, `stanton1b`, `stanton3`, `stanton4`) that number has a mean
 cloud layer in it, the same all around the body (`AtmosphereLuts` of `volCloudParams`). It has less light under the clouds, most of all less blue, and more light
 over them. The air in front of the viewer and the clouds use it. The light of the sky on the ground does not, as in the game.
@@ -3747,7 +3754,7 @@ for the other two layouts of the data (`BetaEx`, and `BetaExScale` in place of `
 line of sight and the sun around the up direction. From the bottom, 64 rows are lines of sight that hit the ground and
 64 rows are those that pass it. The light of the air is `rayleigh` × the Rayleigh phase + `mie` × the phase of
 Cornette and Shanks, times colour and strength of the lamp. `light` is 128 × 48, three bands of 16 equal lines, from the top: what the air lets
-through for each line of sight, the sun on the ground and the light of the sky on the ground for each height of the
+through for each line of sight, the sun on the ground (with `air.sun_color`) and the light of the sky on the ground for each height of the
 sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact place of each texel.
 
 **From inside the air** (the package of an area, WOR-4767). A camera inside can see a point at any distance, so there is no finished
@@ -3805,10 +3812,10 @@ No sun and no weather come into it: the wind map is empty on each body. `ellis3`
    Greenstein for `FwdEccentricity` and `BwdEccentricity` times eⁱ. c and e are `OctaveContribution` and `OctaveEccentricityAttenuation`, a is the larger one of `OctaveAttenuation` and c. *T* is what the air lets
    through from the sun. With `UseSunlightOctaveAttenuation` off (`nyx1`) both powers of *T* are 1.
    *N* is `clouds.forward_through`: exp(−(extinction × density + edge absorption) × `LocalAsymmetryEstimateUnitLength`), a mean over the body.
-3. The light is scatter × *D* × way × (sum of the octaves × lamp + *AO* × mean(*V*) × even light) × tint × `clouds.light_tint`. *T* and the even light, which the air scatters many times, are those at `clouds.light_radius`.
+3. The light is scatter × *D* × way × (sum of the octaves × `air.sun_color` × lamp + *AO* × mean(*V*) × even light) × tint × `clouds.light_tint`. *T* and the even light, which the air scatters many times, are those at `clouds.light_radius`.
 
 The shell is around the air, so its light has the air in front of the clouds in it. The images `cloud_air_*` are made and read as those of the [air](#air), with the
-ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T* and the even light there. The clouds give shadow: a ray to the sun is
+ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T*, without `air.sun_color`, and the even light there, with it. The clouds give shadow: a ray to the sun is
 dimmed by exp(−the largest extinction × *D* × its way), the same in each colour and with no *G*, as in the shadow map of the game (`PlanetVolumetricCloudsShadowGen`).
 
 **Limits**
@@ -3819,7 +3826,8 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   In the thickest clouds the flat layer is the cause: the same rule in a volume, with the even light of air with no clouds, gave 0.96, 0.97 and 1.03 for the light of the clouds.
 - **Hurston** next to a GPU frame, in the same way: in the thickest clouds 0.98, 1.01, 1.02; at 2 to 10 % 0.87, 0.91, 0.94; at 10 to 30 % 0.85, 0.88, 0.90; the whole lit disc 0.95, 0.99, 1.00.
 - **Crusader** next to a GPU frame: the bands are at the same places, but the lit disc has 0.91, 0.65 and 0.79 of the light of the game. So the package is too red and the green is much too dark, and the game has
-  more small detail. The cause is not known. It is not the extinction to the sun: with the mean of the three colours the numbers are 0.94, 0.66 and 0.80.
+  more small detail. These numbers are from before the package had `air.sun_color` (WOR-4880). With it they are about 0.89, 0.80 and 1.01 by calculation, not from a render. The cause of the
+  rest is not known. It is not the extinction to the sun: with the mean of the three colours the first numbers are 0.94, 0.66 and 0.80.
   An older screenshot has blue-green clouds. That is not their colour: the screen still had the display table and the exposure of deep space (WOR-4761).
 - `BetaEx` and `BetaExShadow` were read from GPU frames of three bodies (WOR-4761). `BetaEx` is `Beta` / 0.9 for each colour: 0.333, 1 and 1 on `stanton2`, 0.667, 0.778 and 0.889 on `stanton1`.
   `BetaExShadow` is the largest of the three: 1 and 0.889. On `stanton4` all are 0.556. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
@@ -4129,7 +4137,6 @@ The air, compared in WOR-4664 with the game's near view of microTech, same camer
   the mean, the mean error of its disc is 6.1 of 255, as before.
 - EEVEE has no such rays: its picture did not change.
 - Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
-  `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`),
   `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`) and `SunIntensityByAltitude` (`nyx1`).
 
 Check a package with `blender_addon/scripts/planet_package_check.py`: move the export root, then open

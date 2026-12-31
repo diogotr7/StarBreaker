@@ -13,6 +13,7 @@ fn atmosphere() -> Atmosphere {
         absorption: Absorption { layer_height: 6.0, layer_thickness: 8.0, beta: [0.002, 0.001, 0.0005] },
         shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8] },
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
+        solar_irradiance: false,
         clouds_in_air: false,
     }
 }
@@ -107,6 +108,7 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         absorption: Absorption { layer_height: 0.0, layer_thickness: 0.0, beta: [0.0; 3] },
         shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
+        solar_irradiance: false,
         clouds_in_air: false,
     };
     let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
@@ -184,4 +186,45 @@ fn clouds_in_the_air_do_not_change_the_light_of_the_sky_on_the_ground() {
     assert_eq!(clouded.sky_light(1.0, 0.5), clear.sky_light(1.0, 0.5));
     assert_eq!(clouded.cloud_light(1.0, 0.5), [clear.cloud_light(1.0, 0.5)[0], DVec3::ZERO]);
     assert!(clouded.eye(1.0, 0.95, true, 0.3, 0.2).rayleigh.cmplt(clear.eye(1.0, 0.95, true, 0.3, 0.2).rayleigh).all());
+}
+
+/// `UseSolarIrradiance` gives each light that comes from the sun its colour, and not the light of the night.
+#[test]
+fn the_sunlight_in_the_air_can_have_the_colour_of_the_sun() {
+    let of = |solar_irradiance: bool, night: f32| {
+        let mut atmosphere = Atmosphere { solar_irradiance, ..atmosphere() };
+        atmosphere.night_sky.brightness = night;
+        Air::new(&atmosphere, RADIUS).unwrap()
+    };
+    let part = ale::volume_clouds(volume_clouds()).unwrap().unwrap();
+    let layer = CloudedLayer::new([part.general.bottom, part.general.top], &part.scattering, &part.in_air, RADIUS).unwrap();
+    let lights = |air: &Air, sun_height: f64| {
+        let Eye { rayleigh, mie } = air.eye(1.0, 0.95, true, sun_height, 0.2);
+        let inside = [LightInside::Rayleigh, LightInside::Mie, LightInside::Many].map(|light| air.light_inside(light, 1.01, sun_height));
+        let clouded = air.many_under_clouds(&layer, 1.01, sun_height);
+        let outside = [air.sun_light(1.0, sun_height), air.sky_light(1.0, sun_height), rayleigh, mie, air.cloud_light(1.01, sun_height)[1], clouded];
+        outside.into_iter().chain(inside).collect::<Vec<_>>()
+    };
+    let assert_same = |got: Vec<DVec3>, wanted: Vec<DVec3>| {
+        for (index, (got, wanted)) in got.into_iter().zip(wanted).enumerate() {
+            assert!(got.abs_diff_eq(wanted, 1e-12), "light {index}: {got}, not {wanted}");
+        }
+    };
+
+    // `SolarIrradiance` in a GPU frame of `stanton2`.
+    let color = DVec3::new(0.98267, 1.2336, 1.27465);
+    let [white, colored] = [false, true].map(|switch| of(switch, 0.0));
+    assert_eq!(white.sun_color, DVec3::ONE);
+    assert!(colored.sun_color.abs_diff_eq(color, 1e-5), "{}", colored.sun_color);
+    let by_day = lights(&white, 0.5);
+    assert!(by_day.iter().all(|light| light.cmpgt(DVec3::ZERO).all()), "{by_day:?}");
+    assert_same(lights(&colored, 0.5), by_day.into_iter().map(|light| light * colored.sun_color).collect());
+
+    // With the sun on the other side of the body only the night light is left.
+    let [white, colored] = [false, true].map(|switch| of(switch, 0.01));
+    let at_night = lights(&white, -1.0);
+    assert!(at_night[1].cmpgt(DVec3::ZERO).all(), "{at_night:?}");
+    assert_same(lights(&colored, -1.0), at_night);
+    // The clouds need the part that the air lets through as it is.
+    assert_eq!(colored.cloud_light(1.01, 0.5)[0], white.cloud_light(1.01, 0.5)[0]);
 }
