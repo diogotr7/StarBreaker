@@ -109,7 +109,7 @@ impl Body<'_, '_> {
         frame
     }
 
-    /// The size of one pixel at the depth of the point.
+    /// The size of one pixel at the depth of the point, in Blender units: `Frame::units` takes these to the mesh.
     fn pixel_size(&mut self, axis: usize) -> SocketRef {
         let depth = self.shared_output(CAMERA, "View Z Depth");
         // Camera type PERSP 0, ORTHO 1. Simple expressions, so they run with scripts off.

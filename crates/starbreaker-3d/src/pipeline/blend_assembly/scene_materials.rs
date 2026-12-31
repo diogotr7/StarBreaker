@@ -261,7 +261,8 @@ impl SceneMaterials {
     /// Build the material of each slot that the exporter can finish, in the paint that the ship
     /// has in the export.
     pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> Self {
-        let mut made = Self::default();
+        let library = package.files.object_air.map_or_else(Library::default, |scene| Library::with_meters_per_unit(scene.meters_per_unit));
+        let mut made = Self { library, ..Self::default() };
         made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), None, instances);
         made.log_planned(0);
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());

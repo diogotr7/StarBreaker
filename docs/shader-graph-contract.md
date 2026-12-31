@@ -128,7 +128,7 @@ makes it from Blender's data.
 |---|---|---|
 | `uv`, `uv2` | vector | First and second texture coordinate. V goes down. The third component is 0. |
 | `tangent`, `bitangent`, `normal` | vector | The tangent frame. |
-| `position` | vector | The position of the point from the camera. |
+| `position` | vector | The position of the point from the camera, in world axes and in metres. |
 | `color` | vector | The first three channels of the vertex colour, as stored (no colour space conversion). |
 | `color_alpha` | float | The fourth channel of the vertex colour. |
 | `front_facing` | float | 1 on a front face, 0 on a back face. |
@@ -550,7 +550,8 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
   White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
   vector from camera to world, of (1, 0, 0)), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
-  the decode of a `signed` texture. An image is loaded with the alpha mode
+  the decode of a `signed` texture, and to turn a length from the camera into
+  metres in a scene with another unit (the objects of a planet). An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
   the translated materials only. The hand-made builders set other alpha modes,

@@ -237,7 +237,7 @@ pub struct ExportOptions {
     /// outfit form of a character package (WOR-1984).
     #[serde(skip)]
     pub reuse_existing_sidecars: bool,
-    /// Decomposed exports of the models of a planet: the air that their materials have in front of them.
+    /// Decomposed exports of the models of a planet: the air that their materials have in front of them, and the unit of its scene.
     #[serde(skip)]
     pub object_air: Option<ObjectAir>,
 }
@@ -248,6 +248,8 @@ pub struct ObjectAir {
     /// Export-root-relative path of the image of `air`, which has no path itself.
     pub image: String,
     pub air: starbreaker_nodes::AirInside<'static>,
+    /// Metres in one Blender unit of the scene that places the objects. Their own file is in metres.
+    pub meters_per_unit: f64,
 }
 
 impl Default for ExportOptions {

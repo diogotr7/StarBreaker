@@ -125,8 +125,8 @@ fn the_models_of_a_planet_are_behind_its_air() {
     let write = |air: Option<&ObjectAir>| write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot("bark", 1), slot("leaf", 2)])]);
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
-    let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air })));
-    assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air })), "the file is the same each time");
+    let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })));
+    assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })), "the file is the same each time");
 
     let [plain, hazy] = [&plain, &hazy].map(|bytes| BlendFile::parse(bytes).unwrap());
     let names = |file: &BlendFile, code: &[u8; 2]| file.ids(code).map(|block| block.id_name().to_owned()).collect::<Vec<_>>();
@@ -150,7 +150,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
 fn grass_is_not_dimmed_by_the_angle_of_its_face() {
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
-    let air = ObjectAir { image: "Data/x/inside.exr".into(), air };
+    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 };
     let mut grass: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
     grass["outputs"]["grass"] = serde_json::json!(1.0);
     for (graph, correction) in [(GRAPH, None), (&*grass.to_string(), Some(0))] {
@@ -158,6 +158,25 @@ fn grass_is_not_dimmed_by_the_angle_of_its_face() {
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(Some(&air)), &[instance(vec![slot("blade", 1)])]);
         assert_eq!(["use_bump_map_correction", "emission_sampling"].map(|name| number(&bytes, name)), [correction, Some(0)]);
     }
+}
+
+/// A material that reads its distance from the camera gets it in metres: the scene of the planet has another unit.
+#[test]
+fn the_models_of_a_planet_know_the_unit_of_its_scene() {
+    let mut graph: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
+    graph["inputs"].as_array_mut().unwrap().push(serde_json::json!({"name": "view_distance", "class": "view", "type": "float"}));
+    graph["ops"].as_array_mut().unwrap().push(serde_json::json!({"id": "fade", "op": "mul", "args": [{"input": "view_distance"}, 0.1]}));
+    graph["outputs"]["smoothness"] = serde_json::json!({"op": "fade"});
+    let files = package_files(&graph.to_string(), vec![record("leaf", 1)]);
+    let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let conversions = |meters_per_unit: f64| {
+        let scene = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit };
+        let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(Some(&scene)), &[instance(vec![slot("leaf", 1)])]);
+        let (file, label) = (BlendFile::parse(&bytes).unwrap(), layout("bNode").offset("label"));
+        file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_BNODE && block.data[label..].starts_with(b"Metres\0")).count()
+    };
+    assert_eq!([conversions(1.0), conversions(1000.0)], [0, 1]);
 }
 
 /// Each point has the values that the materials read, by name. Two models with the same objects link them one time.
