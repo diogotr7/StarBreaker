@@ -1,6 +1,9 @@
 //! The nodes of a body against values that were worked out by hand. `Reader` does what Cycles does
 //! with these few nodes.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use starbreaker_blend::node_tree::SocketValue;
 
 use super::*;
@@ -54,11 +57,22 @@ pub(crate) struct Reader<'a> {
     pub(crate) height: f64,
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
+    /// The way from the camera, and if the ray comes from there.
+    pub(crate) view_distance: f64,
+    pub(crate) is_camera_ray: bool,
+    /// The groups of the tree, and for the tree of a group the values of its inputs.
+    pub(crate) library: Option<&'a Library>,
+    pub(crate) group_inputs: Vec<[f64; 3]>,
+    /// The outputs that were worked out: a step of a sum is read many times.
+    pub(crate) known: RefCell<HashMap<SocketRef, [f64; 3]>>,
 }
 
 impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
-        Self { tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], height: f64::NAN, pictures }
+        Self {
+            tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], height: f64::NAN, pictures,
+            view_distance: f64::NAN, is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
+        }
     }
 
     pub(crate) fn node(&self, label: &str) -> usize {
@@ -74,7 +88,26 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn output(&self, (node, output): SocketRef) -> [f64; 3] {
+    pub(crate) fn output(&self, socket: SocketRef) -> [f64; 3] {
+        let known = self.known.borrow().get(&socket).copied();
+        known.unwrap_or_else(|| {
+            let value = self.work_out(socket);
+            self.known.borrow_mut().insert(socket, value);
+            value
+        })
+    }
+
+    /// All outputs of a group node.
+    fn work_out_group(&self, node: usize) -> Vec<[f64; 3]> {
+        let data = self.tree.node_ref(node);
+        let group = self.library.expect("the library of the group").groups.iter().find(|group| group.ptr() == data.id_ptr).unwrap();
+        let group_inputs = (0..data.inputs().len()).map(|index| self.input(node, index)).collect();
+        let inner = Reader { tree: &group.tree, group_inputs, known: RefCell::default(), ..*self };
+        let end = group.tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+        (0..data.outputs().len()).map(|index| inner.input(end, index)).collect()
+    }
+
+    fn work_out(&self, (node, output): SocketRef) -> [f64; 3] {
         let data = self.tree.node_ref(node);
         let is = |operation: &str| has_setting(data, "operation", operation);
         let [a, b, c] = [0, 1, 2].map(|index| move || self.input(node, index));
@@ -107,8 +140,21 @@ impl<'a> Reader<'a> {
                 }
             }
             "ShaderNodeLightPath" => {
-                assert_eq!(data.outputs().nth(output).unwrap().name, "Is Shadow Ray");
-                [f64::from(self.is_shadow_ray); 3]
+                match &*data.outputs().nth(output).unwrap().name {
+                    "Is Shadow Ray" => [f64::from(self.is_shadow_ray); 3],
+                    "Is Camera Ray" => [f64::from(self.is_camera_ray); 3],
+                    name => panic!("{name}"),
+                }
+            }
+            "ShaderNodeCameraData" => {
+                assert_eq!(data.outputs().nth(output).unwrap().name, "View Distance");
+                [self.view_distance; 3]
+            }
+            "NodeGroupInput" => self.group_inputs[output],
+            "ShaderNodeGroup" => {
+                let values = self.work_out_group(node);
+                values.iter().enumerate().for_each(|(index, value)| _ = self.known.borrow_mut().insert((node, index), *value));
+                values[output]
             }
             "ShaderNodeVectorTransform" => {
                 assert!(has_setting(data, "vector_type", "VECTOR") && has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
@@ -137,6 +183,7 @@ impl<'a> Reader<'a> {
                 a().map(|v| v * factor)
             }
             "ShaderNodeMath" => {
+                // One operand: the second socket is there, and Blender does not read it.
                 let (a, b) = (a()[0], b()[0]);
                 [match () {
                     () if is("MULTIPLY") => a * b,
@@ -148,6 +195,7 @@ impl<'a> Reader<'a> {
                     () if is("DIVIDE") => if b == 0.0 { 0.0 } else { a / b },
                     () if is("SQRT") => a.max(0.0).sqrt(),
                     () if is("POWER") => a.powf(b),
+                    () if is("EXPONENT") => a.exp(),
                     () if is("FLOOR") => a.floor(),
                     () if is("ROUND") => (a + 0.5).floor(),
                     () if is("ABSOLUTE") => a.abs(),
@@ -180,7 +228,7 @@ fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
 /// The addresses of the shell of the air, and of the body that an area belongs to.
 const SHELL: u64 = 0xA1;
 const BODY: u64 = 0xC1;
-pub(crate) const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI], sun_axes: [0xB1, 0xB2, 0xB3] };
+pub(crate) const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI], sun_axes: [0xB1, 0xB2, 0xB3], inside: None };
 
 fn body() -> (Library, NodeTree) {
     let mut library = Library::default();

@@ -3542,6 +3542,7 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
 | `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
+| `Data/<container>.air_inside.exr` | The package of an area only. The light at each height of the air, for a camera inside it, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map, see [Clouds](#clouds). |
 | `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
 | `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
@@ -3583,6 +3584,7 @@ rest. All lengths are in metres.
 | `air.top_radius` | Radius of the top of the air. |
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
+| `air.inside` | The package of an area only: the image for a camera inside the air. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them with no drift, and `drift` is 0. |
@@ -3703,7 +3705,7 @@ EEVEE.
 - The object `<body> Air` is a sphere with the radius `air.top_radius`. It is a child of the body, so it moves and
   scales with it. A Copy Rotation constraint turns its +Z to the sun lamp: turn the lamp, and the air follows.
 - Its material adds the light of the air to the picture behind it, and takes away what the air does not let through.
-  It shows only its outer side and gives no shadow.
+  It gives no shadow. In the package of a whole body it shows only its outer side.
 - The material of the body has the colour of the sun after its way through the air, and gives back the light of the
   sky as emission.
 
@@ -3721,12 +3723,25 @@ Cornette and Shanks, times colour and strength of the lamp. `light` is 128 × 48
 through for each line of sight, the sun on the ground and the light of the sky on the ground for each height of the
 sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact place of each texel.
 
+**From inside the air** (the package of an area, WOR-4767). A camera inside can see a point at any distance, so there is no finished
+sum to read. The nodes do the same sum themselves, in 12 steps from the camera to the point, with no noise. The group `SB Air In Front`
+gives the light of that air and what it lets through. The inner side of `<body> Air` shows the sky with it. The materials of `<body>` and `<body> Area` show the haze
+with it: they add the light, and take away what the air does not let through. A camera outside the air sees what the package of a whole body
+shows. Only what the camera sees directly has this air: a reflection has none, and it does not light the ground, which has the light of the sky already.
+
+`air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
+and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
+`crates/starbreaker-nodes/src/planet_air_inside.rs` has the exact place of each texel.
+
 **Limits**
 
-- The camera must be outside the air. From the inside the shell shows nothing.
+- In the package of a whole body the camera must be outside the air. From the inside the shell shows nothing.
 - The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`). Change
   them there too when you change the lamp.
-- An object between the shell and the ground gets the full air of the line of sight behind it.
+- In the package of a whole body, light rays that leave the ground in Cycles meet the shell and see its glow, so the ground gets a part of the light of the
+  sky two times. On microTech the picture is 2 to 4 % too bright from orbit. The package of an area does not have this error.
+- An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
+  own material needs the group `SB Air In Front`.
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
   too bright or too dark: it reads a smaller copy of the images there.
 
@@ -3846,6 +3861,7 @@ The images in `Data/` are the same files. The colours of the ground are in the m
 - The origin is the ground at the centre of the area, or the sea where the ground is under it. +X is east, +Y north and +Z up. One unit is 1000 m as in each planet package.
 - `<body> Area` is the ground: the square, and rings around it. `<body>` is the smooth rest of the sphere, with its centre far under the origin. The
   two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
+  This package always has the three empties `<body> Sun X`, `Y` and `Z`: the haze over the ground finds the way to the sun with them.
 - Each ring has steps two times as wide as the ring inside it. Where two rings meet, the wide faces are cut so that they use all the points of the fine side.
 - The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. The ground gives back the light of the sky, and without the setting
   Cycles takes each face for a lamp: 10.6 GB of memory and 21 s for a render, in place of 3.1 GB and 7 s (6.2 million points).
@@ -3889,8 +3905,8 @@ file, with no `day_turn`.
 
 **Limits**
 
-- The shells of the air and the clouds show only their outer side. So a camera inside the air sees no haze, no blue sky and no clouds: from near the ground the sky is
-  black with stars. The light on the ground does not change: it has the sun after its way through the air and the light of the sky.
+- The shell of the clouds shows only its outer side. So a camera inside the air sees the haze and the sky, but no clouds.
+- Near a pole a turn around the axis does not make it day: the sun can stay low or under the horizon there.
 - `planet_package_check.py` checks the packages of whole bodies only.
 
 **Compared with the game** (WOR-4737). Two areas 10 km wide with a point each 5 m: Daymar at -5.18, -5.67 and microTech at 36.21, -146.98. Method: a Cycles render with the camera and
