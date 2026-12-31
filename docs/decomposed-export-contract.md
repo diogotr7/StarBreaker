@@ -3870,11 +3870,19 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   tint by it, so two plants of a model can have different colours. `starbreaker_season_offset` (127 / 255) and
   `starbreaker_health` (1 for the ground cover, 0 for all other objects) move the season of a plant and mix in the colours of a
   dying one, as the game writes them on microTech (WOR-4833).
-- On a body of tech `V5` a point has other values, because the game places its objects by another rule: `starbreaker_health`
-  (0 to 1, 1 is healthy; a rock has none and gets 0), `starbreaker_place_season` (how far the season of the place is from that of the
-  calendar, in years), `starbreaker_ground_height` (the height of the ground at the point, in metres over the radius of the
-  body) and `starbreaker_up_direction` as above (WOR-4896). The colours of the ground are not there yet.
+- On a body of tech `V5` a point has the same names, but the game makes the values by another rule (WOR-4877), and there are two more:
+  - `starbreaker_bedrock_color` is the tint of the point: a mix of the soil and the rock colour of the global maps, by the kind of rock
+    and the random number of the point. Only a point that spawned a rock has one, and then its plants have it too. Else it is white.
+    `starbreaker_ground_color_srgb` is the same tint. `starbreaker_ground_color` is the colour of the soil at the object. Both gloss
+    values are 0.5.
+  - The cover is that of the image that the ground has at the point. An object that bends to the ground has the cover of bare rock.
+  - `starbreaker_object_number` is from 0 to 255 and not a whole number: 255 times a random part from the place of the object.
+  - `starbreaker_health` is from 0 to 1, 1 is healthy. A rock has none and gets 0 (WOR-4896).
+  - `starbreaker_place_season` is how far the season of the place is from that of the calendar, in years. `starbreaker_season_offset`
+    is that number plus 0.5, the form that the material of a plant reads.
+  - `starbreaker_ground_height` is the height of the ground at the point, in metres over the radius of the body.
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
+  An object far from the camera gets a simpler model, see [Simpler models far away](#simpler-models-far-away).
 - What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
   one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is
   that of the textures of the cover. A model whose materials take no cover is one model everywhere.
@@ -3885,6 +3893,35 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   `Is Viewport`.
 - Such a scene has 32 see-through surfaces on one ray in Cycles (`transparent_max_bounces`): with the 8 of a new scene thick
   grass is black. A scene with no placed object keeps 1024.
+
+#### Simpler models far away
+
+The game has up to 5 simpler models for a model (`<model>_lod1.cgf` and on) and shows one of them from a distance on. The package has them all, and
+the modifier picks one for each object while Blender runs (WOR-4924). It reads the active camera of the scene, so the models follow a camera that
+moves, turns its lens or has an animation. The points have no distance in them. The choice is the same in the viewport and in the render.
+
+- **Switch.** The input `Simpler Models Far Away` of the modifier is on in a new package. Off: each object shows its full model at every distance. Each of
+  the kinds has its own modifier, so its own switch.
+- **Rule** (WOR-4923). Level n starts at `from[n] × size × zoom` metres, with zoom = 1 / tan(half of the vertical angle of view). An object has the last level
+  that has started. `from[n]` = the number of the game's file (chunk `LODDistance` of the full model) × the ratio of the preset
+  (`nLodRatio`, tech `V5`: `LODRatio`) / 100 × `w_Scattering_LODRatioScale` (tech `V5` only) × 1080 / (2 × `e_LodFaceAreaTargetSize`). The two settings are those of
+  the highest quality in the files `sys_spec_*.cfg` of the game. The 1080 is the height of the picture that the game counts with, not that of the render.
+- **Distance.** From the camera to the nearest point of a box for `V4` rocks and trees (the box around the turned model, in the axes of the body), to the
+  place of the object for `V4` ground cover, and to the sphere around the box of the model for all objects of tech `V5`.
+- The change is sudden. The game blends the two models for a moment.
+- A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
+- `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
+  have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
+- The table is the mesh of the object `<body> Model Levels`, which is not in the scene. It has one point for each full model, in the order of the numbers:
+
+| Attribute | Meaning |
+| --- | --- |
+| `starbreaker_first_level` | The number of the first simpler model. The next ones follow it. |
+| `starbreaker_level_1_from` to `starbreaker_level_5_from` | `from[n]` in the unit of the points (metres). Infinity: there is no such level. |
+| `starbreaker_box_center`, `starbreaker_box_half` | The box of the model in its own axes. Half of 0: the distance is to a point. |
+| `starbreaker_radius` | The radius of the sphere, for size 1. 0: no sphere. |
+
+A package from before has no table and no switch, and opens as before.
 
 ### Sun, world and camera
 
@@ -4013,14 +4050,15 @@ Without it, the package is the one of the chapter above. A body whose ground or 
 
 - `rocks` also has the kind that is no rock and does not grow: icebergs, piles of snow and junk. They are an object of their own in the scene.
 - Each object stands where the game has it, with its size and turn. There is no random scatter and no setting for the density.
-- The game stops drawing small plants and stones far from the camera. The package keeps them at every distance.
+- The game stops drawing small plants and stones far from the camera. The package keeps them at every distance, far away as
+  the simplest model that the game has for them ([Simpler models far away](#simpler-models-far-away)).
 - `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
   is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
 - **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says how
   many objects there are, the largest width that fits, and the largest ground cover that fits in the area as it is. It never leaves out a part of the objects.
   `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
 
-**Package.** The models are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
+**Package.** The models and their simpler levels are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
 each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
 and the object has the turn from the axes of the body to `area.axes`.
 
@@ -4047,7 +4085,7 @@ haze. A copy of a model that you place by hand has none either.
 | `kinds` | The number of objects for each chosen kind: `Rocks`, `Trees`, `Plants`, `Other Objects`. The object in the scene is `<body> <kind>`, and a kind with 0 has none. |
 | `ground_cover_width` | Width of the square with ground cover, in metres. `null`: there is no ground cover. |
 | `models_file` | The `.blend` with the models, from the export root. `null`: no object stands in the area. |
-| `models` | For each model, in the order of the numbers `starbreaker_model`: `geometry` and `material` as the game's preset has them, `cover` (the material that lies on it) and `objects`, how many show it. |
+| `models` | For each model, in the order of the numbers `starbreaker_model`: `geometry` and `material` as the game's preset has them, `cover` (the material that lies on it), `objects`, how many show it, and `levels`: its simpler models, each with `geometry` and `from`, where it starts in metres for size 1 and zoom 1. |
 
 **Not in the package**
 

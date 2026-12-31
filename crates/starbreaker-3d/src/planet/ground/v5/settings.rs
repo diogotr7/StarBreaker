@@ -32,6 +32,8 @@ const NOISE_SLOT: &str = "TexSlot17";
 pub const MIDDLE_LAYERS: usize = 8;
 /// Ground images of a set, from the least rock to the most.
 pub const VARIANTS: usize = 5;
+/// Ground images of a rock set: the [`VARIANTS`] with loose rock, then two of rock that shows (`iGeologySurfaceVariations`).
+pub const ROCK_VARIANTS: usize = VARIANTS + 2;
 
 /// The numbers and images of the ground of a tech v5 body.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,8 +50,8 @@ pub struct GroundV5Settings {
     /// `uniqueGeologySetGUIDs`: the place in `rock_sets` of each kind of rock.
     pub rocks: Vec<usize>,
     pub rock_sets: Vec<RockSet>,
-    /// The body names images for snow. Without them the game has none.
-    pub has_snow: bool,
+    /// The surface group of the first image of snow. Without such images the game has no snow.
+    pub snow_group: Option<String>,
     pub maps: GlobalMaps,
     pub colors: ColorSettings,
 }
@@ -108,6 +110,8 @@ pub struct SoilSet {
     pub middle: [MiddleLayer; MIDDLE_LAYERS],
     /// `fScreeContentPerLayer`: the part of rock in each ground image.
     pub rock_content: [f32; VARIANTS],
+    /// The surface group of each ground image: what lies on the objects there.
+    pub surface_groups: [String; VARIANTS],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -129,6 +133,8 @@ pub struct RockSet {
     pub rock_content: [f32; VARIANTS],
     pub gradient_middle: f32,
     pub gradient_range: f32,
+    /// The surface group of each ground image: those with loose rock, then those of rock that shows.
+    pub surface_groups: [String; ROCK_VARIANTS],
     /// The image on the sides of the rock and the one on its top.
     pub images: [RockImage; 2],
 }
@@ -191,7 +197,7 @@ struct General {
     #[serde(rename = "uniqueGeologySetGUIDs")]
     rocks: Vec<String>,
     #[serde(rename = "snowTextures")]
-    snow: Vec<serde::de::IgnoredAny>,
+    snow: Vec<GroundImage>,
 }
 
 #[derive(Deserialize)]
@@ -214,8 +220,17 @@ struct Image {
     name: String,
 }
 
+/// An image of the ground from close by.
+#[derive(Deserialize)]
+struct GroundImage {
+    #[serde(rename = "surfaceGroupName")]
+    surface_group: String,
+}
+
 #[derive(Deserialize)]
 struct SoilSetFile {
+    #[serde(rename = "groundLayers")]
+    ground: [GroundImage; VARIANTS],
     #[serde(rename = "mediumLayers")]
     middle: [Image; MIDDLE_LAYERS],
     #[serde(rename = "mediumLayerWeights")]
@@ -228,6 +243,8 @@ struct SoilSetFile {
 
 #[derive(Deserialize)]
 struct RockSetFile {
+    #[serde(rename = "groundLayers")]
+    ground: [GroundImage; ROCK_VARIANTS],
     #[serde(rename = "biplanarLayers")]
     images: [Image; 2],
     #[serde(rename = "fGeologyAggregateBleed")]
@@ -292,7 +309,7 @@ impl GroundV5Settings {
             soil_sets,
             rocks,
             rock_sets,
-            has_snow: !general.snow.is_empty(),
+            snow_group: general.snow.first().map(|image| image.surface_group.clone()),
             maps: GlobalMaps {
                 types: map(TYPES_SLOT)?,
                 soil_amount: map(SOIL_AMOUNT_SLOT)?,
@@ -305,6 +322,10 @@ impl GroundV5Settings {
             colors: ColorSettings::of(&material, surface)?,
         })
     }
+}
+
+fn groups<const N: usize>(images: &[GroundImage; N]) -> [String; N] {
+    images.each_ref().map(|image| image.surface_group.clone())
 }
 
 /// The place of `guid` in `known`. A new one goes to the end.
@@ -323,7 +344,7 @@ impl SoilSetFile {
                 Ok(MiddleLayer { weight: self.weights[index], height_scale: self.height_scales[index], height: image("_displ")?, data: image("_data")? })
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        Ok(SoilSet { middle: middle.try_into().expect("a layer for each name"), rock_content: self.rock_content })
+        Ok(SoilSet { middle: middle.try_into().expect("a layer for each name"), rock_content: self.rock_content, surface_groups: groups(&self.ground) })
     }
 }
 
@@ -341,6 +362,7 @@ impl RockSetFile {
             rock_content: self.rock_content,
             gradient_middle: self.gradient_middle,
             gradient_range: self.gradient_range,
+            surface_groups: groups(&self.ground),
             images: [image(&side.name)?, image(&top.name)?],
         })
     }

@@ -82,6 +82,7 @@ pub use light_catalogue::{EntityLight, LightCatalogue, entity_light_catalogue};
 pub(crate) use light_catalogue::collect_entity_lights;
 mod model_library;
 pub use model_library::{ModelLibrary, export_models};
+pub(crate) use model_library::model_materials;
 pub(crate) mod animation_sources;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;

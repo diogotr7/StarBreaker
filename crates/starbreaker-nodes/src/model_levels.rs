@@ -181,3 +181,36 @@ pub(crate) fn shown_model(builder: &mut Builder, table: u64, is_on: SocketRef, p
     }
     (shown, 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use starbreaker_blend::dna::layout;
+    use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, BlendFile};
+    use starbreaker_blend::BLEND_MAGIC;
+
+    /// What the nodes do with the table is checked in Blender: `starbreaker-3d/tests/data/placed_objects_roundtrip.py`.
+    #[test]
+    fn a_level_that_a_model_does_not_have_never_starts() {
+        let models = [
+            ModelLevels { first: 9, from: vec![10.0, 20.0], center: [1.0, 2.0, 3.0], half: [4.0, 5.0, 6.0], radius: 0.5 },
+            ModelLevels::default(),
+        ];
+        let mut out = BLEND_MAGIC.to_vec();
+        write_model_levels(&mut PtrAlloc::new(0x1000), &mut out, 0x99, "levels", &models);
+        let file = BlendFile::parse(&out).unwrap();
+        let mesh = file.ids(b"ME").next().unwrap();
+        let heads = file.block(ptr_at(mesh.data, layout("Mesh").offset("attribute_storage.dna_attributes"))).unwrap();
+        let data = |ptr: u64| file.block(ptr).unwrap().data;
+        let of = |wanted: &str| {
+            let head = heads.data.chunks(layout("Attribute").size).find(|head| cstr(data(ptr_at(head, 0)), 0, 64.min(data(ptr_at(head, 0)).len())) == wanted);
+            data(ptr_at(data(ptr_at(head.unwrap(), 16)), 0))
+        };
+        let floats = |name: &str| of(name).chunks(4).map(|value| f32_at(value, 0)).collect::<Vec<_>>();
+        let never = f32::INFINITY;
+        assert_eq!([0, 4].map(|at| i32_at(of(FIRST), at)), [9, 0]);
+        assert_eq!(FROM.map(floats), [[10.0, never], [20.0, never], [never; 2], [never; 2], [never; 2]]);
+        assert_eq!([floats(CENTER), floats(HALF)], [[1.0, 2.0, 3.0, 0.0, 0.0, 0.0], [4.0, 5.0, 6.0, 0.0, 0.0, 0.0]]);
+        assert_eq!(floats(RADIUS), [0.5, 0.0]);
+    }
+}

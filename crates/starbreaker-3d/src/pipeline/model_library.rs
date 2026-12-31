@@ -24,7 +24,7 @@ use super::{
 };
 use crate::Error;
 use crate::decomposed::package_scene_path;
-use crate::mtl::SubMaterial;
+use crate::mtl::{MtlFile, SubMaterial};
 use crate::planet::{DetailRule, ObjectModel};
 use crate::shader_graph::takes_cover;
 use crate::types::{InteriorPlacement, PlacementIdentity};
@@ -49,9 +49,7 @@ pub fn export_models(
     check_socpak_decomposed_options(opts)?;
     ensure_supported_export_options(opts)?;
     let (models, numbers) = distinct(models, |model| {
-        let path = datacore_path_to_p4k(&model.geometry);
-        let file = crate::socpak::read_geometry_file(p4k, &path);
-        let materials = resolve_material(p4k, model.material.as_deref().unwrap_or_default(), &path, file.as_deref());
+        let materials = model_materials(p4k, model);
         if materials.is_none() {
             log::warn!("the material of {} is not in the game data", model.geometry);
         }
@@ -65,6 +63,13 @@ pub fn export_models(
     let objects = objects_of(&file.bytes, &models)?;
     let models = numbers.into_iter().map(|number| objects[number].clone()).collect();
     Ok((export, ModelLibrary { blend, models }))
+}
+
+/// The materials of `model`. `None`: they are not in the game data.
+pub(crate) fn model_materials(p4k: &MappedP4k, model: &ObjectModel) -> Option<MtlFile> {
+    let path = datacore_path_to_p4k(&model.geometry);
+    let file = crate::socpak::read_geometry_file(p4k, &path);
+    resolve_material(p4k, model.material.as_deref().unwrap_or_default(), &path, file.as_deref())
 }
 
 /// Each model one time, with no cover if it does not show one and with no [`DetailRule`], and the number of each of `models` in that list.

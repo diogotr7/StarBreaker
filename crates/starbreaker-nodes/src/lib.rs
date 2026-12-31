@@ -17,6 +17,7 @@
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
 //! - [`write_points`], [`placed_objects_group`]: many placed objects as the points of one mesh, and the modifier that puts a model on each.
+//! - [`write_model_levels`]: the simpler models that this modifier shows for the objects far from the camera ([`model_levels`]).
 //! - [`zones_group`]: the modifier that takes the covered zones out of a character's body or garment.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.

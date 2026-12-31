@@ -186,11 +186,11 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
     assert!(write(&placed).unwrap_err().to_string().contains("[3, 4]"));
 }
 
-/// An object of a body of planet tech V5 has other values, and none of those of the older one.
+/// An object of a body of planet tech V5 brings its own look. It has the values of the older one, and two more.
 #[test]
-fn a_point_on_a_v5_body_has_its_health_season_and_ground() {
+fn a_point_on_a_v5_body_has_its_tint_health_season_and_ground() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()]] };
-    let of = |x: f64, health| PlacedObject { values: ObjectValues::V5 { health, season: -0.3, ground_height: 1700.5 }, ..object(ObjectKind::Rock, 0, x) };
+    let of = |x: f64, health| PlacedObject { values: ObjectValues::V5 { health, season: -0.3, ground_height: 1700.5, number: 63.75, look: SNOW }, ..object(ObjectKind::Rock, 0, x) };
     let mut placed = PlacedObjects { models: vec![model("stone.cgf")], objects: vec![of(0.0, None), of(1.0, Some(0.8))], soils: HashMap::new() };
     let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, levels: &[ModelLevels::default()], origin: DVec3::Z * 5000.0, place: Place::default() })).write();
     let bytes = write(&placed).unwrap();
@@ -199,7 +199,14 @@ fn a_point_on_a_v5_body_has_its_health_season_and_ground() {
     assert_near(&values, "starbreaker_place_season", &[-0.3, -0.3]);
     assert_near(&values, "starbreaker_ground_height", &[1700.5, 1700.5]);
     assert_near(&values, "starbreaker_up_direction", &[0.0, 0.0, 1.0, 0.0002, 0.0, 1.0]);
-    assert!(!values.contains_key("starbreaker_object_number") && !values.contains_key("starbreaker_ground_color"), "{:?}", values.keys());
+    // The shader adds the season itself, and this offset less a half.
+    assert_near(&values, "starbreaker_season_offset", &[0.2, 0.2]);
+    assert_near(&values, "starbreaker_object_number", &[63.75, 63.75]);
+    assert_near(&values, "starbreaker_ground_color", &[0.5, 0.25, 0.0, 0.5, 0.25, 0.0]);
+    assert_near(&values, "starbreaker_bedrock_color", &[0.1, 0.2, 0.3, 0.1, 0.2, 0.3]);
+    // `Illum` takes the tint, not the soil.
+    assert_near(&values, "starbreaker_ground_color_srgb", &[0.3492, 0.4845, 0.5838, 0.3492, 0.4845, 0.5838]);
+    assert_near(&values, "starbreaker_cover_color", &[0.6, 0.7, 0.8, 0.6, 0.7, 0.8]);
 
     placed.objects.push(object(ObjectKind::Tree, 0, 2.0));
     placed.soils = [(CLIMATE, SNOW)].into();
