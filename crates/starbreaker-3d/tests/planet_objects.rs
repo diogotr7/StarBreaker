@@ -15,6 +15,7 @@ use starbreaker_p4k::MappedP4k;
 
 const TREES_AND_ROCKS: &str = include_str!("fixtures/planet_objects_microtech_forest.tsv");
 const GROUND_COVER: &str = include_str!("fixtures/planet_ground_cover_microtech_forest.tsv");
+const GROUND_COVER_ON_SNOW: &str = include_str!("fixtures/planet_ground_cover_microtech_snow.tsv");
 const CLIMATE: &str = include_str!("fixtures/planet_object_climate_microtech.tsv");
 
 fn p4k() -> Option<MappedP4k> {
@@ -57,6 +58,12 @@ fn the_trees_and_rocks_of_a_forest_are_where_the_game_has_them() {
 #[test]
 fn the_ground_cover_of_a_forest_is_where_the_game_has_it() {
     compare(GROUND_COVER, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
+}
+
+/// Another frame, on a steep slope on another face of the cube. In many cells the bend of the ground is close to its limit.
+#[test]
+fn the_ground_cover_of_a_steep_slope_is_where_the_game_has_it() {
+    compare(GROUND_COVER_ON_SNOW, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
 }
 
 /// The climate of a rock is that of the point that spawned it, bit for bit. It decides the colours and the cover.
