@@ -17,7 +17,7 @@ use starbreaker_nodes::{
     write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
-use super::placed_objects::{PlacedScene, LEAF_DEPTH};
+use super::placed_objects::PlacedScene;
 use super::planet_clouds::{write_collection, CloudSun, PlanetClouds};
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
@@ -304,7 +304,7 @@ impl PlanetScene<'_> {
         let [collections, children, layers]: [Vec<u64>; 3] = std::array::from_fn(|_| groups.iter().map(|_| ptrs.alloc()).collect());
         let entries_of = |entries: &[u64]| -> Vec<(u64, u64)> { entries.iter().copied().zip(collections.iter().copied()).collect() };
         let ends = |list: &[u64]| [list.first(), list.last()].map(|end| end.copied().unwrap_or(0));
-        let cycles = allocate_cycles_scene_props(ptrs, &[if self.placed.is_some() { LEAF_DEPTH } else { TRANSPARENT_DEPTH }]);
+        let cycles = allocate_cycles_scene_props(ptrs, &[TRANSPARENT_DEPTH]);
         let entries: Vec<(u64, u64)> = objects.iter().map(|object| (ptrs.alloc(), *object)).collect();
         write_block(out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &build_file_global(STARTUP_UI_SCREEN_PTR, scene, view_layer));
         out.extend(startup_ui_through_camera(camera, units(self.clip_start), units(self.clip_end)));
