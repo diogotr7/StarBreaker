@@ -3534,7 +3534,7 @@ It is not a model of the ground: there is no relief, and no clouds or city light
 | `Packages/<body>/scene.json` | The numbers behind the scene, in metres. |
 | `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
 | `Data/<climate map>.exr` | Rock bodies. The climate map, 32-bit float, linear. Red and green are its two values. |
-| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
+| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the far colour table, 32-bit float, already linear. The name is from before WOR-4742, when they had the near table. |
 | `Data/<height map>.exr` | Bodies with a sea. The global height map, 32-bit float, linear, 0 to 1 in red. |
 | `Data/<container>.sea_snow.png` | Bodies with a frozen sea. How much of the ice is under snow, 8-bit grey, linear, 4096 × 2048, see [Sea](#sea). |
 | `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
@@ -3567,7 +3567,7 @@ rest. All lengths are in metres.
 | `surface.material`, `surface.shader` | The terrain material and its shader. |
 | `surface.specular`, `surface.smoothness` | Reflectance of that material (linear), and the smoothness of the far view, always 0. |
 | `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
-| `surface.near_colors` | Rock bodies only. The two table images, mip 0 first. |
+| `surface.near_colors` | Rock bodies only. The two images of the **far** colour table, mip 0 first. |
 | `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
 | `surface.sea` | Bodies with a sea only, see [Sea](#sea). |
 | `surface.sea.material`, `surface.sea.level` | The ocean material. The sea is where the height map is under `level`. |
@@ -3605,10 +3605,17 @@ rest. All lengths are in metres.
 The rule is that of the game's far view (shader `PlanetTerrain`), the same for tech 4 and 5:
 
 1. Read the climate map at (`u`, `v`), with linear filtering. The map repeats at its edges.
-2. Its red value is the column and its green value the row of the near colour table.
+2. Its red value is the column and its green value the row of the far colour table, see below.
 3. Read mip 0 and mip 1 of the table there, each with linear filtering, clamped at the edges. The mean of
    the two, in linear colour, is the albedo.
 4. The reflectance is `surface.specular`, the smoothness 0.
+
+The far colour table is not in the planet data: the game makes it, and so does the exporter (WOR-4742). It starts as
+the near table (`nearColorGlossLUT`). `objectPresetLUT` gives each entry an object preset, an `.opr` file. Where the
+`color` of that file has an alpha over 0, the entry is that colour: from far away the plants and rocks hide the ground.
+Each next mip is the mean of 4 texels, taken of the sRGB bytes. The game drops the fraction each time it makes a byte.
+All mips of microTech and Daymar are equal to the tables in GPU frames. Six bodies have such presets: `ellis3`, `pyro5c`,
+`pyro6`, `stanton1`, `stanton3b` and `stanton4`. The others keep the near table.
 
 A gas giant (`stanton2`, `pyro5`) has another rule in the same shader. In place of the steps 1 to 3:
 

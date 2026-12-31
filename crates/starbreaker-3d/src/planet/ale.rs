@@ -63,6 +63,8 @@ pub(super) struct Data {
     pub bedrock_colors: BTreeMap<String, Level>,
     #[serde(rename = "globalSplatXY")]
     pub splat_size: [u32; 2],
+    #[serde(rename = "objectPresetLUT")]
+    pub object_presets: Vec<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +77,8 @@ pub(super) struct General {
     pub ground_tiles: Vec<String>,
     #[serde(rename = "textureLayers")]
     pub layers: Layers,
+    #[serde(rename = "uniqueObjectPresetsGUIDs")]
+    pub object_presets: Vec<String>,
     #[serde(rename = "tSphere")]
     pub sphere: Sphere,
 }

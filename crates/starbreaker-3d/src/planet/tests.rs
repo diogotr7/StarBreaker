@@ -90,6 +90,7 @@ pub(super) fn body_json() -> Value {
                 "fRotationSpeed": 4.11999989,
                 "uniqueEcoSystemsGUIDs": ["abc"],
                 "textureLayers": { "localHumidityInfluence": 64, "localTemperatureInfluence": 32 },
+                "uniqueObjectPresetsGUIDs": ["00000000-0000-0000-0000-000000000000"],
                 "tSphere": {
                     // The game leaves out the extension of some bodies.
                     "sMaterialTerrainPlanet": "textures/moon/surface",
@@ -129,6 +130,7 @@ pub(super) fn body_json() -> Value {
             "nearColorGlossLUT": table(0),
             "bedrockColorGlossLUT": table(200),
             "globalSplatXY": [4, 4],
+            "objectPresetLUT": [[0, 0], [0, 0]],
         },
     })
 }
@@ -140,7 +142,7 @@ pub(super) const SURFACE: &str = r#"<Material Shader="PlanetTerrain" Specular="0
     <Texture Map="TexSlot8" File="Textures/moon/h.dds"/>
 </Textures></Material>"#;
 
-fn body(json: &Value) -> Vec<u8> {
+pub(super) fn body(json: &Value) -> Vec<u8> {
     zip(&[("moon1.ale", ale(&[(0x2, &[0; 4]), (crch::PLANET, json.to_string().as_bytes())]))])
 }
 
@@ -385,12 +387,14 @@ fn the_list_is_sorted_and_keeps_a_broken_body_as_an_error() {
 fn an_export_reads_the_climate_of_a_rock_body_and_the_clouds_of_a_gas_giant() {
     use export::GroundSources::{self, Gas, Rock};
     let mut json = body_json();
+    // Neither body has an object preset, so no other file is read.
+    let p4k = &archive(&[]).p4k;
     let planet = read(&json).unwrap();
-    let Rock { climate, levels } = GroundSources::of(&planet).unwrap() else { panic!("not a rock body") };
+    let Rock { climate, levels } = GroundSources::of(p4k, &planet).unwrap() else { panic!("not a rock body") };
     assert_eq!((climate, levels.map(|level| level.size)), (planet.surface.climate_map.as_str(), [2, 1]));
 
     json["data"]["General"]["tSphere"]["bGasGiant"] = true.into();
-    let refused = |json: &Value| GroundSources::of(&read(json).unwrap()).unwrap_err().to_string();
+    let refused = |json: &Value| GroundSources::of(p4k, &read(json).unwrap()).unwrap_err().to_string();
     let error = refused(&json);
     assert!(error.contains(r"Data\System\Test\moon1.socpak") && error.contains("volCloudParams"), "{error}");
     json["data"]["volCloudParams"]["General"]["Enabled"] = true.into();
@@ -398,5 +402,5 @@ fn an_export_reads_the_climate_of_a_rock_body_and_the_clouds_of_a_gas_giant() {
     assert!(refused(&json).contains("TintGradientMap"));
     json["data"]["volCloudParams"]["Textures"]["TintGradientMap"] = "textures/moon/tint.tif".into();
     let planet = read(&json).unwrap();
-    assert_eq!(GroundSources::of(&planet).unwrap(), Gas { clouds: r"Data\Textures\Moon\clouds.dds", tint: r"Data\Textures\Moon\tint.dds" });
+    assert_eq!(GroundSources::of(p4k, &planet).unwrap(), Gas { clouds: r"Data\Textures\Moon\clouds.dds", tint: r"Data\Textures\Moon\tint.dds" });
 }

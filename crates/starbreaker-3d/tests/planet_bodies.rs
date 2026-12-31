@@ -4,7 +4,7 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips
 //! when it is absent.
 
-use starbreaker_3d::planet::{Body, BodyKind, Planet, PlanetTech, all_planets, find_planet, planet_tree};
+use starbreaker_3d::planet::{Body, BodyKind, ColorTable, Planet, PlanetTech, all_planets, far_colors, find_planet, planet_tree};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
@@ -59,6 +59,36 @@ fn every_body_reads() {
     assert_eq!(daymar.radius, 295_000.0);
     assert!(daymar.surface.climate_map.ends_with("stanton2b_global_clim.dds"), "{}", daymar.surface.climate_map);
     assert_eq!(planets.iter().find(|planet| planet.id == "stanton2b"), Some(&daymar));
+}
+
+#[test]
+fn the_far_colors_are_those_of_the_game() {
+    let Some(p4k) = p4k() else { return };
+    let checksums = |table: &ColorTable| table.mips.iter().map(|mip| crc32fast::hash(mip.texels.as_flattened())).collect::<Vec<_>>();
+    let colors = |table: &ColorTable| table.mips.iter().flat_map(|mip| &mip.texels).map(|[red, green, blue, _]| [*red, *green, *blue]).collect::<Vec<_>>();
+    let mut changed = Vec::new();
+    for planet in all_planets(&p4k).into_iter().map(|entry| entry.planet.unwrap()) {
+        let far = far_colors(&p4k, &planet).unwrap();
+        // The CRC-32 of each mip of the table in a GPU frame of the game (WOR-4645), all four channels.
+        match planet.id.as_str() {
+            "stanton4" => {
+                // Snow: 248, 254, 254 in the near table.
+                assert_eq!(far.mips[0].texels[10 * 128 + 39], [175, 175, 175, 165]);
+                assert_eq!(checksums(&far), [0x5dac_2e42, 0x4ca9_d644, 0xbcb3_f500, 0x3a97_912b, 0x02dd_5e99, 0x3193_3ca2, 0x791e_17a0]);
+            }
+            "stanton2b" => {
+                assert_eq!(checksums(&far), [0xcc83_d3ab, 0x866e_3c44, 0xba9a_0ccc, 0xa257_fdd4, 0x61a7_fbf8, 0xd559_bc99, 0xc689_c1c2]);
+            }
+            _ => {}
+        }
+        // A body whose object presets have no colour keeps its near table with the mips of the file.
+        let covered = far.mips[0].texels.iter().any(|[.., cover]| *cover > 0);
+        assert_eq!(colors(&far) != colors(&planet.near_colors), covered, "{}", planet.id);
+        if covered {
+            changed.push(planet.id);
+        }
+    }
+    assert_eq!(changed, ["ellis3", "pyro5c", "pyro6", "stanton1", "stanton3b", "stanton4"]);
 }
 
 /// Every line is `<depth> <id> <name> <kind>`.

@@ -9,6 +9,7 @@
 //! with the P4k path of every file they came from.
 //! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
 //! to the global maps, `color_table` checks the colour tables.
+//! [`far_colors`] makes the colour table that the game uses from far away.
 //!
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
@@ -31,6 +32,7 @@ mod air_images;
 mod ale;
 mod color_table;
 mod export;
+mod far_colors;
 mod ground;
 mod images;
 mod material;
@@ -50,6 +52,7 @@ mod tree_tests;
 
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{export_planet, planet_scene_path};
+pub use far_colors::{ObjectPresets, far_colors};
 pub use ground::{Area, AreaCost, Ground, GroundSettings, area_cost};
 pub use material::SurfaceMaterial;
 pub use places::{NamedPlace, named_places};
@@ -101,6 +104,9 @@ pub struct Planet {
     pub near_colors: ColorTable,
     /// `bedrockColorGlossLUT`.
     pub bedrock_colors: ColorTable,
+    /// Not in a report, for its size.
+    #[serde(skip)]
+    pub object_presets: ObjectPresets,
     pub atmosphere: Atmosphere,
     pub ocean: Option<Ocean>,
     pub cloud_layer: Option<CloudLayer>,
@@ -304,7 +310,8 @@ fn read_container(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<Planet>, E
 }
 
 fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> Result<Planet, Error> {
-    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size } = source.data;
+    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets } =
+        source.data;
     let sphere = general.sphere;
     if !(sphere.radius.is_finite() && sphere.radius > 0.0) {
         return Err(planet_error(file, format!("fPlanetTerrainRadius is {}", sphere.radius)));
@@ -366,6 +373,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
         },
         near_colors: table("nearColorGlossLUT", near_colors)?,
         bedrock_colors: table("bedrockColorGlossLUT", bedrock_colors)?,
+        object_presets: ObjectPresets { guids: general.object_presets, table: object_presets },
         atmosphere: Atmosphere {
             height: atmosphere.general.height,
             ground: atmosphere.general.ground,
