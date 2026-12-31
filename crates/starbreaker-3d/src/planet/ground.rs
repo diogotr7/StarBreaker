@@ -126,6 +126,14 @@ fn check(planet: &Planet) -> Result<(), Error> {
     planet.ground_block().map_or(Ok(()), |reason| Err(planet_error(&planet.container, reason)))
 }
 
+/// Fails for a body that has the newer ground. [`Ground`] and the objects on it are those of the older one.
+pub(super) fn check_v4(planet: &Planet) -> Result<(), Error> {
+    match planet.tech {
+        PlanetTech::V4 => Ok(()),
+        PlanetTech::V5 => Err(planet_error(&planet.container, "its ground is of planet tech v5, and the objects on it are not supported yet")),
+    }
+}
+
 /// How far from the centre of the body the ground can be at most, in metres: no map has more.
 pub(super) fn highest_ground(planet: &Planet) -> Result<f64, Error> {
     check(planet)?;
@@ -149,9 +157,7 @@ impl Mapping {
 impl Ground {
     pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
         let mapping = Mapping::of(planet)?;
-        if planet.tech != PlanetTech::V4 {
-            return Err(planet_error(&planet.container, "its ground is of planet tech v5, which has another rule and no objects yet"));
-        }
+        check_v4(planet)?;
         let surface = &planet.surface;
         let files = tile_files(p4k, planet)?;
         let (cells, tiles) = splat_cells(p4k, planet, &files, |tile| tile.load(p4k))?;

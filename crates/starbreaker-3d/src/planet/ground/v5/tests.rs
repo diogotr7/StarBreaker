@@ -8,7 +8,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::rock::Rock;
 use super::{GroundV5, whole_steps};
-use crate::planet::{BodyGround, Ground, Planet, find_planet, plan_area};
+use crate::planet::{BodyGround, Ground, ObjectRules, Planet, find_planet, plan_area};
 
 /// Places of objects of two GPU frames.
 const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1.tsv");
@@ -121,11 +121,11 @@ fn an_area_of_nyx1_has_heights_colours_and_a_cost() {
 }
 
 #[test]
-fn a_v5_body_has_no_ground_of_the_older_kind() {
+fn a_v5_body_has_no_older_ground_and_no_objects() {
     let Some((p4k, planet)) = body() else { return };
     assert_eq!(planet.ground_block(), None);
-    let error = Ground::load(&p4k, &planet).err().unwrap().to_string();
-    assert!(error.contains("tech v5"), "{error}");
+    let errors = [Ground::load(&p4k, &planet).err(), ObjectRules::load(&p4k, &planet).err()].map(|error| error.unwrap().to_string());
+    assert!(errors.iter().all(|error| error.contains("tech v5")), "{errors:?}");
 }
 
 #[test]
