@@ -201,7 +201,7 @@ impl<'a> Reader<'a> {
             "ShaderNodeVectorTransform" => {
                 // The object has the axes and the place of the scene, so a point stays as a direction does.
                 assert!(has_setting(data, "vector_type", "VECTOR") || has_setting(data, "vector_type", "POINT"));
-                assert!(has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
+                assert!([("WORLD", "OBJECT"), ("OBJECT", "WORLD")].iter().any(|(from, to)| has_setting(data, "convert_from", from) && has_setting(data, "convert_to", to)));
                 a()
             }
             "ShaderNodeVectorMath" if is("NORMALIZE") => {

@@ -17,7 +17,7 @@
 //! A tech v5 body has another rule ([`GroundV5`]). [`BodyGround`] is the ground of either kind.
 //!
 //! What is not in the rule: rivers, the ground that was shaped by hand (`geometryModifiers`) and the holes under
-//! cities and caves (`areas`), the bumps of the ground textures nearer than 300 m, and the far colour table, which the game
+//! cities and caves (`areas`), the ground textures nearer than 300 m, which the material puts on (`texture_atlas`), and the far colour table, which the game
 //! mixes in from 1 to 3 km on.
 
 mod area;
@@ -112,6 +112,8 @@ pub struct GroundColors {
     /// What the texture depends on, not a colour: the humidity and the temperature of the soil, 0 to 1, and how far the ground is over the edge of
     /// bedrock. It is bedrock from 0 on.
     pub soil: [f32; 3],
+    /// Not a colour: the smoothness of the near table, the same with the middle table mixed in, which has none, and 0.
+    pub gloss: [f32; 3],
 }
 
 /// The ground of a tech v4 body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.
@@ -248,11 +250,11 @@ impl Ground {
     /// they are gone in the mean of the slope. So a wide step takes the mean of the colours and not the colour of the mean.
     pub(super) fn mean_color(&self, up: DVec3, step: f64) -> GroundColors {
         let texels = self.tiles.iter().map(|tile| tile.normal.rows()).max().unwrap_or(1);
-        let [close, middle, far, bare, soil] = mean_color(&self.mapping, texels, up, step, |up, step| {
-            let GroundColors { close, middle, far, bare, soil } = self.color_at(up, step);
-            [close, middle, far, bare, soil]
+        let [close, middle, far, bare, soil, gloss] = mean_color(&self.mapping, texels, up, step, |up, step| {
+            let GroundColors { close, middle, far, bare, soil, gloss } = self.color_at(up, step);
+            [close, middle, far, bare, soil, gloss]
         });
-        GroundColors { close, middle, far, bare, soil }
+        GroundColors { close, middle, far, bare, soil, gloss }
     }
 
     fn height_at(&self, up: DVec3, step: f64) -> f64 {
@@ -274,17 +276,18 @@ impl Ground {
             let [red, green, blue, rest] = table.read(climate, TABLE_LEVEL);
             ([red, green, blue], rest)
         };
-        let (texture, near, far) = if bedrock >= 0.0 {
-            let (color, _) = read(&self.bedrock_colors);
-            (self.textures.bedrock(), color, color)
+        let (texture, near, far, gloss) = if bedrock >= 0.0 {
+            let (color, gloss) = read(&self.bedrock_colors);
+            (self.textures.bedrock(), color, color, [gloss; 2])
         } else {
-            let ((near, _), (middle, cover)) = (read(&self.near_colors), read(&self.middle_colors));
+            let ((near, gloss), (middle, cover)) = (read(&self.near_colors), read(&self.middle_colors));
             let share = self.breakup.share(cover, self.breakup.at(&spot.pole, step));
-            (self.textures.soil(climate), near, mix(near, middle, share))
+            (self.textures.soil(climate), near, mix(near, middle, share), [gloss, gloss * (1.0 - share)])
         };
         let soil = [climate[0], climate[1], bedrock];
-        let [close, middle, far, bare, soil] = [texture.over(near), texture.over(far), far, near, soil].map(|numbers| numbers.map(|number| number as f32));
-        GroundColors { close, middle, far, bare, soil }
+        let gloss = [gloss[0], gloss[1], 0.0];
+        let [close, middle, far, bare, soil, gloss] = [texture.over(near), texture.over(far), far, near, soil, gloss].map(|numbers| numbers.map(|number| number as f32));
+        GroundColors { close, middle, far, bare, soil, gloss }
     }
 
     fn global<const N: usize>(&self, map: &Map<N>, uv: [f64; 2], step: f64) -> [f64; N] {

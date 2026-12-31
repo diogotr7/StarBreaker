@@ -1,4 +1,4 @@
-//! The ground textures of an area, for a camera near the ground: [`Library::textured_ground`].
+//! The ground textures of an area, for a camera near the ground: [`Library::textured_ground`]. Their bumps and smoothness: [`crate::planet_ground_bumps`].
 //!
 //! The rule of the game (`ApplyGroundLayer_V4` of the shader `PlanetTerrain`, measured in WOR-4945): one flat mapping from the pole, in which a
 //! texture repeats every few metres, and one texture for each entry of a table by the climate. In the last tenth of an entry some
@@ -16,6 +16,7 @@ use starbreaker_blend::node_tree::SocketRef;
 use crate::builder::{Builder, Operand, Setting};
 use crate::emit::pixel_angle;
 use crate::library::{ImageKind, Library};
+use crate::planet_ground_bumps::{GroundFinish, UnderBumps};
 use crate::surface::TextureFile;
 
 /// The layer of an area with the near colour table alone: what the texture lies over.
@@ -71,6 +72,8 @@ impl TextureAtlas {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroundTextures<'a> {
     pub image: &'a str,
+    /// The normal and the smoothness of the same textures, at the same places.
+    pub bumps: &'a str,
     pub atlas: TextureAtlas,
     /// A grey image with the texture of each climate, or [`NO_TEXTURE`]: the humidity goes to the right and the temperature down.
     pub table: &'a str,
@@ -94,11 +97,13 @@ pub(crate) struct UnderTexture {
     pub gone: SocketRef,
     /// From the camera, in units of the scene.
     pub distance: SocketRef,
+    /// The smoothness of the ground.
+    pub smoothness: SocketRef,
 }
 
 impl Library {
-    /// The colour of the ground of an area with its textures.
-    pub(crate) fn textured_ground(&mut self, builder: &mut Builder, textures: &GroundTextures, under: &UnderTexture) -> SocketRef {
+    /// The colour of the ground of an area with its textures, and their bumps and smoothness.
+    pub(crate) fn textured_ground(&mut self, builder: &mut Builder, textures: &GroundTextures, under: &UnderTexture) -> (SocketRef, GroundFinish) {
         // A new number for each render sample: the shaded point moves with each one.
         let geometry = builder.add("ShaderNodeNewGeometry");
         let position = builder.output(geometry, "Position");
@@ -116,7 +121,14 @@ impl Library {
         let texel = builder.mixed(texel.into(), [GREY; 3].into(), under.gone, "Ground Texture");
         let color = builder.overlay(texel, under.base);
         let is_there = builder.number("LESS_THAN", &[texture.into(), f64::from(textures.atlas.textures).into()], "Has Texture");
-        builder.mixed(under.plain.into(), color.into(), is_there, "Textured Ground")
+        let color = builder.mixed(under.plain.into(), color.into(), is_there, "Textured Ground");
+
+        let left = builder.number("SUBTRACT", &[1.0.into(), under.gone.into()], "");
+        let part = builder.number("MULTIPLY", &[left.into(), is_there.into()], "Part Of Ground Texture");
+        let position = builder.position_from(0);
+        let up = builder.vector("ADD", &[position.into(), textures.origin.into()], "");
+        let up = builder.vector("NORMALIZE", &[up.into()], "Up From The Body");
+        (color, self.ground_bumps(builder, textures.bumps, address, &UnderBumps { smoothness: under.smoothness, part, up }))
     }
 
     /// The number of the texture of the point.
@@ -141,7 +153,7 @@ impl Library {
     }
 
     /// The colour of the texel of `file` at `uv`, with no filter.
-    fn one_texel(&mut self, builder: &mut Builder, file: &TextureFile, uv: SocketRef, label: &str) -> SocketRef {
+    pub(crate) fn one_texel(&mut self, builder: &mut Builder, file: &TextureFile, uv: SocketRef, label: &str) -> SocketRef {
         let node = self.texture_node(builder, file, ImageKind::Stored);
         builder.tree.node_mut(node).label = label.to_string();
         builder.set(node, "interpolation", Setting::Text("Closest"));
