@@ -63,6 +63,7 @@ fn every_body_reads() {
     let clouds = |rule: fn(&starbreaker_3d::planet::VolumeClouds) -> bool| ids(&planets, |planet| planet.volume_clouds.as_ref().is_some_and(rule));
     assert_eq!(clouds(|_| true).len(), 12);
     assert_eq!(clouds(|clouds| !clouds.dynamic), ["ellis3", "pyro2", "pyro5", "stanton2"]);
+    assert_eq!(clouds(|clouds| clouds.moves()), clouds(|clouds| clouds.dynamic), "the wind moves the clouds that change");
     for planet in &planets {
         // The far pass of a gas giant reads both images.
         let clouds = planet.volume_clouds.as_ref();

@@ -2,9 +2,10 @@
 //! the collection that they are in.
 //!
 //! The shell is a child of the body. Its rotation around Z moves the clouds over the ground. With the check box
-//! of the collection they are gone from the view and from the render.
+//! of the collection they are gone from the view and from the render. Where the wind moves the clouds, the shell has
+//! the property [`CLOUD_TIME`].
 
-use starbreaker_blend::PtrAlloc;
+use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_blend::dna::Record;
 use starbreaker_nodes::{AirShell, CloudPhases, CloudShell, Library, SceneObject, Shows, radius_around, write_sphere};
 
@@ -14,6 +15,9 @@ use super::*;
 
 /// `COLLECTION_COLOR_NONE`.
 const NO_COLOR: i8 = -1;
+
+/// The cloud time in seconds, a custom property of the shell. The add-on and the material of the clouds read this name.
+pub(super) const CLOUD_TIME: &str = "cloud_time";
 
 /// The clouds of a planet. Lengths are in radii of the body, image paths are relative to the export root.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +31,8 @@ pub(crate) struct PlanetClouds<'a> {
     pub seen_radius: f64,
     pub top: f64,
     pub thickness: f64,
+    /// If the wind moves them.
+    pub moves: bool,
     pub scatter: [f64; 3],
     pub extinction: [f64; 3],
     pub light_tint: [f64; 3],
@@ -50,7 +56,8 @@ impl PlanetScene<'_> {
     ) -> Result<Vec<u64>, Error> {
         let [mesh, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
         let name = format!("{} Clouds", self.body);
-        let shell = SceneObject { parent: sun.body, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
+        let properties = if clouds.moves { vec![(CLOUD_TIME.to_owned(), IdPropValue::Double(0.0))] } else { Vec::new() };
+        let shell = SceneObject { parent: sun.body, properties, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
         let sun_axes = self.write_sun_axes(&name, shell, sun.lamp, ptrs, blocks);
 
         let [layer, rayleigh, mie, light] = [clouds.layer, clouds.air.rayleigh, clouds.air.mie, clouds.air.light].map(|path| self.from_package(path));

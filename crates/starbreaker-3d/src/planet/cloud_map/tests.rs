@@ -1,10 +1,12 @@
 //! The rule and the flat layer of the clouds against numbers of a separate Python copy of the rule. The body is made up.
 
+use glam::DMat3;
+
 use super::*;
 use crate::planet::cloud_volume::Volume;
 use crate::planet::clouds::VolumeClouds;
 use crate::planet::tests::volume_clouds;
-use crate::planet::{CloudNoise, ale};
+use crate::planet::{CloudNoise, CloudWind, ale};
 
 const LAYER: [f64; 2] = [GAME_RADIUS * 1.01, GAME_RADIUS * 1.03];
 
@@ -14,6 +16,7 @@ fn clouds() -> VolumeClouds {
     let mut clouds = VolumeClouds {
         heights: [part.general.bottom, part.general.top], property_map: String::new(), u_offset: 0.0, type_map: String::new(), tint_gradient: None, dynamic: true,
         stencil: None, type_offset: None, shape_noise: noise([0.1, 1.1]), erosion_noise: noise([0.0, 1.0]), scattering: part.scattering, shape: part.shape, in_air: part.in_air,
+        wind: CloudWind { speed: part.animation.wind_speed, noise_ratio: part.animation.noise_ratio },
     };
     clouds.scattering.scatter = Some([0.05, 0.04, 0.03]);
     clouds
@@ -36,6 +39,7 @@ fn rule(clouds: &VolumeClouds) -> CloudRule<'_> {
         layer: LAYER,
         levels: [0.0; 2],
         local_length: 7.0,
+        drift: 0.0,
     }
 }
 
@@ -102,6 +106,79 @@ fn a_shift_moves_only_the_property_map_and_the_type_offset_changes_the_type() {
     old.shape.improved = false;
     let rule = CloudRule { clouds: &old, ..rule };
     assert_eq!(rule.place([0.75, 0.5]).cover, 1.0);
+}
+
+/// What the game binds in GPU frames: `g_Time`, `GlobalPropertyMapUOffset` and the first two numbers of `RotZWindNoise2`, the turn
+/// of the shape noise (WOR-4645, WOR-4761, WOR-4772). That turn has the shift of the file in it, which the rule leaves out.
+#[test]
+fn the_wind_gives_the_shifts_that_the_game_binds() {
+    let stanton4 = (0.0_f32, 12.0, 0.4_f32);
+    let stanton1 = (0.3, 15.0, 0.3);
+    for ((u_offset, top, noise_ratio), time, shift, [cosine, sine]) in [
+        (stanton4, 286.737_335, -0.000_375_787_728, [0.999_999_583, 0.000_944_457_541]),
+        (stanton4, 274.356_537, -0.000_359_561_905, [0.999_999_583, 0.000_903_677_603]),
+        (stanton4, 573.732_483, -0.000_751_913_292, [0.999_998_212, 0.001_889_763_17]),
+        (stanton1, 359.719_818, 0.299_529_97, [-0.308_174_312, -0.951_329_887]),
+        (stanton1, 324.055_084, 0.299_576_581, [-0.308_258_027, -0.951_302_767]),
+    ] {
+        let mut clouds = clouds();
+        (clouds.u_offset, clouds.heights[1], clouds.wind) = (u_offset, top, CloudWind { speed: 180.0, noise_ratio });
+        let drift = clouds.turns_per_second(1e6) * time;
+        // The numbers of the game have 32 bits.
+        let got = f64::from(u_offset) + drift;
+        assert!((got - shift).abs() < 3e-8, "{got}, not {shift}");
+        let turn = TAU * (f64::from(u_offset) + f64::from(noise_ratio) * drift);
+        assert!((turn.cos() - cosine).abs() < 1e-6 && (-turn.sin() - sine).abs() < 1e-6, "{turn}");
+    }
+}
+
+#[test]
+fn the_wind_moves_the_property_map_and_not_the_stencil_or_the_type_offset() {
+    let clouds = clouds();
+    let halves = |first, second| Some(map([2, 1], &[[first; 4], [second; 4]], true));
+    let turns = clouds.turns_per_second(1e6);
+    assert!(turns < 0.0, "a wind over 0 takes from the shift");
+    // The time of half a turn.
+    let time = -0.5 / turns;
+    let moved = CloudRule { stencil: halves(1.0, 0.5), type_offset: halves(0.125, 0.0), drift: turns * time, ..rule(&clouds) };
+    // Type, tint and cover of the other half, with the stencil and the type offset of this one.
+    let place = moved.place([0.25, 0.5]);
+    near(place.kind, 0.75 + 0.125);
+    near(place.tint, 0.8);
+    near(place.cover, 0.9);
+}
+
+#[test]
+fn the_wind_turns_the_shape_noise_by_its_part_and_not_the_erosion() {
+    let mut clouds = clouds();
+    (clouds.shape.shape_tiles, clouds.shape.erosion_tiles) = (1e-4, 1e-4);
+    let uneven = || Volume::cube(4, (0..64).map(|texel| [0.75 + 0.2 * (texel as f32).sin(), 0.75 + 0.2 * (texel as f32).cos()]).collect());
+    let radius = LAYER[1] - 0.3 * (LAYER[1] - LAYER[0]);
+    let up = up_at([0.1, 0.4]);
+    let place = rule(&clouds).place([0.25, 0.5]);
+    let drift = 0.2;
+    let turn = DMat3::from_rotation_z(TAU * drift * f64::from(clouds.wind.noise_ratio));
+
+    let still = CloudRule { shape_noise: uneven(), ..rule(&clouds) };
+    let [there, here] = [turn * up, up].map(|up| still.density(&place, up, radius)[0]);
+    let moved = CloudRule { drift, ..still }.density(&place, up, radius)[0];
+    assert!((moved - there).abs() < 1e-9 && (moved - here).abs() > 1e-3, "{moved}, {there} there and {here} here");
+
+    let still = CloudRule { erosion_noise: uneven(), ..rule(&clouds) };
+    let [there, here] = [turn * up, up].map(|up| still.density(&place, up, radius)[0]);
+    let moved = CloudRule { drift, ..still }.density(&place, up, radius)[0];
+    assert!((moved - here).abs() < 1e-9 && (moved - there).abs() > 1e-3, "{moved}, {there} there and {here} here");
+}
+
+/// The other tests have the numbers from before the rule knew the wind. The turn at the time 0 is exact: no bit changes.
+#[test]
+fn the_time_0_changes_nothing() {
+    let clouds = clouds();
+    let drift = clouds.turns_per_second(1e6) * 0.0;
+    for uv in [[0.1, 0.4], [0.6, 0.2], [0.9, 0.95]] {
+        assert_eq!(uv[0] + drift, uv[0]);
+        assert_eq!(DMat3::from_rotation_z(TAU * drift) * up_at(uv), up_at(uv));
+    }
 }
 
 #[test]

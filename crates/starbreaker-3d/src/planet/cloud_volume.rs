@@ -66,7 +66,14 @@ impl Volume {
     /// A volume with this value everywhere.
     #[cfg(test)]
     pub(super) fn even(value: [f32; 2]) -> Self {
-        Self { levels: vec![Level { size: [1; 3], texels: vec![value] }] }
+        Self::cube(1, vec![value])
+    }
+
+    /// A volume with one level of `side` texels on each side.
+    #[cfg(test)]
+    pub(super) fn cube(side: usize, texels: Vec<[f32; 2]>) -> Self {
+        assert_eq!(texels.len(), side.pow(3));
+        Self { levels: vec![Level { size: [side; 3], texels }] }
     }
 
     /// Texels along one side of the largest level.

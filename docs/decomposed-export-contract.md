@@ -3640,7 +3640,11 @@ rest. All lengths are in metres.
 | `air.inside` | The package of an area only: the image for a camera inside the air. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
-| `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them with no drift, and `drift` is 0. |
+| `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
+| `clouds.wind` | How the wind moves the clouds, see [Clouds](#clouds), "Cloud time". `null` for clouds that do not move. |
+| `clouds.wind.speed` | `WindSpeed` of the game data, in kilometres per hour. The clouds move with a sixth of it. |
+| `clouds.wind.turns_per_second` | What each second adds to the shift of the property map, as a part of a turn. Under 0 for a `speed` over 0. |
+| `clouds.wind.noise_ratio` | `ShapeNoiseWindSpeedRatio`: the shape noise turns by this part of the turn of the property map. |
 | `clouds.layer`, `clouds.tint` | The two images. `tint` is `null` for a body with no tint gradient. |
 | `clouds.bottom_height`, `clouds.top_height` | The heights of the layer over `air.ground_radius`, from the game data. |
 | `clouds.radius`, `clouds.light_radius` | The distance from the centre at which the flat layer is, and the one that most of its light comes from. |
@@ -3850,6 +3854,17 @@ comes from the maps and the noise of the game.
 **Which state it shows.** In the game the clouds of `nyx1`, `pyro1`, `pyro3`, `pyro4`, `stanton1`, `stanton1b`, `stanton3` and `stanton4` change while it runs: the wind moves the
 property map, and a stencil map and a type map that stay at their place change it. The package shows the start: the maps of the game files with no drift.
 No sun and no weather come into it: the wind map is empty on each body. `ellis3`, `pyro2`, `pyro5` and `stanton2` have clouds that do not change.
+
+**Cloud time.** The clouds at *t* seconds, where 0 is the start of the game (its engine clock, not the time of day), with *turn* = `clouds.wind.turns_per_second` × *t*:
+
+1. Read the property map at `u` + its own shift + *turn*. The stencil map and the type offset map stay at their place. `clouds.exr` already has the stencil in it, so to turn that image is only close.
+2. Read the shape noise at the point turned around the north axis by 360° × `clouds.wind.noise_ratio` × *turn*, counterclockwise seen from the north. The erosion noise stays.
+
+`turns_per_second` = −(`WindSpeed` / 3.6 / 6) / (2π × (`air.ground_radius` + `clouds.top_height`)), 8.33 metres per second for microTech. The shader gets the finished shift,
+`GlobalPropertyMapUOffset`: the 6 is in no shader and in no setting of the clouds. It is measured in 5 GPU frames of microTech and Hurston, up to 574 seconds. In the game the shape noise
+is also turned by the shift of the file (only Hurston has one, 0.3) and, by height, by a fixed wind. Neither depends on the time, and the exporter leaves both out.
+
+In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Nothing in the file reads it yet.
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
 
