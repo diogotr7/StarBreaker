@@ -1,5 +1,5 @@
 //! Tests of `placed_objects.rs`. The last two write scenes with models of the game: one for
-//! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender, and one with the rocks of captured places.
+//! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender, and one with the objects of captured places.
 
 use std::path::{Path, PathBuf};
 
@@ -230,25 +230,26 @@ fn write_scenes_for_the_check_in_blender() {
     }
 }
 
-/// Places on microTech with a captured game frame (WOR-4772): the name, the camera in metres in the axes of the planet, and
-/// how far to go from it. Test subjects, never production selectors.
-const CAPTURED: [(&str, [f64; 3], f64); 2] = [
-    ("rocks on sand and soil", [943_078.498_17, -304_769.708, 145_672.392_7], 45.0),
-    ("rocks on snow", [445_001.335_9, 481_553.734_6, -757_139.158_2], 55.0),
+/// Places on microTech with a captured game frame (WOR-4745, WOR-4772): the name, the camera in metres in the axes of the
+/// planet, how far to go from it, and the kinds of objects. Test subjects, never production selectors.
+const CAPTURED: [(&str, [f64; 3], f64, &[ObjectKind]); 3] = [
+    ("rocks on sand and soil", [943_078.498_17, -304_769.708, 145_672.392_7], 45.0, &[ObjectKind::Rock]),
+    ("rocks on snow", [445_001.335_9, 481_553.734_6, -757_139.158_2], 55.0, &[ObjectKind::Rock]),
+    ("plants of a forest", [-509_332.59, -857_421.76, -78_160.95], 45.0, &[ObjectKind::Tree, ObjectKind::Plant]),
 ];
 
-/// Writes a scene with the rocks around each of [`CAPTURED`], with the camera at the origin of the scene.
+/// Writes a scene with the objects around each of [`CAPTURED`], with the camera at the origin of the scene.
 #[test]
 #[ignore = "writes scenes to compare with a game frame; needs Data.p4k (STARBREAKER_TEST_P4K) and STARBREAKER_PLACED_OUT"]
-fn write_the_rocks_of_captured_places() {
+fn write_the_objects_of_captured_places() {
     let (folder, p4k) = output();
     let planet = find_planet(&p4k, "stanton4").unwrap();
     let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
-    for (name, camera, reach) in CAPTURED {
+    for (name, camera, reach, kinds) in CAPTURED {
         let origin = DVec3::from(camera);
         let mut placed = rules.place(&ground, &Area::new(&planet, camera, 2.0 * reach, reach).unwrap());
-        placed.objects.retain(|object| object.kind == ObjectKind::Rock && object.position.distance(origin) < reach);
-        assert!(!placed.objects.is_empty(), "{name} has rocks");
+        placed.objects.retain(|object| kinds.contains(&object.kind) && object.position.distance(origin) < reach);
+        assert!(!placed.objects.is_empty(), "{name} has objects");
         let mut models = Vec::new();
         for object in &mut placed.objects {
             let model = &placed.models[object.model as usize];
