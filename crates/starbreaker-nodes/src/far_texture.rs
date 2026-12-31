@@ -42,8 +42,8 @@ pub(crate) struct Repeats<'g> {
     by: Vec<&'g GraphInput>,
 }
 
-/// Texture read -> its repeats. Not in it: a read that the UV set does not move over an area, such as one in a colour table, and one
-/// that a value of the object changes in another way than by a multiplication.
+/// Texture read -> its repeats. Not in it: a read with a level of its own (`sample_level`), one that the UV set does not move over an
+/// area, such as one in a colour table, and one that a value of the object changes in another way than by a multiplication.
 pub(crate) fn uv_repeats<'g>(graph: &'g ShaderGraph, material: &MaterialInputs) -> FxHashMap<&'g str, Repeats<'g>> {
     let inputs: FxHashMap<&str, &GraphInput> = graph.inputs.iter().map(|input| (&*input.name, input)).collect();
     let scales = |doubled: Option<&str>| -> Option<Vec<f64>> {
@@ -63,8 +63,10 @@ pub(crate) fn uv_repeats<'g>(graph: &'g ShaderGraph, material: &MaterialInputs) 
     let objects: Vec<_> = objects.filter_map(|input| Some((input, scales(Some(&input.name))?))).collect();
     // The evaluator does the operations in their order. Only a texture of the engine can be read in a region.
     let is_material = |name: &str| inputs[name].class == InputClass::Texture;
-    let samples = graph.ops.iter().filter(|op| op.op == OpKind::Sample && op.texture.as_deref().is_some_and(is_material));
-    samples.zip(plain).enumerate().filter(|(_, (_, scale))| *scale > 0.0 && scale.is_finite()).filter_map(|(index, (op, scale))| {
+    let reads = graph.ops.iter().filter(|op| op.texture.as_deref().is_some_and(is_material));
+    // `Probe` has seen each read, so one with a level of its own (`sample_level`) goes out only after the pairs are made.
+    let samples = reads.zip(plain).enumerate().filter(|(_, (op, _))| op.op == OpKind::Sample);
+    samples.filter(|(_, (_, scale))| *scale > 0.0 && scale.is_finite()).filter_map(|(index, (op, scale))| {
         let mut repeats = Repeats { scale, by: Vec::new() };
         for (input, doubled) in &objects {
             let is = |factor: f64| (doubled[index] / scale - factor).abs() < RATIO_ERROR;
