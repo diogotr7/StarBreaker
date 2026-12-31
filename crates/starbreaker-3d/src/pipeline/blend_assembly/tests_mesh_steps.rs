@@ -239,7 +239,9 @@ fn the_uv_density_is_the_one_of_the_file() {
     let is_model = |name: &str| name.starts_with("data\\objects\\planets\\geology\\") && name.ends_with(".cgfm");
     for entry in p4k.entries().iter().filter(|entry| is_model(&entry.name.to_lowercase())).step_by(5) {
         let bytes = p4k.read(entry).unwrap();
-        let (Ok(file), Ok(mesh)) = (crate::ivo::skin::SkinMesh::read(&bytes), crate::parse_skin(&bytes)) else { continue };
+        let Ok(starbreaker_chunks::ChunkFile::Ivo(ivo)) = starbreaker_chunks::ChunkFile::from_bytes(&bytes) else { continue };
+        let Some(chunk) = ivo.chunks().iter().find(|chunk| chunk.chunk_type == starbreaker_chunks::known_types::ivo::IVO_SKIN2) else { continue };
+        let (Ok(file), Ok(mesh)) = (crate::ivo::skin::SkinMesh::read(ivo.chunk_data(chunk)), crate::parse_skin(&bytes)) else { continue };
         let Some(densities) = vertex_uv_density(&mesh) else { continue };
         for submesh in &file.submeshes {
             let first = mesh.indices[submesh.first_index as usize] as usize;
