@@ -75,10 +75,10 @@ fn below(width: f64) -> f64 {
     ((width / WIDTH_STEP).ceil() - 1.0) * WIDTH_STEP
 }
 
-/// Each part comes with a width that none of its objects is below. `find` gives the objects of the chosen layers of a part, each with
+/// `area_width` is that of the area. Each part comes with a width that none of its objects is below. `find` gives the objects of the chosen layers of a part, each with
 /// the width that it needs; without `cover` only the large ones are asked for.
 pub(super) fn count_outward<T: Send + Sync>(
-    most: usize, mut parts: Vec<(f64, T)>, find: impl Fn(&T, bool, &mut dyn FnMut(Layer, ObjectKind, f64)) + Sync,
+    most: usize, area_width: f64, mut parts: Vec<(f64, T)>, find: impl Fn(&T, bool, &mut dyn FnMut(Layer, ObjectKind, f64)) + Sync,
 ) -> Counted {
     parts.sort_by(|(one, _), (other, _)| one.total_cmp(other));
     // The threads take the parts in their order until more than `enough` objects are there. No thread waits for another one. The number
@@ -139,7 +139,7 @@ mod tests {
     fn count(most: usize, width: u32, most_cover: f64) -> (Counted, usize) {
         let seen = AtomicUsize::new(0);
         let parts = (0..width / 100).rev().map(|part| (f64::from(part * 100), part)).collect();
-        let counted = count_outward(most, parts, |part, cover, add| {
+        let counted = count_outward(most, width.into(), parts, |part, cover, add| {
             seen.fetch_add(1, Ordering::Relaxed);
             for (layer, at) in ring(*part) {
                 match layer {
@@ -175,6 +175,22 @@ mod tests {
         }
         // The ground cover ends at 500 m: 225 of it, then only large objects.
         assert_eq!(count(600, 3000, 500.0).0.too_many.map(|widths| widths.cover_width), Some(None));
+    }
+
+    /// The bug: the parts come from a circle around the square, so some lie outside it. The estimate took their width for that of the
+    /// area, and the ground cover that fits was missing.
+    #[test]
+    fn parts_outside_the_area_do_not_make_it_larger() {
+        let counted = |parts: u32| {
+            let parts = (0..parts).map(|part| (f64::from(part * 100), part)).collect();
+            count_outward(600, 1000.0, parts, |part, cover, add| {
+                for (layer, at) in ring(*part).filter(|(layer, at)| *at <= 1000.0 && (cover || *layer == Layer::Large)) {
+                    add(layer, ObjectKind::Rock, at);
+                }
+            }).too_many.unwrap()
+        };
+        assert!(counted(10).cover_width.is_some_and(|cover| fits(1000.0, cover) <= 600 && fits(1000.0, cover + 10.0) > 600));
+        assert_eq!(counted(30), counted(10));
     }
 
     /// The bug: the count of a large area went on over all of it.

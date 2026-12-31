@@ -292,7 +292,7 @@ impl ObjectRulesV5 {
     }
 
     /// Gives the objects of a base cell to `add`, from the largest free space to the smallest. Without `cover` the ground cover is left
-    /// out: a large object takes only its tint from it, and the rocks for that are still looked for.
+    /// out. That is for a count only: where a large object stands does not depend on it, but the tint of a plant does.
     pub(super) fn find(&self, ground: &GroundV5, cell: Cell, cover: bool, add: &mut dyn FnMut(Found)) {
         let centre = cell.patch_centre(self.radius);
         let lattice = Lattice::new(centre, self.radius, ground.soil_height(centre));
@@ -352,10 +352,10 @@ impl ObjectRulesV5 {
         let light = 100.0 * (1.0 - shade) * (1.0 + (site.aspect - 1.0) * SUN_PART);
         let seat = Seat { site: &site, point, depth, parent, blocked };
 
-        let has_cover = self.has_cover && COVER_DEPTHS.contains(&depth);
+        let has_cover = cover && self.has_cover && COVER_DEPTHS.contains(&depth);
         let rock = self.pick_rock(&seat, false);
         let cover_rock = has_cover.then(|| self.pick_rock(&seat, true)).flatten();
-        let cover_plant = if cover && has_cover && !blocked && cover_rock.is_none() { self.pick_plants(&seat, true, light, true).chosen } else { None };
+        let cover_plant = if has_cover && !blocked && cover_rock.is_none() { self.pick_plants(&seat, true, light, true).chosen } else { None };
         let free = !blocked && rock.is_none();
         // No point is below the finest level, so there the shade of plants that cannot stand is for nobody.
         let plants = if free || depth < *DEPTHS.end() { self.pick_plants(&seat, false, light, free) } else { Plants::default() };
@@ -366,7 +366,7 @@ impl ObjectRulesV5 {
             if let Some(row) = rock.map(Row::Rock).or(plants.chosen.map(Row::Plant)) {
                 add(found(row, false, (*up, *number)));
             }
-            if let Some(row) = cover_rock.filter(|_| cover).map(Row::Rock).or(cover_plant.map(Row::Plant)) {
+            if let Some(row) = cover_rock.map(Row::Rock).or(cover_plant.map(Row::Plant)) {
                 add(found(row, true, self.on_lattice(cell, lattice, point.cover)));
             }
         }

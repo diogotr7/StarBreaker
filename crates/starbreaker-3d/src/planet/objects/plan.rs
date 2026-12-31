@@ -153,7 +153,7 @@ impl ObjectPlan {
     pub(super) fn counted(&self, area: &Area, most: u64, stop: &AtomicBool) -> ObjectCount {
         let large_only = Squares { cover: None, ..self.squares.clone() };
         let parts = self.body.parts(&self.squares).into_iter().map(|part| (self.body.least_width(area, &part), part)).collect();
-        let Counted { numbers, too_many } = count_outward(most as usize, parts, |part, cover, add| {
+        let Counted { numbers, too_many } = count_outward(most as usize, area.width(), parts, |part, cover, add| {
             if !stop.load(Ordering::Relaxed) {
                 self.body.find(if cover { &self.squares } else { &large_only }, part, &mut |layer, kind, up| {
                     if self.choice.has(kind) {

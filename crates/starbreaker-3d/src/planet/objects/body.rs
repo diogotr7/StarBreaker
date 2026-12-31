@@ -76,7 +76,7 @@ impl BodyObjects {
         match (self, part, squares) {
             (Self::V4(body), Part::Large(cell), Squares { large: Some(area), .. }) => body.0.fill(&body.1, area, cell, &mut |object| add(Layer::Large, object)),
             (Self::V4(body), Part::Cover(patch), Squares { cover: Some(area), .. }) => body.0.fill_patch(&body.1, area, patch, &mut |object| add(Layer::Cover, object)),
-            (Self::V5(body), Part::Both(cell), _) => find_both(body, squares, *cell, &mut |layer, found| add(layer, found.stand().into())),
+            (Self::V5(body), Part::Both(cell), _) => find_both(body, squares, *cell, true, &mut |layer, found| add(layer, found.stand().into())),
             (Self::V4(_), Part::Large(_) | Part::Cover(_), _) => {}
             _ => unreachable!("a part comes from this body"),
         }
@@ -85,7 +85,11 @@ impl BodyObjects {
     /// The kind and the direction of each object that [`Self::fill`] gives. For a body of planet tech V5 it takes much less time.
     pub(super) fn find(&self, squares: &Squares, part: &Part, add: &mut dyn FnMut(Layer, ObjectKind, DVec3)) {
         match (self, part) {
-            (Self::V5(body), Part::Both(cell)) => find_both(body, squares, *cell, &mut |layer, found| add(layer, found.kind(), found.up)),
+            (Self::V5(body), Part::Both(cell)) => {
+                let (up, angle) = cell.circle(body.0.radius);
+                let has_cover = squares.cover.as_ref().is_some_and(|area| area.least_width_to(up, angle) <= area.width());
+                find_both(body, squares, *cell, has_cover, &mut |layer, found| add(layer, found.kind(), found.up));
+            }
             _ => self.fill(squares, part, &mut |layer, object| add(layer, object.kind, object.position.normalize())),
         }
     }
@@ -121,11 +125,9 @@ impl BodyObjects {
     }
 }
 
-/// The objects of a cell of a tech v5 body that stand in the square of their layer.
-fn find_both((rules, ground): &(ObjectRulesV5, GroundV5), squares: &Squares, cell: v5::Cell, add: &mut dyn FnMut(Layer, v5::Found)) {
-    let (up, angle) = cell.circle(rules.radius);
-    let has_cover = squares.cover.as_ref().is_some_and(|area| area.least_width_to(up, angle) <= area.width());
-    rules.find(ground, cell, has_cover, &mut |found| {
+/// The objects of a cell of a tech v5 body that stand in the square of their layer. `cover` is that of [`ObjectRulesV5::find`].
+fn find_both((rules, ground): &(ObjectRulesV5, GroundV5), squares: &Squares, cell: v5::Cell, cover: bool, add: &mut dyn FnMut(Layer, v5::Found)) {
+    rules.find(ground, cell, cover, &mut |found| {
         let (layer, square) = if found.cover { (Layer::Cover, &squares.cover) } else { (Layer::Large, &squares.large) };
         if square.as_ref().is_some_and(|area| area.contains(found.up, 0.0)) {
             add(layer, found);
