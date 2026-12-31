@@ -20,7 +20,7 @@ use super::air::GAME_RADIUS;
 use super::cloud_volume::Volume;
 
 /// The part of the extinction that is scatter, for the files that do not name it (`stanton2`, `pyro2`, `pyro5`,
-/// `ellis3`). Not proven: each file that has `Albedo` has this value, and so has the Mie part of the air.
+/// `ellis3`). Each file that has `Albedo` has this value, and so has the game in a GPU frame of `stanton2` (WOR-4761).
 const ALBEDO: f32 = 0.9;
 
 /// `MaxNumCloudMsOctaves` of the shader.

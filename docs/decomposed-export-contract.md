@@ -3800,7 +3800,7 @@ No sun and no weather come into it: the wind map is empty on each body. `ellis3`
 
 **The light.** A `way` is the length of a line through the layer in thicknesses *h* (in radii of the layer): (2 + *h*) / (√(*m*² + 2*h* + *h*²) + *m*), where *m* is the cosine between the line and up.
 
-1. The depth to the viewer is *V* = (extinction × *D* + *G*) × way to the viewer, that to the sun *S* = mean extinction × *D* × way to the sun: one number for the three colours, as `BetaExShadow` of the game. The clouds let exp(−*V*) through.
+1. The depth to the viewer is *V* = (extinction × *D* + *G*) × way to the viewer, that to the sun *S* = the largest of the three extinctions × *D* × way to the sun: one number for the three colours, `BetaExShadow` of the game. The clouds let exp(−*V*) through.
 2. With mean(*x*) = (1 − exp(−*x*)) / *x*, each octave *i* gives cⁱ × (*b* × mean(*V* + aⁱ*S*) × *T*^(aⁱ) + (*f* − *b*) × mean(*V* + (aⁱ + 1) *S*) × *N* × *T*^(aⁱ + 1)). *f* and *b* are the phases of Henyey and
    Greenstein for `FwdEccentricity` and `BwdEccentricity` times eⁱ. c and e are `OctaveContribution` and `OctaveEccentricityAttenuation`, a is the larger one of `OctaveAttenuation` and c. *T* is what the air lets
    through from the sun. With `UseSunlightOctaveAttenuation` off (`nyx1`) both powers of *T* are 1.
@@ -3808,21 +3808,26 @@ No sun and no weather come into it: the wind map is empty on each body. `ellis3`
 3. The light is scatter × *D* × way × (sum of the octaves × lamp + *AO* × mean(*V*) × even light) × tint × `clouds.light_tint`. *T* and the even light, which the air scatters many times, are those at `clouds.light_radius`.
 
 The shell is around the air, so its light has the air in front of the clouds in it. The images `cloud_air_*` are made and read as those of the [air](#air), with the
-ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T* and the even light there. The clouds give shadow: a ray to the sun is dimmed by exp(−*V*) in each colour.
+ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T* and the even light there. The clouds give shadow: a ray to the sun is
+dimmed by exp(−the largest extinction × *D* × its way), the same in each colour and with no *G*, as in the shadow map of the game (`PlanetVolumetricCloudsShadowGen`).
 
 **Limits**
 
 - The camera must be outside the shell. From the inside it shows nothing.
 - **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. The light of the package against that of the game, red, green and blue:
-  in the thickest clouds (the game lets less than 2 % through) 1.14, 1.12, 1.06; at 2 to 10 % 1.01, 1.03, 1.04; at 10 to 30 % 1.04, 1.01, 1.02. Nothing in the rule is fitted to that frame.
+  in the thickest clouds (the game lets less than 2 % through) 1.14, 1.12, 1.06; at 2 to 10 % 1.01, 1.03, 1.05; at 10 to 30 % 1.05, 1.02, 1.02. Nothing in the rule is fitted to that frame.
   In the thickest clouds the flat layer is the cause: the same rule in a volume, with the even light of air with no clouds, gave 0.96, 0.97 and 1.03 for the light of the clouds.
-- **Crusader** next to a screenshot: the bands are at the same places, but the thick clouds are pale grey and those of the game blue-green, and the game has more small detail. The picture of the game has a grade
-  that is not known, so it does not say how much of that is the clouds. The numbers that the game uses are to be read from a frame (WOR-4761).
-- `BetaExShadow` is made by the game from the data, and how is not known. The package takes the mean of the three colours. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
+- **Hurston** next to a GPU frame, in the same way: in the thickest clouds 0.98, 1.01, 1.02; at 2 to 10 % 0.87, 0.91, 0.94; at 10 to 30 % 0.85, 0.88, 0.90; the whole lit disc 0.95, 0.99, 1.00.
+- **Crusader** next to a GPU frame: the bands are at the same places, but the lit disc has 0.91, 0.65 and 0.79 of the light of the game. So the package is too red and the green is much too dark, and the game has
+  more small detail. The cause is not known. It is not the extinction to the sun: with the mean of the three colours the numbers are 0.94, 0.66 and 0.80.
+  An older screenshot has blue-green clouds. That is not their colour: the screen still had the display table and the exposure of deep space (WOR-4761).
+- `BetaEx` and `BetaExShadow` were read from GPU frames of three bodies (WOR-4761). `BetaEx` is `Beta` / 0.9 for each colour: 0.333, 1 and 1 on `stanton2`, 0.667, 0.778 and 0.889 on `stanton1`.
+  `BetaExShadow` is the largest of the three: 1 and 0.889. On `stanton4` all are 0.556. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
 - The rule for a is seen on one body: for microTech, with an `OctaveAttenuation` of 0.25 and an `OctaveContribution` of 1, the game uses 1. `nyx1` has the same two numbers. On all other bodies both are 0.5, so the rule changes nothing there.
 - That the two powers of *T* are 1 with `UseSunlightOctaveAttenuation` off is not seen in a frame. Only `nyx1` has it off.
 - *N* is one number for the body. On microTech one number for each texel changes the light by less than 0.5 %. The spread is largest on `pyro4`: 0.59 to 0.93 around 0.71.
 - `stanton2`, `pyro2`, `pyro5` and `ellis3` have no `Albedo` in their data. The package takes 0.9, the value in each file that has it, for each colour.
+  A GPU frame of `stanton2` has it too; the other three were not seen in a frame.
 - The stencil and the type offset turn with the shell. In the game they stay at their place while the wind moves the property map.
 - Not in the package: relief and shadow of one cloud on another, and the factors that the game has only for the shadow (`OpticalDepthControl` and `Strength`).
 - The strength and colour of the lamp are numbers in this material too (`Air Light` and `Cloud Light`).
