@@ -258,9 +258,10 @@ fn resolve(
                 && text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(PALETTE_DECAL_TEXTURE))
         });
     if palette_decal {
-        // The palette decal textures are one-channel stencil masks with
-        // linear values (R8_UNORM); the encoding is fixed, as the image
-        // differs between objects.
+        // The palette decal textures are stencil masks with linear values. The
+        // encoding and the channels are fixed, as the image differs between
+        // objects: the image has 0 in a channel that its file does not have
+        // (`decomposed::palette_decal`).
         let input = TextureInput {
             unorm: false,
             name: name.clone(),

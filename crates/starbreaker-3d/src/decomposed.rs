@@ -4711,13 +4711,12 @@ fn finalize_palette_records(
         let Some(source_path) = record.palette.decal_texture.as_deref() else {
             continue;
         };
-        record.decal_texture_export_path = export_texture_asset(
+        record.decal_texture_export_path = palette_decal::export(
             files,
             p4k,
             png_cache,
             texture_cache,
             source_path,
-            TextureFlavor::Generic,
             texture_mip,
             existing_asset_paths,
             texture_container,
@@ -10370,6 +10369,9 @@ mod record_key;
 
 #[path = "decomposed_env_probes.rs"]
 pub(crate) mod env_probes;
+
+#[path = "decomposed_palette_decal.rs"]
+mod palette_decal;
 
 #[path = "decomposed_projector_texture.rs"]
 mod projector_texture;

@@ -666,8 +666,11 @@ record"). It is not a part of the graph file.
 A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
-slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
-decal textures are one-channel masks). A palette that authors no decal (an
+slot names `$TintPaletteDecal`. The graph reads it as `linear`: its red, green
+and blue are the masks of the three decal colours. The image of a one-channel
+file (R8, BC4) has 0 in green and blue, as the game's sampler gives, and has its
+own name (`<name>_red_TEX<mip>.png`): a material slot that names the same file
+gets the grey image. A palette that authors no decal (an
 empty `decal.source_path`) gives an active material a stencil with all
 channels 0, so only the material's own textures draw. An inactive material
 (`activation_state`) with such a palette draws nothing. A decal texture that
