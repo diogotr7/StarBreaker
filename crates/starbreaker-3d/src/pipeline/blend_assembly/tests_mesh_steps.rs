@@ -2,10 +2,10 @@
 //! any pair of steps gives the game's `CalcUV2Context` frame, the gate on
 //! the submaterial's flags, and the six attributes in a written `.blend`.
 
-use starbreaker_nodes::{UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
+use starbreaker_nodes::{UV_DENSITY_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
 
 use super::mesh_steps::{
-    has_attributes, has_mesh_steps, needed_attributes, reads_mesh_steps, reads_uv_metric, vertex_steps, vertex_uv_metric,
+    has_attributes, has_mesh_steps, needed_attributes, reads_mesh_steps, reads_uv_metric, vertex_steps, vertex_uv_density, vertex_uv_metric,
     MESH_STEP_ATTRIBUTES, UV_METRIC_ATTRIBUTE,
 };
 use super::*;
@@ -200,6 +200,55 @@ fn a_hair_mesh_gets_the_uv_metric_and_no_steps() {
     assert!(has_attributes(&with, &[UV_METRIC_ATTRIBUTE]) && !has_mesh_steps(&with));
     let without = mesh_to_blend("hair", &mesh, &materials("Illum", ""), None, None, &[], &[]).unwrap();
     assert!(!has_attributes(&without, &[UV_METRIC_ATTRIBUTE]));
+}
+
+/// The snow on a rock lies by the slope of the bumps in its textures, so far away its textures get smaller (WOR-4925).
+#[test]
+fn a_mesh_that_takes_a_cover_gets_the_uv_density() {
+    let mesh = tilted_triangle(vec![submesh()]);
+    let rock = materials("Organic", "%PLANET_DRIVEN_SHADING");
+    assert_eq!(needed_attributes(&mesh, &rock), [UV_DENSITY_ATTRIBUTE]);
+    let has = |materials: &Option<crate::mtl::MtlFile>| has_attributes(&mesh_to_blend("rock", &mesh, materials, None, None, &[], &[]).unwrap(), &[UV_DENSITY_ATTRIBUTE]);
+    assert!(has(&rock) && !has(&materials("Organic", "")) && !has(&None));
+
+    // One metric on the whole triangle: 1 / its determinant is the square of the density.
+    let [uu, uv, vv] = vertex_uv_metric(&mesh).unwrap()[0];
+    let wanted = (uu * vv - uv * uv).sqrt().recip();
+    let densities = vertex_uv_density(&mesh).unwrap();
+    assert!(densities.len() == 3 && densities.iter().all(|density| (density / wanted - 1.0).abs() < 1e-4), "{densities:?}, not {wanted}");
+    // Each submesh has its own. One with no area has none.
+    let mut two = mesh.clone();
+    two.positions.extend(mesh.positions.iter().map(|place| place.map(|part| 2.0 * part)));
+    two.uvs.as_mut().unwrap().extend(mesh.uvs.clone().unwrap());
+    two.positions.extend([[1.0; 3]; 3]);
+    two.uvs.as_mut().unwrap().extend([[0.0; 2]; 3]);
+    two.indices.extend(3..9);
+    two.submeshes = [0, 3, 6].map(|first_index| SubMesh { first_index, ..submesh() }).into();
+    let densities = vertex_uv_density(&two).unwrap();
+    assert!((densities[3] / wanted - 0.25).abs() < 1e-4 && densities[6..] == [0.0; 3], "{densities:?}");
+}
+
+/// The texture streamer of the game reads the number from the record of the submesh. The exporter works it out from the mesh, which can have
+/// other submeshes than the file. Both are the same for the rocks and trees of the planets.
+#[test]
+#[ignore = "requires Data.p4k; set STARBREAKER_TEST_P4K"]
+fn the_uv_density_is_the_one_of_the_file() {
+    let path = std::env::var("STARBREAKER_TEST_P4K").expect("set STARBREAKER_TEST_P4K");
+    let p4k = starbreaker_p4k::MappedP4k::open(std::path::Path::new(&path)).expect("open Data.p4k");
+    let (mut near, mut far) = (0, Vec::new());
+    let is_model = |name: &str| name.starts_with("data\\objects\\planets\\geology\\") && name.ends_with(".cgfm");
+    for entry in p4k.entries().iter().filter(|entry| is_model(&entry.name.to_lowercase())).step_by(5) {
+        let bytes = p4k.read(entry).unwrap();
+        let (Ok(file), Ok(mesh)) = (crate::ivo::skin::SkinMesh::read(&bytes), crate::parse_skin(&bytes)) else { continue };
+        let Some(densities) = vertex_uv_density(&mesh) else { continue };
+        for submesh in &file.submeshes {
+            let first = mesh.indices[submesh.first_index as usize] as usize;
+            let ratio = densities[first] / submesh.uv_density;
+            if (ratio - 1.0).abs() < 0.02 { near += 1 } else { far.push(format!("{} {ratio} of {}", entry.name, submesh.uv_density)) }
+        }
+    }
+    println!("{near} submeshes within 2 %, {} not: {:#?}", far.len(), &far[..far.len().min(30)]);
+    assert!(near > 100 && far.len() * 50 < near);
 }
 
 /// A plant with packed values in the bits of its vertex colour (WOR-4759).

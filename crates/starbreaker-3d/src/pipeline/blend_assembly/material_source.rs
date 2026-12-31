@@ -130,6 +130,8 @@ pub(super) struct Translation<'r> {
     /// The face controls of a character that move its values.
     pub(super) face: Option<MaterialControls<'r>>,
     pub(super) cull_back: bool,
+    /// [`MaterialInputs::shrinks_textures`].
+    pub(super) shrinks_textures: bool,
     casts_no_shadow: bool,
     decal: Option<DecalSurface>,
     /// The name of the package in the add-on.
@@ -152,6 +154,7 @@ impl<'r> Translation<'r> {
             slots: package.texture_slots(translation),
             face: None,
             cull_back: culls_back(record),
+            shrinks_textures: false,
             casts_no_shadow: template(record).is_some_and(|template| template.casts_no_shadow),
             decal: decal_surface(record),
             package: package.folder_name(),
@@ -168,7 +171,7 @@ impl<'r> Translation<'r> {
     pub(super) fn inputs<'t>(&'t self, palette: Option<Palette<'t>>) -> MaterialInputs<'t> {
         MaterialInputs {
             values: &self.values, textures: &self.textures, instance_wear: DEFAULT_WEAR, palette,
-            casts_no_shadow: self.casts_no_shadow, cull_back: self.cull_back, decal: self.decal, slots: &self.slots, face: self.face.as_ref(),
+            casts_no_shadow: self.casts_no_shadow, shrinks_textures: self.shrinks_textures, cull_back: self.cull_back, decal: self.decal, slots: &self.slots, face: self.face.as_ref(),
         }
     }
 

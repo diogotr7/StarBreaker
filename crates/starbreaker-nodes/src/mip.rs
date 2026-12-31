@@ -1,4 +1,5 @@
-//! The mip group of an image, which a `sample_level` read uses: the port of
+//! The mip group of an image, which a `sample_level` read uses, and any read of a material that is seen from far away
+//! (`far_texture.rs`): the port of
 //! `importer/graph_emit_mip.py` at the tag `last-material-builder`, which has the reasons.
 //!
 //! [`Library::add_mips`] makes the packed mip images and the groups that a graph needs.
@@ -10,8 +11,10 @@ use starbreaker_blend::{IdPropValue, PtrAlloc};
 use starbreaker_shadergraph::{GraphInput, OpKind, ShaderGraph};
 
 use crate::builder::{Builder, Constant, Setting};
+use crate::far_texture::uv_scales;
 use crate::layout::arrange;
 use crate::library::Library;
+use crate::material::MaterialInputs;
 use crate::mip_chain::{mip_pngs, read_png};
 
 const PROP_MIP_SOURCE: &str = "starbreaker_mip_source";
@@ -47,14 +50,36 @@ impl Library {
         Ok(())
     }
 
+    /// Make the mip group of each texture that a material with [`MaterialInputs::shrinks_textures`] reads. `read` as in
+    /// [`Library::add_mips`]. Gives why a texture has none: the material then reads its full image at any distance.
+    pub fn add_smaller_textures(
+        &mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: &MaterialInputs, read: impl Fn(&str) -> Option<Vec<u8>>,
+    ) -> Vec<String> {
+        let scales = uv_scales(graph, material);
+        let names: Vec<_> = graph.ops.iter().filter(|op| scales.contains_key(&*op.id)).filter_map(|op| op.texture.as_deref()).collect();
+        let mut refused = Vec::new();
+        for input in graph.inputs.iter().filter(|input| names.contains(&&*input.name)) {
+            let Some(path) = material.textures[&*input.name].as_deref().filter(|path| !self.has_mips(path, input)) else { continue };
+            match read(&input.name).ok_or_else(|| "it cannot be read".to_string()).and_then(|file| read_png(&file)) {
+                Ok(image) => self.make_mips(ptrs, path, input, &image),
+                Err(error) => refused.push(format!("texture `{}`: {error}", input.name)),
+            }
+        }
+        refused
+    }
+
+    /// The mip group of the image that `input` reads, if it has one.
+    pub(crate) fn find_mips(&self, path: &str, input: &GraphInput) -> Option<usize> {
+        self.mip_groups.get(&self.find_image(path, input)?).copied()
+    }
+
     fn has_mips(&self, path: &str, input: &GraphInput) -> bool {
-        self.find_image(path, input).is_some_and(|image| self.mip_groups.contains_key(&image))
+        self.find_mips(path, input).is_some()
     }
 
     /// The mip group of the image that `input` reads. The caller has called [`Library::add_mips`].
     pub(crate) fn mip_group(&self, path: &str, input: &GraphInput) -> usize {
-        let image = self.find_image(path, input).expect("`add_mips` made the image");
-        self.mip_groups[&image]
+        self.find_mips(path, input).expect("`add_mips` made the group")
     }
 
     fn make_mips(&mut self, ptrs: &mut PtrAlloc, path: &str, input: &GraphInput, pixels: &image::RgbaImage) {

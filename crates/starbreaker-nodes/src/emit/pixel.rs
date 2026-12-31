@@ -7,6 +7,7 @@
 use starbreaker_blend::node_tree::{DriverVariable, SocketRef};
 
 use super::{number, Body, CAMERA, GEOMETRY};
+use crate::builder::Builder;
 
 /// The point attribute that the exporter writes: `(Pu.Pu, Pu.Pv, Pv.Pv)`.
 const UV_METRIC_ATTRIBUTE: &str = "starbreaker_uv_metric";
@@ -112,18 +113,24 @@ impl Body<'_, '_> {
     /// The size of one pixel at the depth of the point, in Blender units: `Frame::units` takes these to the mesh.
     fn pixel_size(&mut self, axis: usize) -> SocketRef {
         let depth = self.shared_output(CAMERA, "View Z Depth");
-        // Camera type PERSP 0, ORTHO 1. Simple expressions, so they run with scripts off.
-        let perspective = format!("((sh if fit == 2 else sw) / lens / {PIXELS}) if kind == 0 else 0");
-        let orthographic = format!("(ortho / {PIXELS}) if kind == 1 else 0");
-        let [perspective, orthographic] = [("persp", "vp", perspective), ("ortho", "vo", orthographic)].map(|(mode, viewport, expression)| {
-            let node = self.node("ShaderNodeValue", &format!("Pixel Size ({mode}, {})", AXES[axis]));
-            let own = [("vp", 2 * axis), ("vo", 2 * axis + 1)].map(|(name, index)| (name, format!("{VIEWPORT_PIXEL}[{index}]"), 0.0));
-            let variables = PIXEL_VARIABLES.map(|(name, path, fallback)| (name, path.to_string(), fallback)).into_iter().chain(own);
-            let variables = variables.map(|(name, data_path, fallback)| DriverVariable { name: name.into(), object: None, data_path, fallback: Some(fallback) });
-            let expression = format!("{viewport} if vp or vo else ({expression})");
-            self.builder.tree.drive_output(self.builder.ptrs, (node, 0), &expression, variables.collect());
-            (node, 0)
-        });
+        let [perspective, orthographic] = pixel_angle(&mut self.builder, axis);
         self.math("MULTIPLY_ADD", &[depth.into(), perspective.into(), orthographic.into()], "Pixel Size")
     }
+}
+
+/// The size of one pixel along the screen x (axis 0) or y (axis 1), in Blender units: the first number times the depth, plus the second. No
+/// scene camera gives 0 for both.
+pub(crate) fn pixel_angle(builder: &mut Builder, axis: usize) -> [SocketRef; 2] {
+    // Camera type PERSP 0, ORTHO 1. Simple expressions, so they run with scripts off.
+    let perspective = format!("((sh if fit == 2 else sw) / lens / {PIXELS}) if kind == 0 else 0");
+    let orthographic = format!("(ortho / {PIXELS}) if kind == 1 else 0");
+    [("persp", "vp", perspective), ("ortho", "vo", orthographic)].map(|(mode, viewport, expression)| {
+        let node = builder.labelled("ShaderNodeValue", &format!("Pixel Size ({mode}, {})", AXES[axis]));
+        let own = [("vp", 2 * axis), ("vo", 2 * axis + 1)].map(|(name, index)| (name, format!("{VIEWPORT_PIXEL}[{index}]"), 0.0));
+        let variables = PIXEL_VARIABLES.map(|(name, path, fallback)| (name, path.to_string(), fallback)).into_iter().chain(own);
+        let variables = variables.map(|(name, data_path, fallback)| DriverVariable { name: name.into(), object: None, data_path, fallback: Some(fallback) });
+        let expression = format!("{viewport} if vp or vo else ({expression})");
+        builder.tree.drive_output(builder.ptrs, (node, 0), &expression, variables.collect());
+        (node, 0)
+    })
 }

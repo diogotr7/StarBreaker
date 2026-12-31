@@ -26,7 +26,8 @@
 //! - [`SceneValue`]: the values of the scene that a material reads at render time.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
-//!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads.
+//!   [`Library::add_mips`] comes first: it makes the mip images that the graph reads, and
+//!   [`Library::add_smaller_textures`] those for a material that is seen from far away.
 //!
 //! The code was ported from the add-on at the tag `last-material-builder`, folder
 //! `blender_addon/starbreaker_addon/runtime/`: `shader_graph_plan.py` ([`plan`]), `importer/graph_emit.py` ([`names`],
@@ -46,6 +47,7 @@ mod card;
 mod controls;
 mod data;
 mod emit;
+mod far_texture;
 mod face_modifiers;
 mod fixed;
 mod fixed_material;
@@ -95,6 +97,7 @@ pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
 pub use emit::{object_value_attribute, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
 pub use face_modifiers::{glass_panes_group, nodraw_faces_group, zones_group, GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, ZONES_MODIFIER};
+pub use far_texture::UV_DENSITY_ATTRIBUTE;
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use glow::{GlowTexture, Glows};
 pub use glow_surface::{GlowKind, GlowSurface};

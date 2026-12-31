@@ -57,7 +57,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) near_color: [f64; 4],
     pub(crate) close_colors: [[f64; 3]; 2],
     pub(crate) height: f64,
-    /// The attributes of the instance, by name.
+    /// The attributes of the instance, by name. For a tree that reads them also the attributes of the mesh, and by its label the
+    /// value that a driver gives to a node.
     pub(crate) instance: &'a [(&'a str, [f64; 3])],
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
@@ -149,6 +150,8 @@ impl<'a> Reader<'a> {
                     name => panic!("{name}"),
                 }
             }
+            "ShaderNodeValue" => self.instance.iter().find(|(label, _)| *label == data.label).unwrap_or_else(|| panic!("no value for {}", data.label)).1,
+            "ShaderNodeAttribute" if let Some((_, value)) = self.instance.iter().find(|(name, _)| Some(*name) == text_setting(data, "attribute_name")) => *value,
             "ShaderNodeAttribute" => {
                 assert_eq!((text_setting(data, "attribute_name"), &*data.outputs().nth(output).unwrap().name), (Some(GROUND_HEIGHT), "Factor"));
                 [self.height; 3]
@@ -223,6 +226,8 @@ impl<'a> Reader<'a> {
                     () if is("DIVIDE") => if b == 0.0 { 0.0 } else { a / b },
                     () if is("SQRT") => a.max(0.0).sqrt(),
                     () if is("POWER") => a.powf(b),
+                    // Blender's logarithm of 0 is 0.
+                    () if is("LOGARITHM") => if a > 0.0 { a.log(b) } else { 0.0 },
                     () if is("EXPONENT") => a.exp(),
                     () if is("FLOOR") => a.floor(),
                     () if is("ROUND") => (a + 0.5).floor(),

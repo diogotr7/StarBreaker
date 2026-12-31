@@ -23,6 +23,7 @@ mod view;
 
 pub use attributes::{COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE, VERTEX_COLOR};
 pub use object_value::object_value_attribute;
+pub(crate) use pixel::pixel_angle;
 pub use view::View;
 
 use operations::{math_operation, vector_operation};

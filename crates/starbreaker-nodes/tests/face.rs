@@ -27,7 +27,7 @@ fn tree(library: &mut Library, pattern_on: bool) -> NodeTree {
         ("Colour", TextureSlot { name: "TexSlot9", default: Some("//White.png".into()) }),
     ].into_iter().collect();
     let inputs = MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &slots, face: Some(&face),
+        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette: None, slots: &slots, face: Some(&face),
     };
     library.material_tree(&mut PtrAlloc::new(0x1000), &graph, inputs)
 }
