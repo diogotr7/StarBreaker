@@ -42,8 +42,11 @@ pub struct Water {
 }
 
 impl Builder<'_> {
-    /// `ground`, a shader, with the water over it. `sunlight` is what the air lets through of the sun.
-    pub(crate) fn water_on_ground(&mut self, ground: SocketRef, sea: SeaPlace, water: &Water, air: &GroundAir, sunlight: SocketRef) -> SocketRef {
+    /// `ground`, a shader, with the water over it. `body` is that of [`Builder::up_from`]. `sunlight` is what the
+    /// air lets through of the sun.
+    pub(crate) fn water_on_ground(
+        &mut self, ground: SocketRef, body: u64, sea: SeaPlace, water: &Water, air: &GroundAir, sunlight: SocketRef,
+    ) -> SocketRef {
         let depth = self.number("SUBTRACT", &[sea.level.into(), sea.height.into()], "");
         let depth = self.number("DIVIDE", &[depth.into(), water.full_depth.into()], "");
         let depth = self.number("MINIMUM", &[depth.into(), 1.0.into()], "Depth Share");
@@ -56,7 +59,7 @@ impl Builder<'_> {
         let forward = self.number("MULTIPLY", &[forward.into(), forward.into()], "");
         let phase = self.number("DIVIDE", &[((1.0 - FORWARD * FORWARD) / (4.0 * PI * EXTINCTION)).into(), forward.into()], "Water Phase");
 
-        let up = self.up();
+        let up = self.up_from(body);
         let down = self.measure("DOT_PRODUCT", &[up.into(), sight.into()], "");
         let facing = self.number("MULTIPLY", &[down.into(), (-1.0).into()], "");
         let fresnel = self.schlick(facing, "Fresnel");

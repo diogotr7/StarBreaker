@@ -3525,6 +3525,7 @@ of its system (WOR-4650, WOR-4664, WOR-4665, WOR-4666, WOR-4738).
 and renders in Blender with no add-on. The add-on does not load these packages.
 
 It is not a model of the ground: there is no relief, and no city light yet. A sea of ice or water is there, and the clouds as one flat layer.
+With `--at` and `--width` the command writes another package, with the real ground of one area, see [Area of the ground](#area-of-the-ground).
 
 ### Files
 
@@ -3597,6 +3598,7 @@ rest. All lengths are in metres.
 | `sun.color`, `sun.brightness` | Linear colour, and the factor on it at this distance. |
 | `sun.curve_covers_distance` | `false` when the body is outside the brightness curve of the star; see below. |
 | `sun.lamp_strength` | Strength of the Blender sun lamp: π × `brightness`. |
+| `area` | The package of an area only, see [Area of the ground](#area-of-the-ground). |
 | `camera` | `position`, `target` and `up` from the centre of the body in the axes of the star system; `lens_mm`, `sensor_width_mm`, `resolution` in pixels, `clip_start`, `clip_end`. |
 
 ### Units and axes
@@ -3805,6 +3807,96 @@ No command writes these yet (WOR-4757): `scene.blend` can have them, `scene.json
 - The camera is a choice, not game data: a 50 mm lens on a 36 mm sensor, 1920 × 1080, the disc on 80 % of the
   height, as far north as the sun and 45° to the east of it, so that day and night both show. It sees from
   1 % of its height above the ground to twice the distance to the far side of the body.
+
+### Area of the ground
+
+`starbreaker planet export <body> <output> --at <place> --width <km> [--detail <m>]` writes a package with the real height and
+colour of one square area of the ground (WOR-4737). It has the ground only: no buildings, rocks or plants. A package with no area
+is as above: nothing in it changes.
+
+- `--at` is the name of a place on the star map, such as `"New Babbage"`, or `latitude,longitude` in degrees, such as
+  `36.21,-146.98`. North and east are positive. The longitude 0 is at +X of the body and 90 at +Y.
+- `--width` is the width of the square in kilometres.
+- `--detail` is the distance from one point to the next in metres. Without it the command takes the finest that fits: the larger of
+  the detail of the game's ground tiles and width / 4000. A finer number than that of the tiles is raised to it, for there is nothing more to show.
+
+The command first prints the points, the memory that Blender needs and the size of the file. `plan_area` in
+`crates/starbreaker-3d/src/planet/ground/area.rs` works them out, and the app can call it too. The command stops, says why and writes nothing when:
+
+- the area has more than 4000 points on a side (16 million points);
+- it is wider than π/4 of the radius of the body;
+- the body is a star or a gas giant, or its ground tiles are not known;
+- the body has no place of that name.
+
+**Package.** `Packages/<body>_<latitude>_<longitude>_<width>km/`, for example `stanton4_36.21_-146.98_10km`, next to the package of the body.
+The images in `Data/` are the same files. The colours of the ground are in the mesh and need no image.
+
+**Scene**
+
+- The origin is the ground at the centre of the area, or the sea where the ground is under it. +X is east, +Y north and +Z up. One unit is 1000 m as in each planet package.
+- `<body> Area` is the ground: the square, and rings around it. `<body>` is the smooth rest of the sphere, with its centre far under the origin. The
+  two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
+- Each ring has steps two times as wide as the ring inside it. Where two rings meet, the wide faces are cut so that they use all the points of the fine side.
+- The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. The ground gives back the light of the sky, and without the setting
+  Cycles takes each face for a lamp: 10.6 GB of memory and 21 s for a render, in place of 3.1 GB and 7 s (6.2 million points).
+- Up to 22.5° from the centre the ground has its full height and its own colours. From there to 45° both go smoothly over to the flat sphere and its
+  colours from space.
+- The sea is flat, at its own height. The ground under it is not in the mesh.
+
+**Height.** The rule of the game for its ground tiles: the global height map and the local tiles that the climate selects. `ground.rs` has all steps.
+A wide step reads a smaller level of the maps.
+
+**Colour.** The near colour table and the bedrock on steep ground, as the game has them close by. The colours are in the mesh, one for each point. Where a step is
+wider than the pattern of the ground, the point has the mean of up to 4 × 4 colours.
+
+| Layer of the points | Content |
+| --- | --- |
+| `Ground Colour` | Byte colour, sRGB. Alpha is the share of this colour over that of the body from space: 1 in the area, 0 at the end of the rings. |
+| `Ground Height` | Bodies with a sea only. The height in the values of the height map, to compare with `surface.sea.level`. |
+
+**Light and camera.** The system file has the body at one hour of its day, and most places are then in the dark. The package turns the body around
+its north axis until it is morning in the area: the sun is 45° of longitude to the east. The sky turns with it. The camera looks at the
+area from the south, 25° down, or steeper where a hill is in the way. Both are choices, not game data.
+
+**The record `area`.** Lengths are in metres.
+
+| Field | Meaning |
+| --- | --- |
+| `object` | Name of the object with the ground. |
+| `latitude`, `longitude` | Of the centre, in degrees. |
+| `width`, `step` | Width of the square, and the distance from one point to the next. |
+| `points` | Points of the ground, with those of the rings. |
+| `origin` | Origin of the scene, from the centre of the body in the body's own axes. |
+| `height` | Height of the origin over `radius`. |
+| `axes` | `east`, `north` and `up` of the scene as unit vectors in the body's own axes. |
+| `full_relief_to`, `relief_ends_at` | The two angles from the centre between which the ground goes over to the sphere, in degrees. |
+| `day_turn` | Degrees around the north axis that the body has turned since the hour of the system file. |
+| `sun_direction` | To the sun, in the axes of the scene. |
+| `layers` | Names of the layers of the points. |
+
+In this package `camera` has metres from the origin of the scene, in its axes. `position`, `rotation` and `sun.direction` are as in the system
+file, with no `day_turn`.
+
+**Limits**
+
+- The shells of the air and the clouds show only their outer side. So a camera inside the air sees no haze, no blue sky and no clouds: from near the ground the sky is
+  black with stars. The light on the ground does not change: it has the sun after its way through the air and the light of the sky.
+- `planet_package_check.py` checks the packages of whole bodies only.
+
+**Compared with the game** (WOR-4737). Two areas 10 km wide with a point each 5 m: Daymar at -5.18, -5.67 and microTech at 36.21, -146.98. Method: a Cycles render with the camera and
+the sun of a GPU frame 1 km above the ground, against the depth and the colour buffer of that frame, on the pixels that are ground in both.
+
+| Distance from the camera | Distance error, median of the absolute value: Daymar / microTech | Colour error, median, of 255: Daymar / microTech |
+| --- | --- | --- |
+| under 1.5 km | 0.21 / 0.25 m | 1.7 / 0.9 |
+| 1.5 to 3 km | 0.4 to 1.1 / 0.4 to 0.8 m | 1.3 to 1.7 / 0.9 to 1.0 |
+| 3 to 10 km | 2.2 to 6.1 / 1.9 to 4.0 m | 1.2 to 1.6 / 1.2 to 1.8 |
+| over 10 km | 18 / 35 to 53 m | 1.1 / 1.0 |
+
+- The colour is the square root of the linear value, as in the buffer of the game. The mean colour of each distance is equal within 0.013 (linear).
+- At the edges of the bedrock the colour can be that of the other side. So the mean error on microTech is 5 to 17 of 255.
+- The lit ground of microTech is 15 to 25 % too bright near the camera. The game has shadows of trees and rocks there and air in front of it; how much comes from what is not measured. On Daymar it is 0 to 11 % off.
+- In views from 1 km, 10 km, a quarter of the radius and 1.5 radii above the ground no edge of the area, of a ring or of the smooth rest shows.
 
 ### Refused bodies
 

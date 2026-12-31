@@ -6,7 +6,7 @@
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use starbreaker_3d::planet::{Area, Ground, Planet, area_cost, find_planet, named_places};
+use starbreaker_3d::planet::{Area, Ground, Planet, find_planet, named_places, plan_area};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
@@ -116,8 +116,8 @@ fn an_area_of_daymar_has_heights_colours_and_a_cost() {
     let ground = Ground::load(&p4k, &planet).unwrap();
     let centre = objects(&p4k, &planet).into_iter().map(|(_, position)| position)
         .find(|position| (length(*position) - f64::from(planet.radius)).abs() < 6000.0).unwrap();
-    let cost = area_cost(&p4k, &planet, centre, 3000.0, 8.0).unwrap();
-    assert!((1.5..2.5).contains(&cost.finest_step), "{cost:?}");
+    let (area, cost) = plan_area(&p4k, &planet, centre, 3000.0, None).unwrap();
+    assert!((1.5..2.5).contains(&cost.finest_step) && area.step() <= cost.finest_step && cost.blocked.is_none(), "{cost:?}");
 
     let [fine, coarse] = [8.0, 128.0].map(|step| Area::new(&planet, centre, 3072.0, step).unwrap());
     let [fine_heights, coarse_heights] = [&fine, &coarse].map(|area| ground.heights(area));

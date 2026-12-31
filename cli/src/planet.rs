@@ -2,12 +2,16 @@
 //!
 //! `planet list` prints the star systems as a tree: the star, its planets, their moons. `planet info <body>`
 //! prints what the reader (`starbreaker_3d::planet`) keeps of one body as JSON.
-//! `planet export <body>` writes a Blender package of one star, planet or moon.
+//! `planet export <body>` writes a Blender package of one star, planet or moon. With `--at` and `--width` it is a package
+//! with the real ground of one area.
 
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use starbreaker_3d::planet::{Body, Planet, StarSystem, export_planet, export_star, find_planet, find_star, planet_scene_path, planet_tree, star_scene_path};
+use starbreaker_3d::planet::{
+    AreaCost, Body, Planet, StarSystem, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star, plan_area,
+    planet_scene_path, planet_tree, star_scene_path,
+};
 use starbreaker_datacore::database::Database;
 
 use crate::common::{ExportOpts, load_dcb_bytes, load_p4k};
@@ -36,6 +40,16 @@ pub enum PlanetCommand {
         body: String,
         /// The export root: gets `Packages/<body>/` and the images below `Data/`
         output: PathBuf,
+        /// Export one area with its real ground, around this place: a name of the star map such as "New Babbage", or
+        /// `latitude,longitude` in degrees such as 36.21,-146.98
+        #[arg(long, requires = "width", allow_hyphen_values = true)]
+        at: Option<String>,
+        /// Width of the area in kilometres
+        #[arg(long, requires = "at")]
+        width: Option<f64>,
+        /// Metres from one point of the ground to the next. Without it, the finest detail that fits
+        #[arg(long, requires = "at")]
+        detail: Option<f64>,
         /// Path to Data.p4k
         #[arg(long, env = "SC_DATA_P4K")]
         p4k: Option<PathBuf>,
@@ -67,19 +81,37 @@ impl PlanetCommand {
                 println!("{}", serde_json::to_string_pretty(&planet)?);
                 Ok(())
             }
-            Self::Export { body, output, p4k } => {
+            Self::Export { body, output, at, width, detail, p4k } => {
                 let (p4k, dcb_bytes) = load_dcb_bytes(p4k.as_deref(), None)?;
                 let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for planet export".into()))?;
                 let db = Database::from_bytes(&dcb_bytes)?;
                 let opts = ExportOpts::default();
                 let (id, scene) = if let Some(star) = find_star(&p4k, &db, &body)? {
+                    if at.is_some() {
+                        return Err(CliError::InvalidInput(format!("{}: a star has no ground, so it has no area", star.id)));
+                    }
                     let scene = star_scene_path(&star);
                     with_decomposed_export(&output, &scene, &opts, &p4k, |_, _| Ok(export_star(&p4k, &star)?))?;
                     (star.id, scene)
                 } else {
                     let planet = find_planet(&p4k, &body)?;
-                    let scene = planet_scene_path(&planet);
-                    with_decomposed_export(&output, &scene, &opts, &p4k, |_, _| Ok(export_planet(&p4k, &db, &planet)?))?;
+                    let area = match at.zip(width) {
+                        Some((at, width)) => {
+                            let centre = find_place(&p4k, &db, &planet, &at)?;
+                            let (area, cost) = plan_area(&p4k, &planet, centre, width * 1000.0, detail)?;
+                            eprintln!("{}", cost_line(&cost));
+                            if let Some(reason) = cost.blocked {
+                                return Err(CliError::InvalidInput(reason));
+                            }
+                            Some(area)
+                        }
+                        None => None,
+                    };
+                    let scene = area.as_ref().map_or_else(|| planet_scene_path(&planet), |area| area_scene_path(&planet, area));
+                    with_decomposed_export(&output, &scene, &opts, &p4k, |_, _| Ok(match &area {
+                        Some(area) => export_planet_area(&p4k, &db, &planet, area)?,
+                        None => export_planet(&p4k, &db, &planet)?,
+                    }))?;
                     (planet.id, scene)
                 };
                 eprintln!("Written {id} to {}", output.join(scene).display());
@@ -87,6 +119,14 @@ impl PlanetCommand {
             }
         }
     }
+}
+
+/// What an area costs, before its export starts.
+fn cost_line(cost: &AreaCost) -> String {
+    format!(
+        "A point each {:.2} m (the ground of the game has one each {:.2} m), {:.1} million points with the ground around the area. Blender needs about {:.1} GB of memory, the file about {:.2} GB of disk",
+        cost.step, cost.finest_step, cost.points as f64 / 1e6, cost.memory as f64 / 1e9, cost.file as f64 / 1e9,
+    )
 }
 
 type Row = [String; 9];

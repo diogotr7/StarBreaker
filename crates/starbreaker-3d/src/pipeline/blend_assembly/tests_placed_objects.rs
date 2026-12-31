@@ -16,7 +16,7 @@ use crate::planet::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
 /// A small star: the scene that needs no image but the sky.
 fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> PlanetScene<'a> {
     PlanetScene {
-        package: body, body, radius, body_rotation: [0.0; 3],
+        package: body, body, radius, body_rotation: [0.0; 3], area: None,
         surface: BodySurface::Star(StarSurface { color: [0.3, 0.25, 0.2], strength: 1.0, image: None }),
         camera: Place::default(), lens_mm: 50.0, sensor_width_mm: 36.0, clip_start: 1.0, clip_end: 1.0e6, picture: [1280, 720],
         sky: "Data/x/sky.world.exr", sky_strength: 1.0, placed,

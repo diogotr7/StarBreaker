@@ -4,7 +4,7 @@
 //! The global maps have a texel every few kilometres. The game puts ground tiles of a few kilometres on top of
 //! them: a splat map names a tile for each of its cells, and each point is a mix of the tiles of the four cells
 //! around it. `mapping` says where a point falls, `tiles` reads the files of the tiles, `map` filters an image,
-//! `area` has the grid and what it costs.
+//! `area` has the grid and what it costs, `rings` the ground around it.
 //!
 //! The rule is that of the shader `PlanetTerrain` (WOR-4736). The height is checked against the places of the system
 //! files, which stand on the ground: `tests/planet_ground.rs`. The colour and the bedrock are checked against GPU
@@ -17,6 +17,7 @@
 mod area;
 mod map;
 mod mapping;
+mod rings;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -27,7 +28,8 @@ use serde::Serialize;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
-pub use area::{Area, AreaCost, area_cost};
+pub use area::{Area, AreaCost, plan_area};
+pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 
 use self::map::{Map, mix};
 use self::mapping::{Mapping, Spot, TilePlace, equator_axes, pole_axes};
@@ -42,6 +44,8 @@ const TILE_HEIGHT_RANGE: f64 = 2000.0;
 const TABLE_LEVEL: f64 = 0.5;
 /// `BedrockHumidityStr`: a dry tile has no bedrock.
 const BEDROCK_HUMIDITY: f64 = 1.4;
+/// The most colours along the way to the next point that count for the colour of a point. Chosen.
+const MOST_COLORS: f64 = 4.0;
 /// The ground is bedrock from this value of its mask on.
 const BEDROCK_MASK: f64 = 0.01;
 
@@ -184,6 +188,22 @@ impl Ground {
     /// [`Self::color`] of each point of `area`, in the order of [`Area::direction`].
     pub fn colors(&self, area: &Area) -> Vec<[f32; 3]> {
         area.collect(|up| self.color_at(up, area.step()))
+    }
+
+    /// The mean colour of the ground around a point, for points that are `step` metres apart. Steep places are bedrock, and
+    /// they are gone in the mean of the slope. So a wide step takes the mean of the colours and not the colour of the mean.
+    pub(super) fn mean_color(&self, up: DVec3, step: f64) -> [f32; 3] {
+        let texels = self.tiles.iter().map(|tile| tile.normal.rows()).max().unwrap_or(1);
+        let side = (step / self.mapping.texel(up, texels)).ceil().clamp(1.0, MOST_COLORS);
+        let (right, down) = up.any_orthonormal_pair();
+        let count = side as usize;
+        let beside = |index: usize| ((index as f64 + 0.5) / side - 0.5) * step / self.mapping.radius;
+        let mut sum = [0.0; 3];
+        for place in 0..count * count {
+            let color = self.color_at((up + right * beside(place % count) + down * beside(place / count)).normalize(), step / side);
+            sum.iter_mut().zip(color).for_each(|(sum, channel)| *sum += channel / (side * side) as f32);
+        }
+        sum
     }
 
     fn height_at(&self, up: DVec3, step: f64) -> f64 {

@@ -10,8 +10,9 @@
 
 use starbreaker_blend::node_tree::SocketRef;
 
-use crate::builder::{Builder, Operand};
+use crate::builder::{Builder, Operand, Setting};
 use crate::library::Library;
+use crate::planet::GROUND_HEIGHT;
 use crate::planet_water::Water;
 use crate::surface::TextureFile;
 
@@ -77,8 +78,7 @@ impl Library {
         let at = builder.vector("ADD", &[uv.into(), [right, -down, 0.0].into()], "Height Map UV");
         let height = self.planet_image(builder, &TextureFile::data(sea.height.to_string()), at, "Height Map", "REPEAT");
         let [height, ..] = builder.split("ShaderNodeSeparateColor", height);
-        let is_sea = builder.number("GREATER_THAN", &[sea.level.into(), height.into()], "Is Sea");
-        SeaPlace { height, level: sea.level, is_sea }
+        builder.under_level(height, sea.level)
     }
 
     /// The ice over a ground of the colour `albedo` with no smoothness. `uv` is the place on the global maps.
@@ -101,6 +101,19 @@ impl Library {
 }
 
 impl Builder<'_> {
+    fn under_level(&mut self, height: SocketRef, level: f64) -> SeaPlace {
+        let is_sea = self.number("GREATER_THAN", &[level.into(), height.into()], "Is Sea");
+        SeaPlace { height, level, is_sea }
+    }
+
+    /// The place of the sea on the mesh of an area: the mesh has the height, with that of the ground tiles in it.
+    pub(crate) fn area_sea_place(&mut self, sea: &Sea) -> SeaPlace {
+        let height = self.labelled("ShaderNodeAttribute", GROUND_HEIGHT);
+        self.set(height, "attribute_name", Setting::Text(GROUND_HEIGHT));
+        let height = self.output(height, "Fac");
+        self.under_level(height, sea.level)
+    }
+
     /// `a` where `part` is 0, `b` where it is 1.
     pub(crate) fn mixed(&mut self, a: Operand, b: Operand, part: SocketRef, label: &str) -> SocketRef {
         let rest = self.number("SUBTRACT", &[1.0.into(), part.into()], "");

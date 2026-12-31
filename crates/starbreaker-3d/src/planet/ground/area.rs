@@ -1,22 +1,26 @@
-//! A square of ground as a grid of points ([`Area`]), and what it costs in Blender ([`area_cost`]).
+//! A square of ground as a grid of points ([`Area`]), and what it costs in Blender ([`plan_area`]).
 
-use std::f64::consts::PI;
-
-use glam::DVec3;
+use glam::{DMat3, DVec3};
 use rayon::prelude::*;
 use serde::Serialize;
 use starbreaker_p4k::MappedP4k;
 
 use super::mapping::Mapping;
+use super::rings::{FULL_RELIEF, ring_points};
 use super::tiles::tile_files;
 use crate::Error;
 use crate::planet::{Planet, planet_error};
 
-/// Bytes, measured in Blender 5.3.1 with height meshes of 1, 4 and 16 million points, each saved, opened and rendered
-/// once with Cycles (WOR-4741): 1.2, 2.1 and 5.4 GB of memory, and files of 29, 116 and 479 MB.
-const BLENDER_MEMORY: f64 = 0.92e9;
-const MEMORY_PER_POINT: f64 = 280.0;
-const FILE_PER_POINT: f64 = 30.0;
+/// The most steps from one side of an area to the other: 16 million points. With the rings, Blender needs about 7 GB
+/// for them. A choice, not game data.
+const MAX_STEPS: u32 = 4000;
+/// Bytes, measured in Blender 5.3.1, each scene opened and rendered once with Cycles. The package of a body with no area
+/// needed 1.33 GB for Daymar and 1.43 for microTech. With an area: 3.07 GB for 6.2 million points of Daymar, 3.33 and 7.16 for
+/// 6.6 and 19.6 million of microTech.
+const BLENDER_MEMORY: f64 = 1.4e9;
+const MEMORY_PER_POINT: f64 = 295.0;
+/// The files of the same areas: 30 bytes for each point, and 34 with the heights for a sea.
+const FILE_PER_POINT: f64 = 34.0;
 
 /// A square area of a body with a grid of points on it.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,9 +34,10 @@ pub struct Area {
     steps: u32,
 }
 
-/// What an [`Area`] costs.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+/// What an [`Area`] costs, with the rings around it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AreaCost {
+    /// Points of the mesh: of the area and of the rings.
     pub points: u64,
     /// Metres between two points.
     pub step: f64,
@@ -42,28 +47,80 @@ pub struct AreaCost {
     pub memory: u64,
     /// Bytes of the Blender file.
     pub file: u64,
+    /// Why the area cannot be exported: it is over the limit.
+    pub blocked: Option<String>,
 }
 
 impl Area {
     /// `centre` is a direction from the centre of the body, in its own axes. `width` is along the ground, in metres.
     /// The points are at most `step` metres apart.
     pub fn new(planet: &Planet, centre: [f64; 3], width: f64, step: f64) -> Result<Self, Error> {
-        let fail = |reason: String| planet_error(&planet.container, reason);
-        let radius = f64::from(planet.radius);
-        let centre = DVec3::from(centre).try_normalize().ok_or_else(|| fail(format!("{centre:?} is not a direction")))?;
-        // A quarter of the way around the body is one side of a cube around it. A wider grid folds.
-        let widest = PI / 2.0 * radius;
+        Self::around(planet.radius.into(), centre.into(), width, step).map_err(|reason| planet_error(&planet.container, reason))
+    }
+
+    /// The same on a body of `radius`.
+    pub(super) fn around(radius: f64, centre: DVec3, width: f64, step: f64) -> Result<Self, String> {
+        let centre = centre.try_normalize().ok_or_else(|| format!("{centre} is not a direction"))?;
+        // The grid and its rings are one side of a cube around the body, a quarter of the way around it. The rings need the
+        // outer half to go over into the smooth sphere.
+        let widest = 2.0 * FULL_RELIEF * radius;
         if !(width > 0.0 && width <= widest) {
-            return Err(fail(format!("an area of {width} m does not fit: the width is more than 0 and at most {widest:.0} m")));
+            return Err(format!("an area {} km wide does not fit: the width is more than 0 and at most {:.0} km", width / 1000.0, widest / 1000.0));
         }
-        let steps = (width / step).ceil();
+        // A step that came from the width by a division fits it, also when the last digit is off.
+        let steps = (width / step - 1e-6).ceil().max(1.0);
         if !(step > 0.0 && steps < f64::from(u32::MAX)) {
-            return Err(fail(format!("a step of {step} m does not fit an area of {width} m")));
+            return Err(format!("a detail of {step} m does not fit an area {} km wide", width / 1000.0));
         }
         // At a pole, east is as at the longitude 0.
         let (sine, cosine) = centre.y.atan2(centre.x).sin_cos();
         let east = DVec3::new(-sine, cosine, 0.0);
         Ok(Self { radius, centre, east, north: centre.cross(east), width, steps: steps as u32 })
+    }
+
+    /// The direction of the centre from the centre of the body, in its own axes.
+    pub fn centre(&self) -> [f64; 3] {
+        self.centre.to_array()
+    }
+
+    /// Latitude and longitude of the centre in degrees. The longitude is `atan2(y, x)` in the axes of the body.
+    pub fn place(&self) -> [f64; 2] {
+        [self.centre.z.clamp(-1.0, 1.0).asin(), self.centre.y.atan2(self.centre.x)].map(f64::to_degrees)
+    }
+
+    /// From one side to the other along the ground, in metres.
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+
+    /// East, north and up at the centre, as columns, in the axes of the body.
+    pub(in crate::planet) fn axes(&self) -> DMat3 {
+        DMat3::from_cols(self.east, self.north, self.centre)
+    }
+
+    /// Why the area cannot be exported: it has too many points.
+    pub(in crate::planet) fn blocked(&self) -> Option<String> {
+        (self.steps > MAX_STEPS).then(|| {
+            let (wide, most) = (self.width / 1000.0, u64::from(MAX_STEPS + 1).pow(2) / 1_000_000);
+            let fits = self.width / f64::from(MAX_STEPS);
+            format!("an area {wide} km wide with a point each {:.2} m has {} million points, and at most {most} million fit. Take a detail of {fits:.2} m or more, or a smaller area",
+                self.step(), self.points() / 1_000_000)
+        })
+    }
+
+    /// Steps from one side of the grid to the other.
+    pub(super) fn steps(&self) -> u32 {
+        self.steps
+    }
+
+    /// The radius of the body.
+    pub(super) fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The angle from the centre of the grid to one of its sides, seen from the centre of the body.
+    pub(super) fn half_angle(&self) -> f64 {
+        self.width / self.radius / 2.0
     }
 
     /// Points on one side of the grid.
@@ -87,8 +144,17 @@ impl Area {
     }
 
     fn up(&self, column: u32, row: u32) -> DVec3 {
-        let along = |index: u32| (((f64::from(index) / f64::from(self.steps)) - 0.5) * self.width / self.radius).tan();
-        (self.centre + self.east * along(column) + self.north * along(row)).normalize()
+        self.at([column, row].map(|index| self.line(index)))
+    }
+
+    /// The angle of a column or a row from the centre.
+    pub(super) fn line(&self, index: u32) -> f64 {
+        (f64::from(index) / f64::from(self.steps) - 0.5) * self.width / self.radius
+    }
+
+    /// The direction with these two angles from the centre, to the east and to the north.
+    pub(super) fn at(&self, [east, north]: [f64; 2]) -> DVec3 {
+        (self.centre + self.east * east.tan() + self.north * north.tan()).normalize()
     }
 
     /// `answer` for each point.
@@ -99,18 +165,26 @@ impl Area {
     }
 }
 
-/// What the area of [`Area::new`] costs. It reads no image, so it is quick enough to follow a slider.
-pub fn area_cost(p4k: &MappedP4k, planet: &Planet, centre: [f64; 3], width: f64, step: f64) -> Result<AreaCost, Error> {
+/// The area of [`Area::new`] and what it costs. It reads no image, so it is quick enough to follow a slider.
+///
+/// Without a `step` the area gets the finest one that fits. No step is finer than the ground tiles of the game: that
+/// would show nothing new.
+pub fn plan_area(p4k: &MappedP4k, planet: &Planet, centre: [f64; 3], width: f64, step: Option<f64>) -> Result<(Area, AreaCost), Error> {
     let mapping = Mapping::of(planet)?;
-    let area = Area::new(planet, centre, width, step)?;
+    // To check the numbers before the tiles are read.
+    let wanted = Area::new(planet, centre, width, step.unwrap_or(width))?;
     let sizes = tile_files(p4k, planet)?.iter().map(|tile| tile.height_size(p4k)).collect::<Result<Vec<u32>, Error>>()?;
     let rows = sizes.into_iter().max().ok_or_else(|| planet_error(&planet.container, "uniqueEcoSystemsGUIDs names no ground tile"))?;
-    let points = area.points();
-    Ok(AreaCost {
+    let finest_step = mapping.texel(wanted.centre, rows as usize);
+    let area = Area::new(planet, centre, width, step.unwrap_or(width / f64::from(MAX_STEPS)).max(finest_step))?;
+    let points = area.points() + ring_points(&area);
+    let cost = AreaCost {
         points,
         step: area.step(),
-        finest_step: mapping.texel(area.centre, rows as usize),
+        finest_step,
         memory: (BLENDER_MEMORY + MEMORY_PER_POINT * points as f64) as u64,
         file: (FILE_PER_POINT * points as f64) as u64,
-    })
+        blocked: area.blocked(),
+    };
+    Ok((area, cost))
 }

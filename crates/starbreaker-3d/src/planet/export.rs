@@ -1,17 +1,20 @@
-//! Writes the package of a body: [`export_planet`]. [`insert_package`] is also for the package of a star.
+//! Writes the package of a body: [`export_planet`], and [`export_planet_area`] with the relief of one [`Area`].
+//! [`insert_package`] is also for the package of a star.
 //!
 //! `scene.blend` opens and renders in Blender with no add-on. `scene.json` has the numbers behind
 //! it, in metres. The contract is the chapter "Planet packages" in
 //! `docs/decomposed-export-contract.md`.
 
-use glam::{DVec3, EulerRot};
+use glam::DVec3;
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
 use starbreaker_nodes::{self as nodes, Ground};
 use starbreaker_p4k::MappedP4k;
 
+use super::Area;
 use super::air::Air;
 use super::air_images::AirImages;
+use super::area_export::{AreaGround, area_package, euler};
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
 use super::sea::{Sea, SeaLook, SeaPart};
@@ -21,7 +24,7 @@ use super::{ColorMip, Planet, far_colors, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::DecomposedExport;
-use crate::pipeline::blend_assembly::{BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp};
+use crate::pipeline::blend_assembly::{AreaScene, BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, area_object};
 use crate::skybox::export_world;
 
 /// How far from the centre the sun lamp stands, in radii. A sun lamp lights the same from each
@@ -33,6 +36,11 @@ pub fn planet_scene_path(planet: &Planet) -> String {
     package_file(&planet.id, "scene.json")
 }
 
+/// Export-root-relative path of the `scene.json` of an area.
+pub fn area_scene_path(planet: &Planet, area: &Area) -> String {
+    package_file(&area_package(planet, area), "scene.json")
+}
+
 pub(super) fn package_file(id: &str, file: &str) -> String {
     format!("Packages/{id}/{file}")
 }
@@ -42,12 +50,27 @@ pub(super) fn package_file(id: &str, file: &str) -> String {
 /// It fails for a body whose system folder has no sky, no star or no placement of the body: the
 /// package has no made-up light.
 pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<DecomposedExport, Error> {
+    export(p4k, db, planet, None)
+}
+
+/// The files of the package of a body with the real height of `area`. It is a package of its own, beside that of the
+/// body.
+///
+/// It fails too for a body whose ground is not known ([`super::Ground`]) and for an area with too many points.
+pub fn export_planet_area(p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area) -> Result<DecomposedExport, Error> {
+    export(p4k, db, planet, Some(area))
+}
+
+fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) -> Result<DecomposedExport, Error> {
     let sources = GroundSources::of(p4k, planet)?;
     let sky = Sky::of(p4k, db, planet)?;
     let mut files = OutputFiles::new();
     let images = sources.export(p4k, planet, &mut files)?;
     let sea = SeaImages::export(p4k, planet, &mut files)?;
     let radius = f64::from(planet.radius);
+    let level = sea.as_ref().map(|sea| sea.sea.level);
+    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
+    let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
     let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
     let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
     let clouds = CloudImages::export(p4k, planet, &air, &mut files)?;
@@ -57,15 +80,21 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
-    let shot = Shot::of(radius, sky.sun.direction);
-    let (z, y, x) = sky.rotation.to_euler(EulerRot::ZYX);
+    // The scene of an area has the sun and the body in its own axes.
+    let (shot, body, sun_direction) = match &area {
+        Some((_, area)) => (area.shot, area.body(), area.sun),
+        None => (Shot::of(radius, sky.sun.direction), Place { rotation: euler(sky.rotation), ..Place::default() }, sky.sun.direction),
+    };
     let place = |position: DVec3| Place { position: position.to_array(), rotation: facing(position.normalize()) };
     let (sky_image, sky_strength) = world_sky(&planet.container, &world)?;
     let scene = PlanetScene {
-        package: &planet.id,
+        package,
         body: &planet.id,
         radius,
-        body_rotation: [x, y, z],
+        body_rotation: body.rotation,
+        area: area.as_ref().map(|(_, area)| AreaScene {
+            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest,
+        }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),
             sea: sea.as_ref().map(|sea| sea.nodes(planet)),
@@ -73,7 +102,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
             air,
             clouds: clouds.as_ref().map(|clouds| clouds.scene(&air)),
             sun: SunLamp {
-                place: place(sky.sun.direction * radius * LAMP_PLACE),
+                place: place(sun_direction * radius * LAMP_PLACE),
                 color: sky.sun.color,
                 strength: sky.sun.lamp_strength(),
                 angle: sky.sun.angular_diameter,
@@ -94,7 +123,10 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     if let Some(clouds) = &clouds {
         record["clouds"] = clouds.record(p4k, planet);
     }
-    insert_package(&mut files, &planet.id, "planet", blend, world, record);
+    if let Some((_, area)) = &area {
+        record["area"] = area.record(&area_object(&planet.id));
+    }
+    insert_package(&mut files, package, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
 }
 
@@ -105,13 +137,13 @@ pub(super) fn world_sky<'a>(container: &str, world: &'a Json) -> Result<(&'a str
     Ok((image, world["strength"].as_f64().ok_or_else(|| lacks("strength"))?))
 }
 
-/// Adds the files of the folder `Packages/<id>/`. `kind` is the `assembly_kind` and the key of the
+/// Adds the files of the folder `Packages/<package>/`. `id` is the body, `kind` is the `assembly_kind` and the key of the
 /// `record` in `scene.json`.
-pub(super) fn insert_package(files: &mut OutputFiles, id: &str, kind: &str, blend: Vec<u8>, world: Json, record: Json) {
-    insert_binary_file(files, package_file(id, "scene.blend"), blend);
-    insert_json_file(files, package_file(id, "scene.json"), manifest(id, kind, world, record));
-    insert_json_file(files, package_file(id, "palettes.json"), json!({ "version": 1, "palettes": [] }));
-    insert_json_file(files, package_file(id, "liveries.json"), json!({ "version": 1, "liveries": [] }));
+pub(super) fn insert_package(files: &mut OutputFiles, package: &str, id: &str, kind: &str, blend: Vec<u8>, world: Json, record: Json) {
+    insert_binary_file(files, package_file(package, "scene.blend"), blend);
+    insert_json_file(files, package_file(package, "scene.json"), manifest(package, id, kind, world, record));
+    insert_json_file(files, package_file(package, "palettes.json"), json!({ "version": 1, "palettes": [] }));
+    insert_json_file(files, package_file(package, "liveries.json"), json!({ "version": 1, "liveries": [] }));
 }
 
 /// What the far pass of the game reads for the colour of a body.
@@ -256,14 +288,14 @@ impl SeaImages {
 }
 
 /// `scene.json`: the frame of each package, with no ship parts, and the `record` of the body.
-fn manifest(id: &str, kind: &str, world: Json, record: Json) -> Json {
+fn manifest(package: &str, id: &str, kind: &str, world: Json, record: Json) -> Json {
     let mut manifest = json!({
         "version": 2,
         "export_kind": "Decomposed",
         "assembly_kind": kind,
         "package_rule": {
             "root": "caller_selected_export_root",
-            "package_dir": format!("Packages/{id}"),
+            "package_dir": format!("Packages/{package}"),
             "paths_are_relative_to_export_root": true,
             "shared_asset_root": "Data",
             "normalized_p4k_relative_paths": true,
@@ -284,7 +316,7 @@ fn manifest(id: &str, kind: &str, world: Json, record: Json) -> Json {
     manifest
 }
 
-/// The record `camera` of a body: metres from its centre.
+/// The record `camera`: metres from the origin of the scene.
 pub(super) fn camera_record(shot: &Shot) -> Json {
     json!({
         "position": shot.position.to_array(),

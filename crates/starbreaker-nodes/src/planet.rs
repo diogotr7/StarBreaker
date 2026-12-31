@@ -10,6 +10,10 @@
 //! The rows of an image go up from the bottom in Blender and down from the top in the game, so each
 //! `v` of the game is `1 - v` here.
 //!
+//! The ground of an area ([`Library::area_tree`]) is a mesh with relief around the area, not around the centre of the
+//! body. Its vertices have the colour of the ground from close by ([`GROUND_COLOR`]) and, for a sea, its height
+//! ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
+//!
 //! A gas giant ([`Ground::Gas`]) has no climate: the green value of its cloud map is a place on the
 //! first row of its tint gradient, and the colour there is the colour of the body.
 
@@ -28,6 +32,11 @@ use crate::surface::TextureFile;
 const SURFACE_GROUP: &str = "SB To Principled Standard";
 /// The colour space of the colour images and of the air: the exporter has made their texels linear.
 pub(crate) const LINEAR: &str = "Linear Rec.709";
+
+/// The layer of an area with the colour of its ground. The alpha is the part of it, over the colour from space.
+pub const GROUND_COLOR: &str = "Ground Colour";
+/// The layer of an area with the height of its ground, also under the sea, in the values of the height map.
+pub const GROUND_HEIGHT: &str = "Ground Height";
 
 /// What the material of a body reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,14 +69,35 @@ impl Library {
     /// The tree of a body. The mesh is a sphere around the origin of its object, with the north of
     /// the body at +Z.
     pub fn planet_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface) -> NodeTree {
+        self.ground_tree(ptrs, surface, None)
+    }
+
+    /// The tree of an area of the body at the address `body`: an object with the same axes, in any place, whose mesh
+    /// has the layers [`GROUND_COLOR`] and, with a sea, [`GROUND_HEIGHT`].
+    pub fn area_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, body: u64) -> NodeTree {
+        self.ground_tree(ptrs, surface, Some(body))
+    }
+
+    fn ground_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, area_of: Option<u64>) -> NodeTree {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
-        let uv = builder.map_uv();
-        let albedo = match surface.ground {
+        let body = area_of.unwrap_or(0);
+        let up = builder.up_from(body);
+        let uv = builder.map_uv_of(up);
+        let mut albedo = match surface.ground {
             Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
             Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
         };
-        let sea = surface.sea.map(|sea| (self.sea_place(&mut builder, uv, &sea), sea.look));
+        if area_of.is_some() {
+            let near = builder.labelled("ShaderNodeVertexColor", GROUND_COLOR);
+            builder.set(near, "layer_name", Setting::Text(GROUND_COLOR));
+            let [color, part] = ["Color", "Alpha"].map(|name| builder.output(near, name));
+            albedo = builder.mixed(albedo.into(), color.into(), part, "Near And Far Colour");
+        }
+        let sea = surface.sea.map(|sea| {
+            let place = if area_of.is_some() { builder.area_sea_place(&sea) } else { self.sea_place(&mut builder, uv, &sea) };
+            (place, sea.look)
+        });
         let ice = match sea {
             Some((place, SeaLook::Ice(ice))) => Some(self.ice_on_ground(&mut builder, uv, place.is_sea, &ice, albedo, surface.reflectance)),
             _ => None,
@@ -95,7 +125,7 @@ impl Library {
             builder.connect(value, to);
         }
         let shader = match sea {
-            Some((place, SeaLook::Water(water))) => builder.water_on_ground((lighting, 0), place, &water, &surface.air, light.sun),
+            Some((place, SeaLook::Water(water))) => builder.water_on_ground((lighting, 0), body, place, &water, &surface.air, light.sun),
             _ => (lighting, 0),
         };
         self.surface_output(ptrs, &mut tree, shader, false, false);
@@ -137,13 +167,7 @@ impl Library {
 }
 
 impl Builder<'_> {
-    /// The place on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.
-    fn map_uv(&mut self) -> SocketRef {
-        let up = self.up();
-        self.map_uv_of(up)
-    }
-
-    /// The same for the direction `up` from the centre.
+    /// The place of the direction `up` on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.
     pub(crate) fn map_uv_of(&mut self, up: SocketRef) -> SocketRef {
         let [x, y, latitude] = self.sphere_place(up);
         let [minus_x, minus_y] = [(x, "-X"), (y, "-Y")].map(|(axis, label)| self.number("MULTIPLY", &[axis.into(), (-1.0).into()], label));
@@ -155,7 +179,13 @@ impl Builder<'_> {
 
     /// The direction from the centre of the body to the point.
     pub(crate) fn up(&mut self) -> SocketRef {
+        self.up_from(0)
+    }
+
+    /// The direction from the centre of the object at the address `body`, in its axes. 0 is the object that has the material.
+    pub(crate) fn up_from(&mut self, body: u64) -> SocketRef {
         let coordinates = self.add("ShaderNodeTexCoord");
+        self.tree.node_mut(coordinates).id_ptr = body;
         let position = self.output(coordinates, "Object");
         self.vector("NORMALIZE", &[position.into()], "Up")
     }

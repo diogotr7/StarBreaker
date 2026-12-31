@@ -163,7 +163,7 @@ fn a_body_with_another_kind_of_ground_is_refused() {
         let (archive, planet) = planet(change, &[]);
         let errors = [
             Ground::load(&archive.p4k, &planet).err().unwrap(),
-            area_cost(&archive.p4k, &planet, CENTRE, 100.0, 1.0).unwrap_err(),
+            plan_area(&archive.p4k, &planet, CENTRE, 100.0, None).unwrap_err(),
             highest_ground(&planet).unwrap_err(),
         ].map(|error| error.to_string());
         assert!(errors.iter().all(|error| error.starts_with(r"Data\System\Test\moon1.socpak: ") && error.contains(reason)), "{errors:?}");
@@ -183,16 +183,21 @@ fn the_cost_of_an_area_comes_from_its_points() {
         (r"Data\Textures\planets\terrain\a\n.dds", vec![0]),
     ];
     let (archive, planet) = planet(|_| {}, &files);
-    let cost = |step: f64| area_cost(&archive.p4k, &planet, CENTRE, 1000.0, step).unwrap();
-    // 1000 m in 100 steps have 101 points; 1000 m do not divide by 300 m.
-    assert_eq!((cost(10.0).points, cost(10.0).step, cost(300.0).points, cost(300.0).step), (101 * 101, 10.0, 25, 250.0));
     // 4 cells and 2 cells per tile: 2 tiles from pole to pole, 64 texels each.
-    assert!((cost(10.0).finest_step - std::f64::consts::PI * 295_000.0 / 128.0).abs() < 1e-6);
-    let (few, many) = (cost(10.0), cost(1.0));
+    let finest = std::f64::consts::PI * 295_000.0 / 128.0;
+    let plan = |step: Option<f64>| plan_area(&archive.p4k, &planet, CENTRE, 10.0 * finest, step).unwrap();
+    // No step is finer than the ground, and a width that does not divide by the step gets a smaller one.
+    for (step, side) in [(None, 11), (Some(1.0), 11), (Some(5.0 * finest), 3), (Some(4.0 * finest), 4)] {
+        let (area, cost) = plan(step);
+        assert_eq!((area.side(), area.points(), cost.blocked), (side, u64::from(side).pow(2), None), "{step:?}");
+        assert!((cost.finest_step - finest).abs() < 1e-6 && (cost.step * f64::from(side - 1) - 10.0 * finest).abs() < 1e-6);
+        assert!(cost.points > area.points(), "with the rings");
+    }
+    let [few, many] = [Some(5.0 * finest), None].map(|step| plan(step).1);
     assert!(few.memory < many.memory && few.file < many.file);
 
     let gone = planet_with_tile("abd");
-    let error = area_cost(&gone.0.p4k, &gone.1, CENTRE, 1000.0, 10.0).unwrap_err().to_string();
+    let error = plan_area(&gone.0.p4k, &gone.1, CENTRE, 1000.0, Some(10.0)).unwrap_err().to_string();
     assert!(error.contains("no .eco file has the GUID abd"), "{error}");
 }
 
@@ -216,14 +221,35 @@ fn an_area_is_a_grid_around_its_centre() {
     assert_eq!(area.collect(|up| up.to_array())[5], area.direction(2, 1));
 
     // Points of the widest area are at most a step apart, also in a corner and at a pole.
-    let widest = std::f64::consts::FRAC_PI_2 * radius;
+    let widest = std::f64::consts::FRAC_PI_4 * radius;
     let area = Area::new(&planet, [0.0, 0.0, -1.0], widest, widest / 10.0).unwrap();
     let apart = |a: (u32, u32), b: (u32, u32)| DVec3::from(area.direction(a.0, a.1)).angle_between(area.direction(b.0, b.1).into()) * radius;
     for (a, b) in [((5, 5), (6, 5)), ((9, 10), (10, 10)), ((0, 5), (1, 5)), ((5, 0), (6, 0))] {
-        assert!((0.6..1.000_001).contains(&(apart(a, b) / area.step())), "{a:?} {b:?}");
+        assert!((0.8..1.000_001).contains(&(apart(a, b) / area.step())), "{a:?} {b:?}");
     }
 
     for (centre, width, step) in [([0.0; 3], 10.0, 1.0), (CENTRE, 0.0, 1.0), (CENTRE, widest * 1.01, 1e4), (CENTRE, 10.0, 0.0), (CENTRE, 10.0, -1.0), (CENTRE, 10.0, f64::NAN), (CENTRE, 1e5, 1e-9)] {
         assert!(Area::new(&planet, centre, width, step).is_err(), "{centre:?} {width} {step}");
     }
+
+    // 4000 steps are the most.
+    let blocked = |step: f64| Area::new(&planet, CENTRE, 8000.0, step).unwrap().blocked();
+    assert_eq!(blocked(8000.0 / 4000.0), None);
+    let reason = blocked(1.0).unwrap();
+    assert!(reason.contains("8 km wide with a point each 1.00 m has 64 million points, and at most 16 million fit. Take a detail of 2.00 m or more"), "{reason}");
+}
+
+/// A wide step takes the mean of the colours: the slope of a tile is steep on one half of it, and in the mean it is not.
+#[test]
+fn a_wide_step_keeps_its_share_of_bedrock() {
+    let mut steep = tile(4, |_, _| 0.5);
+    steep.normal = Map::repeating([4; 2], (0..16).map(|texel| if texel % 4 < 2 { [0.0, 0.8] } else { [0.0, 0.0] }).collect(), 0.5).unwrap();
+    let ground = ground(false, vec![steep], |_, _| (0, 0));
+    let up = direction(0.31, 0.49);
+    // Four texels: one tile of the equator mapping.
+    let step = std::f64::consts::PI * 1000.0 / 4.0;
+    assert_eq!(ground.color_at(up, step)[0], 1.0, "the colour of the mean slope is that of flat ground");
+    let red = ground.mean_color(up, step)[0];
+    assert!((1.2..1.8).contains(&red), "{red}");
+    assert_eq!(ground.mean_color(up, 0.0), ground.color_at(up, 0.0));
 }

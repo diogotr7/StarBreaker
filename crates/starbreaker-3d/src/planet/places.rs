@@ -1,4 +1,5 @@
-//! The places on the ground of a body that have a name in the star map: [`named_places`].
+//! The places on the ground of a body that have a name in the star map: [`named_places`]. [`find_place`] finds the centre
+//! of an area by such a name or by latitude and longitude.
 //!
 //! `<body>.xml` in the container of the body lists what stands on it and what flies around it. A station in orbit is
 //! farther from the centre than the highest ground that the maps of the body can make, and no place on the ground is.
@@ -54,6 +55,28 @@ pub fn named_places(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<V
     Ok(places)
 }
 
+/// The direction from the centre of the body to the place `at`, in its own axes: `latitude,longitude` in degrees, or the
+/// name of one of the [`named_places`], in any case. Where a name stands for more than one place, `entity` tells them apart.
+pub fn find_place(p4k: &MappedP4k, db: &Database, planet: &Planet, at: &str) -> Result<[f64; 3], Error> {
+    let fail = |reason: String| planet_error(&planet.container, reason);
+    if let Some((latitude, longitude)) = at.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?))) {
+        if !((-90.0..=90.0).contains(&latitude) && (-360.0..=360.0).contains(&longitude)) {
+            return Err(fail(format!("{at}: a latitude is -90 to 90 and a longitude -180 to 180")));
+        }
+        let (latitude, longitude) = (latitude.to_radians(), longitude.to_radians());
+        return Ok([latitude.cos() * longitude.cos(), latitude.cos() * longitude.sin(), latitude.sin()]);
+    }
+    let places = named_places(p4k, db, planet)?;
+    let is = |name: &str| name.to_lowercase() == at.trim().to_lowercase();
+    let list = |of: &dyn Fn(&NamedPlace) -> String, places: &[&NamedPlace]| places.iter().map(|place| of(place)).collect::<Vec<_>>().join(", ");
+    let found: Vec<&NamedPlace> = places.iter().filter(|place| is(&place.name) || is(&place.entity)).collect();
+    match found.as_slice() {
+        [place] => Ok(place.position),
+        [] => Err(fail(format!("it has no place {at}. Its places are: {}", list(&|place| place.name.clone(), &places.iter().collect::<Vec<_>>())))),
+        several => Err(fail(format!("{at} is the name of {} places. Take one of: {}", several.len(), list(&|place| place.entity.clone(), several)))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use starbreaker_chunks::known_types::crch;
@@ -65,6 +88,10 @@ mod tests {
 
     /// The places of the made-up body, whose ground is at most 295000 + 2048 + 1000 m from the centre.
     fn places(children: &str) -> Result<Vec<NamedPlace>, Error> {
+        with_places(children, named_places)
+    }
+
+    fn with_places<T>(children: &str, answer: impl Fn(&MappedP4k, &Database, &Planet) -> T) -> T {
         let xml = format!("<ObjectContainer><ChildObjectContainers>{children}</ChildObjectContainers></ObjectContainer>");
         let planet = ale(&[(crch::PLANET, body_json().to_string().as_bytes())]);
         let archive = archive(&[
@@ -76,7 +103,7 @@ mod tests {
             (r"Data\Textures\Moon\h.dds", vec![0]),
         ]);
         let dcb = star_map(&[(1, "Outpost", "@None", "Outpost"), (2, "Base", "@Two", "Outpost")]);
-        named_places(&archive.p4k, &Database::from_bytes(&dcb).unwrap(), &find_planet(&archive.p4k, "moon1").unwrap())
+        answer(&archive.p4k, &Database::from_bytes(&dcb).unwrap(), &find_planet(&archive.p4k, "moon1").unwrap())
     }
 
     fn child(entity: &str, record: Option<u8>, position: &str) -> String {
@@ -102,5 +129,22 @@ mod tests {
     fn a_named_place_without_a_position_is_an_error() {
         let error = places(&child("base", Some(2), "")).unwrap_err().to_string();
         assert!(error.contains("base: it has a star map record and no position"), "{error}");
+    }
+
+    #[test]
+    fn a_place_is_found_by_its_name_or_by_latitude_and_longitude() {
+        let children = [
+            child("base", Some(2), r#"pos="0,-295000,0""#), child("outpost_a", Some(1), r#"pos="0,0,295000""#),
+            child("outpost_b", Some(1), r#"pos="0,0,-295000""#),
+        ].concat();
+        let find = |at: &str| with_places(&children, |p4k, db, planet| find_place(p4k, db, planet, at)).map_err(|error| error.to_string());
+        assert_eq!(find("second base"), Ok([0.0, -295_000.0, 0.0]));
+        assert_eq!(find("OUTPOST_B"), Ok([0.0, 0.0, -295_000.0]));
+        // 30 degrees north, 90 degrees west: -Y.
+        let found = find("30, -90").unwrap();
+        assert!(found.iter().zip([0.0, -(0.75f64.sqrt()), 0.5]).all(|(found, wanted)| (found - wanted).abs() < 1e-12), "{found:?}");
+        assert!(find("91,0").unwrap_err().contains("a latitude is -90 to 90"));
+        assert!(find("Nowhere").unwrap_err().contains("Its places are: Outpost, Outpost, Second Base"));
+        assert!(find("Outpost").unwrap_err().contains("the name of 2 places. Take one of: outpost_a, outpost_b"));
     }
 }

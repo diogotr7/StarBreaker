@@ -10,8 +10,9 @@ use crate::builder::{Builder, Constant, Setting};
 pub const NEW_WORLD_COLOR: f32 = 0.05;
 
 /// `Texture Coordinate -> Mapping -> Environment Texture -> Background -> World Output`.
-/// `image`: the address of the equirectangular image.
-pub fn skybox_tree(ptrs: &mut PtrAlloc, image: u64, strength: f64) -> NodeTree {
+/// `image`: the address of the equirectangular image. `turn`: the XYZ Euler angles, in radians, from the axes of the
+/// scene to those of the image.
+pub fn skybox_tree(ptrs: &mut PtrAlloc, image: u64, strength: f64, turn: [f64; 3]) -> NodeTree {
     let mut tree = NodeTree::default();
     let mut builder = Builder { ptrs, tree: &mut tree };
     // The first two are the nodes of a new world, where Blender puts them.
@@ -28,6 +29,8 @@ pub fn skybox_tree(ptrs: &mut PtrAlloc, image: u64, strength: f64) -> NodeTree {
     builder.tree.node_mut(output).flag |= NODE_DO_OUTPUT;
     builder.tree.node_mut(texture).id_ptr = image;
     builder.set(rotation, "vector_type", Setting::Text("VECTOR"));
+    let angles = builder.input(rotation, "Rotation");
+    builder.set_input(angles, Constant::Vector(turn));
     builder.set(texture, "projection", Setting::Text("EQUIRECTANGULAR"));
     let (color, strength_input) = (builder.input(background, "Color"), builder.input(background, "Strength"));
     let grey = [NEW_WORLD_COLOR, NEW_WORLD_COLOR, NEW_WORLD_COLOR, 1.0];
