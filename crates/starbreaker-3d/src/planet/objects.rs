@@ -40,7 +40,7 @@ use self::cells::{CELL, Cell, TablePoint, cells_near, point_table};
 use self::chance::point_seed;
 use self::choice::{GroundKind, Site};
 use self::ground_cover::Grid;
-pub use self::plan::{ObjectChoice, ObjectCount, ObjectPlan, plan_objects};
+pub use self::plan::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, plan_objects};
 use self::presets::Presets;
 use self::spawn::Stand;
 use self::surface::SurfaceGroups;

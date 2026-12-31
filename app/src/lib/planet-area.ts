@@ -1,6 +1,6 @@
 // The square of an area on a globe with the radius 1, by the rule of the exporter
 // (`Area` in `starbreaker_3d::planet`), and the words for its numbers.
-import type { PlanetArea, PlanetPlace } from "./commands";
+import type { ChosenArea, PlanetArea, PlanetObjects, PlanetPlace } from "./commands";
 
 type Vector = [number, number, number];
 
@@ -75,6 +75,17 @@ export function findPlaces(places: PlanetPlace[], query: string): PlanetPlace[] 
   return places.filter((place) => words.every((word) => place.name.toLowerCase().includes(word)));
 }
 
-export function areaLabel(area: PlanetArea): string {
-  return `${Number((area.width / 1000).toFixed(2))} km at ${area.latitude.toFixed(2)}, ${area.longitude.toFixed(2)}`;
+/** The switches of the objects, in the order of the screen. */
+export const OBJECT_SWITCHES = ["rocks", "trees", "plants"] as const;
+
+export const NO_OBJECTS: PlanetObjects = { rocks: false, trees: false, plants: false, ground_cover_width: null };
+
+/** The switches that are on. */
+export function chosenObjects(objects: PlanetObjects): string[] {
+  return OBJECT_SWITCHES.filter((kind) => objects[kind]);
+}
+
+export function areaLabel(area: ChosenArea): string {
+  const place = `${Number((area.width / 1000).toFixed(2))} km at ${area.latitude.toFixed(2)}, ${area.longitude.toFixed(2)}`;
+  return [place, ...chosenObjects(area.objects)].join(", ");
 }
