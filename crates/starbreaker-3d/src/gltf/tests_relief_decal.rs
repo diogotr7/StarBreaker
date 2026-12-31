@@ -1,7 +1,6 @@
 //! The relief decals of a bundled GLB (`crate::relief_shade`), from a small
 //! synthetic game archive to the written document: the picture and the factors.
 use super::tests_stencil_decal::document;
-use super::*;
 use crate::decomposed::texture_container_tests::fixture::{SyntheticArchive, archive_with_extra, synthetic_dds};
 use crate::mtl::MtlFile;
 use crate::pipeline::{PngCache, load_material_textures};

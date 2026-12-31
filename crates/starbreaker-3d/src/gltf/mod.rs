@@ -337,6 +337,8 @@ pub fn write_glb_with_progress(
 #[cfg(test)]
 mod tests_anim;
 #[cfg(test)]
+mod tests_decal_visibility;
+#[cfg(test)]
 mod tests_empty_mesh;
 #[cfg(test)]
 mod tests_interiors;

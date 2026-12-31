@@ -631,6 +631,9 @@ pub(super) fn build_stencil_fallback_texture(
     encode_png(&output)
 }
 
+/// A made-up picture and glow for a screen, whose image the game draws at run
+/// time. A decal with such an image gets none: with nothing drawn into the
+/// image, the decal is empty.
 pub(super) fn build_screen_placeholder_textures(
     material: &mtl::SubMaterial,
     support_mask_png: Option<Vec<u8>>,
@@ -640,7 +643,7 @@ pub(super) fn build_screen_placeholder_textures(
     if !matches!(
         family,
         mtl::ShaderFamily::DisplayScreen | mtl::ShaderFamily::UiPlane
-    ) && !material.has_virtual_input("$RenderToTexture")
+    ) && (material.is_decal() || !material.has_virtual_input("$RenderToTexture"))
     {
         return None;
     }
