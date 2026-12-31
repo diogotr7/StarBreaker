@@ -61,21 +61,32 @@ fn node(tree: &NodeTree, label: &str) -> usize {
     tree.nodes().iter().position(|node| node.label == label).unwrap_or_else(|| panic!("no node {label}"))
 }
 
+/// Texture read and its repeats, in the order of the names, for a material with this `Tiling`.
+fn scales(graph: &ShaderGraph, tiling: f64) -> Vec<(&str, f64)> {
+    let (textures, slots) = (FxHashMap::default(), FxHashMap::default());
+    let values = Map::from_iter([("Tiling".to_string(), json!(tiling))]);
+    let mut scales: Vec<_> = uv_repeats(graph, &MaterialInputs {
+        values: &values, textures: &textures, instance_wear: 0.0, shrinks_textures: true, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &slots, face: None,
+    }).into_iter().map(|(name, repeats)| (name, repeats.scale)).collect();
+    scales.sort_by_key(|(name, _)| *name);
+    scales
+}
+
 #[test]
 fn a_texture_has_the_scale_of_its_place_on_the_uv_set() {
-    let (graph, textures, slots, mut values) = (graph(), FxHashMap::default(), FxHashMap::default(), Map::new());
-    values.insert("Tiling".into(), json!(4.0));
-    let scales = |values: &Map<String, Value>| {
-        let mut scales: Vec<_> = uv_repeats(&graph, &MaterialInputs {
-            values, textures: &textures, instance_wear: 0.0, shrinks_textures: true, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &slots, face: None,
-        }).into_iter().map(|(name, repeats)| (name, repeats.scale)).collect();
-        scales.sort_by_key(|(name, _)| *name);
-        scales
-    };
-    assert_eq!(scales(&values), [("bumps", 4.0), ("colour", 4.0), ("mask", 1.0)]);
+    let graph = graph();
+    assert_eq!(scales(&graph, 4.0), [("bumps", 4.0), ("colour", 4.0), ("mask", 1.0)]);
     // With no repeats a texture has one colour on the whole surface, so its size does not matter.
-    values.insert("Tiling".into(), json!(0.0));
-    assert_eq!(scales(&values), [("mask", 1.0)]);
+    assert_eq!(scales(&graph, 0.0), [("mask", 1.0)]);
+}
+
+/// The cut-out of a card reads its texture at a level of its own (`sample_level`). It has no repeats here, and the others keep theirs.
+#[test]
+fn a_read_with_a_level_does_not_move_the_repeats_of_the_others() {
+    let mut graph: Value = serde_json::from_str(FIXTURE).unwrap();
+    let ops = graph["ops"].as_array_mut().unwrap();
+    ops.insert(0, json!({"id": "cut", "op": "sample_level", "args": [{"input": "uv"}, 0.0], "texture": "Mask"}));
+    assert_eq!(scales(&parse_graph(&graph.to_string()).unwrap(), 4.0), [("bumps", 4.0), ("colour", 4.0), ("mask", 1.0)]);
 }
 
 #[test]
