@@ -3865,6 +3865,7 @@ No sun and no weather come into it: the wind map is empty on each body. `ellis3`
 is also turned by the shift of the file (only Hurston has one, 0.3) and, by height, by a fixed wind. Neither depends on the time, and the exporter leaves both out.
 
 In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Nothing in the file reads it yet.
+The add-on shows it in its panel, with buttons that move it and a button for a keyframe. It writes only this property.
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
 

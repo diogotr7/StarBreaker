@@ -27,7 +27,7 @@ from .runtime.projected_decal_control import sync_projected_decals
 from .runtime.render_rule import match_viewport_denoise
 from .runtime.scene_values import scene_value_property
 from .runtime.old_export import is_old_export, refusal
-from . import old_export_ui, system_sky_panel
+from . import old_export_ui, planet_clouds, system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
@@ -1305,10 +1305,13 @@ class STARBREAKER_PT_tools(Panel):
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         old_export_ui.draw_old_exports(layout, context)
+        has_planet = planet_clouds.draw(layout, context)
 
         obj = context.active_object
         package_root = _package_root_from_context(context)
         if package_root is None:
+            if has_planet:
+                return
             layout.label(text="Open scene.blend or other")
             layout.label(text="StarBreaker exported .blend file")
             layout.label(text="for more options")
@@ -1888,6 +1891,7 @@ def register() -> None:
         ),
     )
     system_sky_panel.register()
+    planet_clouds.register()
     old_export_ui.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
@@ -1944,6 +1948,7 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
     if hasattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP):
         delattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP)
+    planet_clouds.unregister()
     system_sky_panel.unregister()
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
