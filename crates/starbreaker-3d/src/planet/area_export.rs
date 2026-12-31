@@ -4,8 +4,9 @@
 //! north and +Z is up. The body is around a point far below it. So the numbers near the area are small, and
 //! 32 bits are enough for them.
 //!
-//! The mesh of the area and of the rings around it has the height and the colour of the game ([`Ground`]). At the end of the
-//! rings both go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
+//! The mesh of the area and of the rings around it has the height and the colours of the game ([`Ground`]). The colour depends on
+//! the distance from the camera, so there are three, and the material mixes them ([`GroundFades`]). At the end of the
+//! rings height and colour go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
 //!
 //! The system file has a body as it stands at one hour of its day, and most places are then in the dark or in a low
 //! sun. So the package turns the body around its north axis, as its day does, until it is morning in the area
@@ -14,15 +15,15 @@
 use glam::{DMat3, DQuat, DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
-use starbreaker_nodes::{GROUND_COLOR, GROUND_HEIGHT, MeshData, VertexLayer};
+use starbreaker_nodes::{GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer};
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, AreaMesh, FULL_RELIEF, Faces, Ground, NO_RELIEF};
+use super::ground::{Area, AreaMesh, FULL_RELIEF, Faces, Ground, NO_RELIEF, TEXTURE_FADE};
 use super::shot::Shot;
 use super::sun::Sky;
 use super::{Planet, planet_error};
 use crate::Error;
-use crate::pipeline::blend_assembly::{Place, units};
+use crate::pipeline::blend_assembly::{METERS_PER_UNIT, Place, units};
 
 /// How far east of the area the sun stands, in degrees of longitude: half-way between sunrise and noon.
 const MORNING: f64 = 45.0;
@@ -43,6 +44,8 @@ pub(super) struct AreaGround<'a> {
     height: f64,
     /// Degrees that the body has turned since the hour of the system file.
     day_turn: f64,
+    /// The metres from the camera between which the middle colour table comes in.
+    middle_fade: [f64; 2],
     /// From the axes of the scene to those of the star system.
     to_system: DQuat,
     /// To the sun, in the axes of the scene.
@@ -95,10 +98,16 @@ impl<'a> AreaGround<'a> {
         let points = mesh.collect(|point| {
             let height = ground.height(point.up.to_array(), point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
-            let [red, green, blue] = ground.mean_color(point.up, point.step).map(|channel| to_byte(linear_to_srgb(channel)));
-            (place.to_array().map(units), [red, green, blue, to_byte(point.relief as f32)], (height / scale + offset) as f32)
+            let colors = ground.mean_color(point.up, point.step);
+            let colors = [colors.far, colors.close, colors.middle].map(|color| {
+                let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
+                [red, green, blue, to_byte(point.relief as f32)]
+            });
+            (place.to_array().map(units), colors, (height / scale + offset) as f32)
         });
-        let mut layers = vec![(GROUND_COLOR, VertexLayer::Color(points.iter().map(|(_, color, _)| *color).collect()))];
+        let mut layers: Vec<_> = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().enumerate()
+            .map(|(index, name)| (name, VertexLayer::Color(points.iter().map(|(_, colors, _)| colors[index]).collect())))
+            .collect();
         if sea_level.is_some() {
             layers.push((GROUND_HEIGHT, VertexLayer::Number(points.iter().map(|(_, _, height)| *height).collect())));
         }
@@ -115,6 +124,7 @@ impl<'a> AreaGround<'a> {
             frame,
             height: origin.length() - surface.radius,
             day_turn: day_turn.rem_euclid(360.0),
+            middle_fade: planet.surface.middle_colors_fade(),
             to_system,
             sun: to_system.inverse() * sky.sun.direction,
             shot: Shot::of_area(surface.radius, area.width(), |south| {
@@ -135,6 +145,12 @@ impl<'a> AreaGround<'a> {
     /// The origin of the scene, in metres from the centre of the body and in the axes of the body.
     pub(super) fn origin(&self) -> DVec3 {
         self.frame.origin
+    }
+
+    /// Where the colours of the ground go over to each other, in Blender units.
+    pub(super) fn color_fades(&self) -> GroundFades {
+        let units = |fade: [f64; 2]| fade.map(|metres| metres / METERS_PER_UNIT);
+        GroundFades { middle: units(self.middle_fade), far: units(TEXTURE_FADE) }
     }
 
     /// The XYZ Euler angles from the axes of the scene to those of the sky.
@@ -161,6 +177,13 @@ impl<'a> AreaGround<'a> {
             "day_turn": self.day_turn,
             "sun_direction": self.sun.to_array(),
             "layers": self.mesh.layers.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            "colors": {
+                "close": GROUND_COLOR_CLOSE,
+                "middle": GROUND_COLOR_MIDDLE,
+                "far": GROUND_COLOR,
+                "close_to_middle": self.middle_fade,
+                "to_far": TEXTURE_FADE,
+            },
         })
     }
 }

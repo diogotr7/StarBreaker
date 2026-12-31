@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, Camera, Ground, GroundAir, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, Camera, Ground, GroundAir, GroundFades, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::placed_objects::{PlacedScene, LEAF_DEPTH};
@@ -86,6 +86,8 @@ pub(crate) struct AreaScene<'a> {
     pub ground: &'a MeshData,
     /// The sphere of the body without that part, around its centre.
     pub rest: &'a MeshData,
+    /// In Blender units.
+    pub color_fades: GroundFades,
     /// For a camera near the ground. The path of its image is relative to the export root.
     pub air: AirInside<'a>,
 }
@@ -243,7 +245,7 @@ impl PlanetScene<'_> {
             // The water needs the sight in the axes of the body, so the area has the turn of the body.
             let place = Place { rotation: self.body_rotation, ..Place::default() };
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
-            let tree = library.area_tree(ptrs, &surface, objects[0]);
+            let tree = library.area_tree(ptrs, &surface, area.color_fades, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
             // The ground gives back the light of the sky. Cycles would take each of its millions of faces for a lamp, which
             // is most of the memory and of the time of a render.
@@ -489,7 +491,7 @@ mod tests {
         let air = AirInside {
             light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, air };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, color_fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.

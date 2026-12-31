@@ -89,7 +89,7 @@ pub(super) fn body_json() -> Value {
                 "bV5Planet": "eV4",
                 "fRotationSpeed": 4.11999989,
                 "uniqueEcoSystemsGUIDs": ["abc"],
-                "textureLayers": { "localHumidityInfluence": 64, "localTemperatureInfluence": 32 },
+                "textureLayers": { "localHumidityInfluence": 64, "localTemperatureInfluence": 32, "groundLayers": [{ "textureName": "sand/sand_diff.dds" }] },
                 "uniqueObjectPresetsGUIDs": ["00000000-0000-0000-0000-000000000000"],
                 "tSphere": {
                     // The game leaves out the extension of some bodies.
@@ -132,6 +132,7 @@ pub(super) fn body_json() -> Value {
             "bedrockColorGlossLUT": table(200),
             "globalSplatXY": [4, 4],
             "objectPresetLUT": [[0, 0], [0, 0]],
+            "groundTexIDLUT": [[0, 32], [0, 0]],
         },
     })
 }
@@ -141,7 +142,7 @@ pub(super) const SURFACE: &str = r#"<Material Shader="PlanetTerrain" Specular="0
     <Texture Map="TexSlot4" File="Textures/moon/odd_splat_name.tif"/>
     <Texture Map="TexSlot3" File="Textures/moon/s.tif"/>
     <Texture Map="TexSlot8" File="Textures/moon/h.dds"/>
-</Textures></Material>"#;
+</Textures><PublicParams MidLUTDist="60"/></Material>"#;
 
 pub(super) fn body(json: &Value) -> Vec<u8> {
     zip(&[("moon1.ale", ale(&[(0x2, &[0; 4]), (crch::PLANET, json.to_string().as_bytes())]))])
@@ -188,7 +189,9 @@ fn a_body_keeps_its_values_and_source_paths() {
         splat_map: r"Data\Textures\Moon\s.dds".into(),
         height_map: r"Data\Textures\Moon\h.dds".into(),
         offset_map: None,
+        middle_colors_from: Some(60.0),
     });
+    assert_eq!(planet.surface.middle_colors_fade(), [60.0, 90.0]);
     assert_eq!(planet.ground, GroundSettings {
         tiles: vec!["abc".into()],
         splat_size: [4, 4],
@@ -198,6 +201,8 @@ fn a_body_keeps_its_values_and_source_paths() {
         humidity_influence: 64.0,
         temperature_influence: 32.0,
         bedrock_slope: 0.2,
+        textures: vec!["sand/sand_diff.dds".into()],
+        texture_table: vec![vec![0, 32], vec![0, 0]],
     });
     assert_eq!(planet.atmosphere.rayleigh.beta, [0.1, 0.2, 0.3]);
     assert_eq!(planet.atmosphere.absorption.layer_thickness, 12.0);

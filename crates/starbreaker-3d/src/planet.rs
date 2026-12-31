@@ -9,7 +9,7 @@
 //! with the P4k path of every file they came from.
 //! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
 //! to the global maps, `color_table` checks the colour tables.
-//! [`far_colors`] makes the colour table that the game uses from far away.
+//! [`far_colors`] makes the colour table that the game uses from far away, and [`middle_colors`] the one for nearer ground.
 //!
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
@@ -70,8 +70,8 @@ mod tree_tests;
 pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
-pub use far_colors::{ObjectPresets, far_colors};
-pub use ground::{Area, AreaCost, Ground, GroundSettings, plan_area};
+pub use far_colors::{ObjectPresets, far_colors, middle_colors};
+pub use ground::{Area, AreaCost, Ground, GroundColors, GroundSettings, plan_area};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, plan_objects};
@@ -341,7 +341,7 @@ fn read_text(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<(String, Vec<u8
 }
 
 fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> Result<Planet, Error> {
-    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets } =
+    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets, ground_textures } =
         source.data;
     let sphere = general.sphere;
     if !(sphere.radius.is_finite() && sphere.radius > 0.0) {
@@ -426,6 +426,8 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
             humidity_influence: general.layers.humidity_influence,
             temperature_influence: general.layers.temperature_influence,
             bedrock_slope: sphere.bedrock_slope,
+            textures: general.layers.ground.into_iter().map(|layer| layer.texture).collect(),
+            texture_table: ground_textures,
         },
         near_colors: table("nearColorGlossLUT", near_colors)?,
         bedrock_colors: table("bedrockColorGlossLUT", bedrock_colors)?,

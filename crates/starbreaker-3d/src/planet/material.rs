@@ -18,6 +18,8 @@ const SPLAT_SLOT: &str = "TexSlot3";
 const CLIMATE_SLOT: &str = "TexSlot4";
 const OFFSET_SLOT: &str = "TexSlot6";
 const HEIGHT_SLOT: &str = "TexSlot8";
+/// `MidLUTDist` of a material that writes none: the default of the shader `PlanetTerrain`.
+const MIDDLE_COLORS_FROM: f32 = 80.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SurfaceMaterial {
@@ -33,6 +35,8 @@ pub struct SurfaceMaterial {
     pub height_map: String,
     /// P4k path of the map that shifts the ground tiles. Only a body with the hemisphere mapping has none.
     pub offset_map: Option<String>,
+    /// `MidLUTDist`: the metres from the camera where the middle colour table starts to show.
+    pub middle_colors_from: Option<f32>,
 }
 
 impl SurfaceMaterial {
@@ -57,8 +61,17 @@ impl SurfaceMaterial {
             splat_map: map(SPLAT_SLOT)?,
             height_map: map(HEIGHT_SLOT)?,
             offset_map: optional_map(OFFSET_SLOT)?,
+            middle_colors_from: material.public_param("MidLUTDist")
+                .map(|value| value.parse().map_err(|_| planet_error(&path, format!("MidLUTDist is '{value}'"))))
+                .transpose()?,
             path,
         })
+    }
+
+    /// The metres from the camera between which the middle colour table comes in (`GetAlbedo_V4`).
+    pub(super) fn middle_colors_fade(&self) -> [f64; 2] {
+        let start = f64::from(self.middle_colors_from.unwrap_or(MIDDLE_COLORS_FROM));
+        [start, start * 1.5]
     }
 }
 

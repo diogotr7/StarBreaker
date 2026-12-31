@@ -123,7 +123,7 @@ fn export(
         radius,
         body_rotation: body.rotation,
         area: area.as_ref().zip(inside).map(|((_, area), air)| AreaScene {
-            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, air,
+            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, color_fades: area.color_fades(), air,
         }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),

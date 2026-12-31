@@ -1,10 +1,11 @@
-//! The colour table that the game uses for a body seen from far away: [`far_colors`].
+//! The colour tables that the game uses for a body seen from far away and for ground at some distance: [`far_colors`] and
+//! [`middle_colors`].
 //!
-//! The planet data has no such table. The game makes it from the near table: each entry of the colour
+//! The planet data has no such tables. The game makes them from the near table: each entry of the colour
 //! tables has an object preset (plants, rocks), and an `.opr` file with a cover over 0 puts its colour in
-//! place of the ground.
+//! place of the ground. The two tables have another colour of the preset.
 //!
-//! The rule gives every byte of the tables in two GPU frames, all mips of microTech and of Daymar (WOR-4742).
+//! The rule gives every byte of the tables in two GPU frames, all mips of microTech and of Daymar (WOR-4742, WOR-4847).
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,14 +42,25 @@ struct ObjectPreset<T> {
 }
 
 #[derive(Deserialize)]
-struct Cover {
+struct Covers {
     /// Linear RGB, and how much of the ground it covers.
     color: [f32; 4],
+    #[serde(rename = "colorGround")]
+    ground: [f32; 4],
 }
 
 /// The far colour table of `planet`, with as many mips as its near table. The fourth value of a texel is
 /// the cover, not the gloss.
 pub fn far_colors(p4k: &MappedP4k, planet: &Planet) -> Result<ColorTable, Error> {
+    covered_colors(p4k, planet, |preset| preset.color)
+}
+
+/// The table that the game mixes into the near one from `MidLUTDist` on, like that of [`far_colors`].
+pub fn middle_colors(p4k: &MappedP4k, planet: &Planet) -> Result<ColorTable, Error> {
+    covered_colors(p4k, planet, |preset| preset.ground)
+}
+
+fn covered_colors(p4k: &MappedP4k, planet: &Planet, cover_of: impl Fn(&Covers) -> [f32; 4]) -> Result<ColorTable, Error> {
     let lacks = |reason: String| planet_error(&planet.container, reason);
     let ObjectPresets { guids, table } = &planet.object_presets;
     let near = &planet.near_colors.mips[0];
@@ -62,15 +74,15 @@ pub fn far_colors(p4k: &MappedP4k, planet: &Planet) -> Result<ColorTable, Error>
             Ok((guid != NO_PRESET).then(|| guid.to_ascii_lowercase()))
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let colors: HashMap<_, Cover> = read_presets(p4k, &presets.iter().flatten().map(String::as_str).collect())?;
+    let colors: HashMap<_, Covers> = read_presets(p4k, &presets.iter().flatten().map(String::as_str).collect())?;
 
     let texels = near.texels.iter().zip(&presets)
         .map(|(&[red, green, blue, _], preset)| {
             let Some(guid) = preset else { return Ok([red, green, blue, 0]) };
-            let Cover { color: [r, g, b, cover] } = colors.get(guid)
+            let [r, g, b, cover] = colors.get(guid).map(&cover_of)
                 .ok_or_else(|| lacks(format!("no .opr file has the GUID {guid} of an object preset")))?;
             // `as` drops the fraction, as the game does.
-            Ok(if *cover > 0.0 { [srgb_byte(*r), srgb_byte(*g), srgb_byte(*b), (cover * 255.0) as u8] } else { [red, green, blue, 0] })
+            Ok(if cover > 0.0 { [srgb_byte(r), srgb_byte(g), srgb_byte(b), (cover * 255.0) as u8] } else { [red, green, blue, 0] })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let mut mips = vec![ColorMip { size: near.size, texels }];
@@ -130,11 +142,15 @@ mod tests {
 
     /// A body with the object presets `Plants` (it covers the ground), `Stones` (it does not) and `GONE` (no file).
     fn far(change: impl Fn(&mut Value)) -> Result<ColorTable, Error> {
+        table(far_colors, change)
+    }
+
+    fn table(rule: fn(&MappedP4k, &Planet) -> Result<ColorTable, Error>, change: impl Fn(&mut Value)) -> Result<ColorTable, Error> {
         let mut json = body_json();
         json["data"]["General"]["uniqueObjectPresetsGUIDs"] = json!([NO_PRESET, "Plants", "stones", "GONE"]);
         json["data"]["objectPresetLUT"] = json!([[1, 2], [0, 0]]);
         change(&mut json["data"]);
-        let preset = |guid: &str, color: [f32; 4]| json!({ "GUID": guid, "color": color, "colorGround": [1, 1, 1, 1] }).to_string().into_bytes();
+        let preset = |guid: &str, color: [f32; 4]| json!({ "GUID": guid, "color": color, "colorGround": [color[1], color[0], 0.0, color[3] / 2.0] }).to_string().into_bytes();
         let archive = archive(&[
             (r"Data\System\Test\moon1.socpak", body(&json)),
             (r"Data\Textures\Moon\surface.mtl", crate::test_xml::encode(SURFACE)),
@@ -144,7 +160,7 @@ mod tests {
             (r"Data\Libs\ObjectPresets\PU\a.opr", preset("plants", [0.9, 0.5, 0.0, 0.65])),
             (r"Data\Libs\ObjectPresets\b.opr", preset("stones", [1.0, 1.0, 1.0, 0.0])),
         ]);
-        far_colors(&archive.p4k, &find_planet(&archive.p4k, "moon1").unwrap())
+        rule(&archive.p4k, &find_planet(&archive.p4k, "moon1").unwrap())
     }
 
     #[test]
@@ -156,6 +172,8 @@ mod tests {
             // The means are 66.75, 53.5, 7.5 and 41.25. The mip of the file is not used.
             ColorMip { size: 1, texels: vec![[66, 53, 7, 41]] },
         ]);
+        // The other colour of the same preset: 0.325 is 82.875.
+        assert_eq!(table(middle_colors, |_| ()).unwrap().mips[0].texels, [[187, 243, 0, 82], [4, 5, 6, 0], [8, 9, 10, 0], [12, 13, 14, 0]]);
     }
 
     #[test]

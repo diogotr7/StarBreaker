@@ -3904,12 +3904,23 @@ The images in `Data/` are the same files. The colours of the ground are in the m
 **Height.** The rule of the game for its ground tiles: the global height map and the local tiles that the climate selects. `ground.rs` has all steps.
 A wide step reads a smaller level of the maps.
 
-**Colour.** The near colour table and the bedrock on steep ground, as the game has them close by. The colours are in the mesh, one for each point. Where a step is
-wider than the pattern of the ground, the point has the mean of up to 4 × 4 colours.
+**Colour.** The colour tables of the game, with bedrock on steep ground. The colours are in the mesh. Where a step is wider than the pattern of the ground, a
+point has the mean of up to 4 × 4 colours. The game changes the colour with the distance from the camera (WOR-4847), so a point has three colours, and the
+material mixes them with the view distance:
+
+- `Ground Colour Close`: the near table under the ground texture. The texture itself is not in the package, only what it does to the mean colour. Moss makes the ground
+  green, most other textures change it by less than 10 of 255.
+- `Ground Colour Middle`: the same with the middle table mixed in, which has the colours of plants and stones. It comes in from `MidLUTDist` of the terrain material on
+  (55 m on microTech), and is there in full at 1.5 times that.
+- `Ground Colour`: the near and the middle table with no texture. The texture goes away from 50 to 300 m.
+
+The shares of the middle table and of the texture are means: the game has noise and a pattern there that are finer than the points. A package from before WOR-4847 has
+`Ground Colour` only, with the near table, and stays valid: its material reads that layer.
 
 | Layer of the points | Content |
 | --- | --- |
-| `Ground Colour` | Byte colour, sRGB. Alpha is the share of this colour over that of the body from space: 1 in the area, 0 at the end of the rings. |
+| `Ground Colour` | Byte colour, sRGB. Alpha is the share of the colours of the area over that of the body from space: 1 in the area, 0 at the end of the rings. |
+| `Ground Colour Close`, `Ground Colour Middle` | The same for ground closer to the camera. |
 | `Ground Height` | Bodies with a sea only. The height in the values of the height map, to compare with `surface.sea.level`. |
 
 **Light and camera.** The system file has the body at one hour of its day, and most places are then in the dark. The package turns the body around
@@ -3931,6 +3942,7 @@ area from the south, 25° down, or steeper where a hill is in the way. Both are 
 | `day_turn` | Degrees around the north axis that the body has turned since the hour of the system file. |
 | `sun_direction` | To the sun, in the axes of the scene. |
 | `layers` | Names of the layers of the points. |
+| `colors` | Not in a package from before WOR-4847. `close`, `middle` and `far` are the names of the three colour layers. `close_to_middle` and `to_far` are the distances from the camera between which the material goes from `close` to `middle`, and from both to `far`. |
 
 In this package `camera` has metres from the origin of the scene, in its axes. `position`, `rotation` and `sun.direction` are as in the system
 file, with no `day_turn`.
