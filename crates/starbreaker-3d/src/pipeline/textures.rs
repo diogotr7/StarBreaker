@@ -583,7 +583,7 @@ pub(super) fn build_stencil_fallback_texture(
         .or_else(|| material.resolved_palette_color(palette))
         .unwrap_or(material.diffuse);
     let opacity = material
-        .public_param_f32(&["StencilOpacity", "DecalDiffuseOpacity", "DecalAlphaMult"])
+        .public_param_f32(&["StencilOpacity", "DecalAlphaMult"])
         .unwrap_or(if material.is_decal() { 0.85 } else { 0.5 })
         .clamp(0.0, 1.0);
     let color = [

@@ -2857,7 +2857,8 @@ fn build_material(
                 .and_then(|t| t.alpha.get(sub.material_id as usize).copied().flatten())
                 .unwrap_or_else(|| m.alpha_config());
             // The opacity that the material's pass blends with (WOR-2133).
-            let alpha = crate::shader_graph::pass_opacity::pass_opacity(m);
+            let alpha = crate::shader_graph::pass_opacity::pass_opacity(m)
+                * crate::shader_graph::pass_opacity::decal_colour_opacity(m);
             let (gltf_alpha_mode, cutoff) = match ac {
                 crate::mtl::AlphaConfig::Opaque => (json::material::AlphaMode::Opaque, None),
                 crate::mtl::AlphaConfig::Blend => (json::material::AlphaMode::Blend, None),
