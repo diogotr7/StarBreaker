@@ -109,7 +109,9 @@ fn an_area_of_nyx1_has_heights_colours_and_a_cost() {
     let (area, cost) = plan_area(&p4k, &planet, centre, 200.0, None).unwrap();
     println!("{cost:?}");
     // The images of the rock have 2048 texels on 128 to 256 m.
-    assert!((0.0625..=0.125).contains(&cost.finest_step) && area.step() >= cost.finest_step && cost.blocked.is_none());
+    assert!((0.0625..=0.125).contains(&cost.finest_step) && cost.blocked.is_none());
+    // A whole number of steps fits in the area, so a step can be a little shorter.
+    assert!((0.999..=1.0).contains(&(area.step() / cost.finest_step)), "{}", area.step());
 
     let up = DVec3::from(centre).normalize();
     for step in [0.0, 0.5, 30.0, 5000.0] {
