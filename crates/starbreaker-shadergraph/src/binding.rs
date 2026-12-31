@@ -4,7 +4,7 @@
 //! The compiled shader gives the bit layout of each packed word (its own
 //! unpack code). It does not say which material attribute the game puts in
 //! each field: that rule runs outside the shader. [`Table`] is that rule, as
-//! data (`data/<family>.json`, [`tables`]). It holds format rules only: which
+//! data (`data/<family>.json`, [`tables`], [`table_of`]). It holds format rules only: which
 //! attribute goes into which bits and with which encoding. It holds no value
 //! of a material.
 //!
@@ -48,6 +48,7 @@ use serde::Deserialize;
 
 use crate::contract::{LightingType, MeshAttribute, PalettePart};
 use crate::graph::{Deriv, Kind};
+use crate::picture::{PictureInput, PictureValue};
 use crate::variant::{Binding, Live, LiveClass, Unpack};
 use crate::vertex::{Assumption, Component};
 
@@ -431,6 +432,25 @@ impl PackedColor {
     }
 }
 
+/// The materials that draw a model as a grid of pictures of the object, one for
+/// each direction ([`Table::pictures`], [`crate::picture`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pictures {
+    /// The shader flag (`%NAME`) of such a material.
+    pub flag: String,
+    /// Which shaders the game draws them with.
+    pub why: String,
+}
+
+impl Pictures {
+    /// True for a material with these flags (its `StringGenMask`).
+    pub fn applies(&self, string_gen_mask: &str) -> bool {
+        let flag = self.flag.trim_start_matches('%');
+        string_gen_mask.split('%').any(|token| token.eq_ignore_ascii_case(flag))
+    }
+}
+
 /// The rule [`Table::pixel_derivatives`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -676,6 +696,12 @@ pub struct Table {
     /// the unpacked values of each vertex (`MeshAttribute::UnpackedColor`).
     #[serde(default)]
     pub packed_color: Option<PackedColor>,
+    /// This table is only for the materials of the family with this flag, which
+    /// draw a model as a grid of pictures ([`table_of`]). The exporter writes
+    /// the box of such a model (`MeshAttribute::BoxPoint`), and the shader makes
+    /// the normal in the axes of the object.
+    #[serde(default)]
+    pub pictures: Option<Pictures>,
     /// The screen derivatives of the first UV set are exact, per pixel of
     /// the render (`uv_pixel_x`, `uv_pixel_y`), with why. The exporter writes
     /// the UV metric into each mesh with a submaterial of the family
@@ -844,6 +870,12 @@ pub struct Table {
     /// "assumed".
     #[serde(default)]
     pub still_textures: BTreeMap<String, String>,
+    /// An integer parameter of the material that is the number of steps of a
+    /// loop, to what the loop does. The graph has no loop, so the shader is
+    /// translated for each number that a material has
+    /// ([`crate::translate_pixel_with_counts`]). The note starts with "engine".
+    #[serde(default)]
+    pub loop_counts: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
@@ -1066,6 +1098,14 @@ impl Table {
             if !rule.assumed.starts_with("assumed") {
                 return Err(format!("{leaf}: a uniform source has a note that starts with \"assumed\""));
             }
+            let fits = match &rule.source {
+                MeshSource::Picture(picture) => table.pictures.is_some() && picture.is_valid(),
+                MeshSource::Dither(scale) => scale.is_finite(),
+                _ => true,
+            };
+            if !fits {
+                return Err(format!("{leaf}: a value of the picture grid has that component and is in a table with pictures; a dither is finite"));
+            }
         }
         let mut object_leaves = BTreeSet::new();
         for (name, rule) in &table.object_values {
@@ -1114,6 +1154,11 @@ impl Table {
         for (texture, note) in &table.still_textures {
             if !note.starts_with("assumed") {
                 return Err(format!("{texture}: the note of a still texture starts with \"assumed\""));
+            }
+        }
+        for (leaf, note) in &table.loop_counts {
+            if !note.starts_with("engine") || !leaf.starts_with(table.material_block.as_str()) || *leaf == table.material_block {
+                return Err(format!("{leaf}: a loop count is a named part of the material block with a note that starts with \"engine\""));
             }
         }
         for (member, name) in &table.vertex_instance {
@@ -1349,7 +1394,21 @@ fn scaled_leaves(leaf: &str) -> [String; 2] {
     [format!("{leaf}*mesh"), format!("{leaf}*uniforms")]
 }
 
-/// The tables that the crate ships, one for each family that has one.
+/// The place in `tables` of the table for a material of `family` with the flags
+/// `string_gen_mask`: the one for its pictures ([`Table::pictures`]), else the one
+/// of the family. The engine looks up a shader by name without case (a material
+/// file may name `HologramCIG` `Hologramcig`).
+pub fn table_of(tables: &[Table], family: &str, string_gen_mask: &str) -> Option<usize> {
+    let find = |pictures: bool| {
+        tables.iter().position(|t| {
+            t.family.eq_ignore_ascii_case(family) && t.pictures.as_ref().map_or(!pictures, |rule| pictures && rule.applies(string_gen_mask))
+        })
+    };
+    find(true).or_else(|| find(false))
+}
+
+/// The tables that the crate ships: one for each family that has one, and one
+/// for the materials of a family that draw pictures ([`table_of`]).
 pub fn tables() -> Result<Vec<Table>, String> {
     [
         include_str!("../data/HardSurface.json"),
@@ -1374,6 +1433,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Shield.json"),
         include_str!("../data/Shield_Holo.json"),
         include_str!("../data/Vegetation.json"),
+        include_str!("../data/Vegetation.pictures.json"),
         include_str!("../data/ScopePBR.json"),
         include_str!("../data/Scopes.json"),
         include_str!("../data/AuxMesh.json"),
@@ -1449,6 +1509,11 @@ pub enum MeshSource {
     /// A value that the object gives ([`Table::object_values`]). As for
     /// [`MeshSource::Facing`], a table cannot name one here.
     Object(ObjectValue),
+    /// A value of the picture grid ([`crate::picture`]): the variant computes it.
+    Picture(PictureInput),
+    /// This number times the `view` input `view_dither`: the place of the pixel
+    /// on the screen, in a shader that makes noise from it.
+    Dither(f32),
 }
 
 impl MeshSource {
@@ -1470,6 +1535,8 @@ impl MeshSource {
             MeshSource::OfObject(expr) => json!({"of_object": format!("{expr:?}")}),
             MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
             MeshSource::Object(value) => json!({"object": value.name, "component": value.component}),
+            MeshSource::Picture(p) => json!({"picture": format!("{:?}", p.value), "component": p.component, "count": p.count}),
+            MeshSource::Dither(scale) => json!({"dither": scale}),
         }
     }
 }
@@ -1487,6 +1554,8 @@ enum MeshSourceJson {
     Screen { screen: u8 },
     CameraRight { camera_right: u8 },
     Uniforms { uniforms: Vec<String>, factor: f32 },
+    Picture { picture: PictureValue, component: u8, count: String },
+    Dither { dither: f32 },
 }
 
 /// The values of the view that a pixel input can be.
@@ -1513,6 +1582,8 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::Screen { screen } => MeshSource::Screen(screen),
             MeshSourceJson::CameraRight { camera_right } => MeshSource::CameraRight(camera_right),
             MeshSourceJson::Uniforms { uniforms, factor } => MeshSource::Uniforms { factor, leaves: uniforms },
+            MeshSourceJson::Picture { picture, component, count } => MeshSource::Picture(PictureInput { value: picture, component, count }),
+            MeshSourceJson::Dither { dither } => MeshSource::Dither(dither),
         }
     }
 }
@@ -1918,6 +1989,20 @@ impl Binding for TableBinding<'_> {
         }
     }
 
+    fn picture(&self, leaf: &str) -> Option<PictureInput> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Picture(picture)) => Some(picture.clone()),
+            _ => None,
+        }
+    }
+
+    fn dither(&self, leaf: &str) -> Option<f32> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Dither(scale)) => Some(*scale),
+            _ => None,
+        }
+    }
+
     fn moving(&self, leaf: &str) -> Option<crate::time::TimeExpr> {
         let rule = self.table.material_attributes.get(leaf)?;
         self.material.moving.get(&rule.attribute).cloned()
@@ -1973,7 +2058,8 @@ impl Binding for TableBinding<'_> {
             ) => true,
             Some(_) => false,
             None => {
-                [crate::time::TIME, crate::bind::VIEW_DISTANCE, crate::bind::VIEW_NORMAL].contains(&leaf)
+                [crate::time::TIME, crate::bind::VIEW_DISTANCE, crate::bind::VIEW_NORMAL, crate::reads::VIEW_DITHER].contains(&leaf)
+                    || crate::bind::vector_view(leaf).is_some()
                     || self.table.view_fields.values().flatten().any(|f| f.input == leaf)
                     || self.table.view_inputs.values().any(|rule| rule.input == leaf)
                     || leaf.starts_with(self.table.stage_input_prefix.as_str())

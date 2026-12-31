@@ -35,6 +35,7 @@ use starbreaker_shadercache::{
 };
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
+use starbreaker_shadergraph::binding::Table;
 use starbreaker_shadergraph::domain::{probe_tessellated, probe_tessellated_with_vertex_textures};
 use starbreaker_shadergraph::vertex::{
     Assumption, Component, NO_VERTEX_SHADER, ObjectBits, Probed, UniformValue, VertexLayout, absent_streams, assumed, bind, buffers,
@@ -54,19 +55,41 @@ enum Fallback {
     /// [`Component::VertexTexture`] ([`Probed::with_vertex_textures`],
     /// WOR-1335).
     Textured,
+    /// Those of a model that is a grid of pictures, which read no vertex
+    /// stream ([`Probed::of_pictures`], WOR-4939).
+    Pictures,
+}
+
+/// What the table of a family says about the vertex shaders of a material.
+#[derive(Clone, Copy)]
+pub(crate) struct MeshRule<'t> {
+    /// The textures that only move the mesh (`still_textures`), which read 0
+    /// (WOR-4424).
+    still: &'t BTreeMap<String, String>,
+    /// The table is that of a model that is a grid of pictures
+    /// (`Table::pictures`, WOR-4939).
+    pictures: bool,
+}
+
+impl<'t> MeshRule<'t> {
+    pub(crate) fn of(table: &'t Table) -> Self {
+        MeshRule { still: &table.still_textures, pictures: table.pictures.is_some() }
+    }
 }
 
 impl Fallback {
-    const ALL: [Self; 3] = [Self::Static, Self::Absent, Self::Textured];
+    /// The probes for a material with `rule`, in the order that they are tried.
+    fn of(rule: MeshRule) -> &'static [Self] {
+        if rule.pictures { &[Self::Pictures] } else { &[Self::Static, Self::Absent, Self::Textured] }
+    }
 
     /// The vertex shader `module` ready to probe, if this fallback takes it.
-    /// `still`: the textures that only move the mesh (`still_textures` of the
-    /// table of the shader's family), which read 0 (WOR-4424).
-    fn probe(self, module: &Module, still: &BTreeMap<String, String>) -> Result<Option<Probed>, starbreaker_shadergraph::Error> {
+    fn probe(self, module: &Module, rule: MeshRule) -> Result<Option<Probed>, starbreaker_shadergraph::Error> {
         match self {
-            Self::Static => Probed::at_rest(module, false, still),
-            Self::Absent => Probed::at_rest(module, true, still),
+            Self::Static => Probed::at_rest(module, false, rule.still),
+            Self::Absent => Probed::at_rest(module, true, rule.still),
             Self::Textured => Probed::with_vertex_textures(module),
+            Self::Pictures => Probed::of_pictures(module),
         }
     }
 
@@ -77,6 +100,8 @@ impl Fallback {
         match self {
             Self::Static | Self::Absent => probe_tessellated(module, domain),
             Self::Textured => probe_tessellated_with_vertex_textures(module, domain),
+            // One face has nothing to tessellate.
+            Self::Pictures => Ok(None),
         }
     }
 }
@@ -193,9 +218,10 @@ use super::values::ParamDefaults;
 /// the zone of an instance, which is not rotated in the vertex stage, WOR-4833;
 /// 54: a named slot (`$Diffuse`, `$Height`) takes the default of its `TexUsage`
 /// too, WOR-4784; 55: the palette number of an `Organic` object is 0, a rock
-/// with no ore, WOR-4895) gets a new number, so that old index entries are not
+/// with no ore, WOR-4895; 56: a grid of pictures, `pictures` of the table,
+/// WOR-4939) gets a new number, so that old index entries are not
 /// used again.
-pub(crate) const SELECT_VERSION: u32 = 55;
+pub(crate) const SELECT_VERSION: u32 = 56;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 
@@ -906,14 +932,15 @@ impl ShaderSource {
     /// that domain shader when `perm` feeds it.
     /// `fallback` says which vertex shaders are probed ([`Fallback`]; a
     /// later one only for a pixel shader that no vertex shader of the one
-    /// before feeds, [`ShaderSource::pixel_inputs`]). `still` is that of the
-    /// family of `perm` ([`Fallback::probe`]), so it is not in the cache key.
+    /// before feeds, [`ShaderSource::pixel_inputs`]). `rule` is that of the
+    /// family of `perm`, or of its pictures, which have their own fallback, so
+    /// it is not in the cache key.
     fn layout(
         &self,
         perm: &Permutation,
         domain: Option<&Permutation>,
         fallback: Fallback,
-        still: &BTreeMap<String, String>,
+        rule: MeshRule,
     ) -> Result<Option<Arc<VertexLayout>>, String> {
         let key = fallback_key(layout_key(perm, domain), fallback);
         if let Some(known) = self.layouts.lock().unwrap().get(&key) {
@@ -929,7 +956,7 @@ impl ShaderSource {
                         let domain = Module::parse(d).map_err(|e| e.to_string())?;
                         fallback.probe_tessellated(&module, &domain).map(|p| p.map(|p| p.layout())).map_err(|e| e.to_string())
                     }
-                    None => fallback.probe(&module, still).map(|p| p.map(|p| p.layout())).map_err(|e| e.to_string()),
+                    None => fallback.probe(&module, rule).map(|p| p.map(|p| p.layout())).map_err(|e| e.to_string()),
                 }
             })?;
             Ok(layout.map(Arc::new))
@@ -950,7 +977,7 @@ impl ShaderSource {
         perm: &Permutation,
         domain: Option<&Permutation>,
         fallback: Fallback,
-        still: &BTreeMap<String, String>,
+        rule: MeshRule,
     ) -> Result<Option<Arc<Probed>>, String> {
         let key = fallback_key(layout_key(perm, domain), fallback);
         if let Some(known) = self.probed.lock().unwrap().get(&key) {
@@ -966,7 +993,7 @@ impl ShaderSource {
                         let domain = Module::parse(d).map_err(|e| e.to_string())?;
                         fallback.probe_tessellated(&module, &domain).map_err(|e| e.to_string())
                     }
-                    None => fallback.probe(&module, still).map_err(|e| e.to_string()),
+                    None => fallback.probe(&module, rule).map_err(|e| e.to_string()),
                 }
             })?;
             Ok(probed.map(Arc::new))
@@ -986,7 +1013,7 @@ impl ShaderSource {
         vertex_entry: Option<&str>,
         domain_entry: Option<&str>,
         vertex_instance: &BTreeMap<String, String>,
-        still: &BTreeMap<String, String>,
+        rule: MeshRule,
         pixel: &Compiled,
         uniform: UniformValue,
         moving: &dyn Fn(&str) -> bool,
@@ -998,9 +1025,9 @@ impl ShaderSource {
             let mut layouts = Vec::new();
             // As `pixel_inputs_for`: each fallback only when no vertex
             // shader of the one before links.
-            for fallback in Fallback::ALL {
+            for &fallback in Fallback::of(rule) {
                 for (perm, domain) in &pairs {
-                    if let Some(probed) = self.probed(perm, *domain, fallback, still)? {
+                    if let Some(probed) = self.probed(perm, *domain, fallback, rule)? {
                         layouts.push(probed.layout_of_object(uniform, moving, of_object));
                     }
                 }
@@ -1040,11 +1067,11 @@ impl ShaderSource {
         vertex_entry: Option<&str>,
         domain_entry: Option<&str>,
         vertex_instance: &BTreeMap<String, String>,
-        still: &BTreeMap<String, String>,
+        rule: MeshRule,
         pixel: &Compiled,
     ) -> Result<(BTreeMap<String, Component>, BTreeMap<String, Vec<Assumption>>), String> {
         with_vertex_twins(pixel.rt, || self.twin_runtime_flags(family, pixel), |rt| {
-            self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, still, rt)
+            self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, rule, rt)
         })
     }
 
@@ -1106,7 +1133,7 @@ impl ShaderSource {
         domain_entry: Option<&str>,
         pixel: &Compiled,
         vertex_instance: &BTreeMap<String, String>,
-        still: &BTreeMap<String, String>,
+        rule: MeshRule,
         rt: u64,
     ) -> Result<(BTreeMap<String, Component>, BTreeMap<String, Vec<Assumption>>), String> {
         let vertex = self.vertex_shaders(family)?;
@@ -1115,7 +1142,7 @@ impl ShaderSource {
         let layouts_of = |fallback: Fallback| -> Result<Vec<Arc<VertexLayout>>, String> {
             Ok(pairs
                 .par_iter()
-                .map(|(perm, domain)| self.layout(perm, *domain, fallback, still))
+                .map(|(perm, domain)| self.layout(perm, *domain, fallback, rule))
                 .collect::<Vec<_>>()
                 .into_iter()
                 .collect::<Result<Vec<_>, String>>()?
@@ -1129,7 +1156,7 @@ impl ShaderSource {
         // values from it have no binding (WOR-1335). A pixel shader with a
         // static vertex shader never gets here.
         let mut layouts = Vec::new();
-        for fallback in Fallback::ALL {
+        for &fallback in Fallback::of(rule) {
             layouts = layouts_of(fallback)?;
             if !layouts.is_empty() || pairs.is_empty() {
                 break;
@@ -1265,6 +1292,7 @@ fn fallback_key(key: String, fallback: Fallback) -> String {
         Fallback::Static => key,
         Fallback::Absent => format!("{key} [absent streams read 0]"),
         Fallback::Textured => format!("{key} [vertex textures]"),
+        Fallback::Pictures => format!("{key} [pictures]"),
     }
 }
 

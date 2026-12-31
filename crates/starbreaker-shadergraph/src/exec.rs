@@ -16,7 +16,7 @@ use crate::Error;
 use crate::graph::{Deriv, Kind, NodeId, ScalarOp};
 use crate::memory::{Mem, MemPtr};
 use crate::module::{COMPONENTS, Const, Inst, Type};
-use crate::translate::{Env, Pointer, Translator, Val};
+use crate::translate::{Dialect, Env, Pointer, Translator, Val};
 
 fn binary(op: SpvOp) -> Option<ScalarOp> {
     use ScalarOp::*;
@@ -149,7 +149,13 @@ impl Translator<'_> {
                     self.leaves(*member, &format!("{path}.{}", self.m.member_label(ty, c as u32)), out)?;
                 }
             }
-            _ => out.push(self.g.leaf(self.m.scalar_kind(ty)?, path)),
+            _ => {
+                let kind = self.m.scalar_kind(ty)?;
+                out.push(match self.counts.get(path) {
+                    Some(&count) if kind == Kind::I => self.g.constant(kind, count),
+                    _ => self.g.leaf(kind, path),
+                });
+            }
         }
         Ok(())
     }
@@ -307,7 +313,7 @@ impl Translator<'_> {
                     None => self.zeros(pointee)?,
                 };
                 Rc::make_mut(mem).insert(ins.id, start);
-                let p = MemPtr { var: ins.id, ty: pointee, off: 0, opaque: false };
+                let p = MemPtr { var: ins.id, ty: pointee, off: 0, opaque: false, pick: None };
                 return self.set(env, ins.id, Val::Mem(Rc::new(p)));
             }
             SpvOp::CopyObject | SpvOp::CopyLogical => self.scalars(env, a[0])?.to_vec(),
@@ -411,7 +417,7 @@ impl Translator<'_> {
             SpvOp::ImageSampleImplicitLod | SpvOp::ImageSampleExplicitLod => self.sample(env, a)?,
             SpvOp::ImageFetch => self.fetch(env, ins)?,
             SpvOp::ImageQuerySizeLod => self.size(env, ins)?,
-            SpvOp::ImageGather if self.gather_inputs => self.gather(env, ins)?,
+            SpvOp::ImageGather if self.dialect == Dialect::Gather => self.gather(env, ins)?,
             SpvOp::ExtInst => {
                 if !self.m.is_glsl_set(a[0]) {
                     return unsupported("extended instruction set that is not GLSL.std.450");

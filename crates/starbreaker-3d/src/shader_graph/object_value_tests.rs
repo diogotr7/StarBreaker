@@ -322,7 +322,7 @@ fn colours(graphs: &mut ShaderGraphs, p4k: &MappedP4k, sub: &SubMaterial, object
 /// `compare`: after the comparison of the shader and the graph.
 fn graph_colours(graphs: &mut ShaderGraphs, p4k: &MappedP4k, sub: &SubMaterial, object: &Values, what: &str, compare: bool) -> Vec<[f32; 3]> {
     graphs.material_graph(p4k, sub).unwrap_or_else(|why| panic!("{what}: {why}"));
-    let table = graphs.shared.table(&sub.shader).unwrap();
+    let table = graphs.shared.table(sub).unwrap();
     let prepared = graphs.prepare(table, sub).unwrap();
     let (sizes, averages) = (graphs.material_texture_sizes(p4k, sub), graphs.layer_texture_averages(p4k, sub));
     let source = graphs.shared.opened().unwrap();
@@ -395,7 +395,7 @@ fn a_plant_has_its_own_season_body() {
             // The defaults of the table. The build for one object reads no word of
             // the object, so this also proves which byte is the health and which the
             // offset: the comparison above gives both sides the same bytes.
-            let table = graphs.shared.table(&sub.shader).unwrap();
+            let table = graphs.shared.table(sub).unwrap();
             let mut bare = plant(0.0, 0.0, 0.0);
             for (name, rule) in &graphs.shared.tables[table].object_values {
                 bare.iter_mut().find(|(known, _)| **known == name.as_str()).expect("a value of a plant").1[0] = rule.default[0] as f32;

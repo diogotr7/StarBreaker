@@ -14,6 +14,12 @@ pub const COLOR_ATTRIBUTE: &str = "Color";
 /// The exporter writes the unpacked vertex colour of a plant with these names (`mesh_steps.rs`).
 pub const UNPACKED_COLOR_ATTRIBUTE: &str = "starbreaker_unpacked_color";
 pub const UNPACKED_COLOR_ALPHA_ATTRIBUTE: &str = "starbreaker_unpacked_color_alpha";
+/// The exporter writes these into the box of a model that is a grid of pictures (`picture_box.rs`): the point from the centre of
+/// the box and the size of the box, both in the axes of the game's model, and those axes in the axes of the Blender object: the
+/// exporter turns a mesh when it places it.
+pub const BOX_POINT_ATTRIBUTE: &str = "starbreaker_box_point";
+pub const BOX_SIZE_ATTRIBUTE: &str = "starbreaker_box_size";
+pub const BOX_AXIS_ATTRIBUTES: [&str; 3] = ["starbreaker_box_x", "starbreaker_box_y", "starbreaker_box_z"];
 pub const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
 
 impl Body<'_, '_> {
@@ -48,6 +54,14 @@ impl Body<'_, '_> {
             MeshAttribute::UnpackedColorAlpha => {
                 let node = self.attribute_node("Unpacked Colour Alpha", "GEOMETRY", UNPACKED_COLOR_ALPHA_ATTRIBUTE);
                 self.builder.output(node, "Fac")
+            }
+            MeshAttribute::BoxPoint => {
+                let node = self.attribute_node("Point In The Box", "GEOMETRY", BOX_POINT_ATTRIBUTE);
+                self.builder.output(node, "Vector")
+            }
+            MeshAttribute::BoxSize => {
+                let node = self.attribute_node("Size Of The Box", "GEOMETRY", BOX_SIZE_ATTRIBUTE);
+                self.builder.output(node, "Vector")
             }
             step => self.step(step),
         };

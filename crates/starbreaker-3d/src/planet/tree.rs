@@ -38,6 +38,8 @@ pub struct Body {
     pub id: String,
     /// English name. The name of the star map record when that has no text, the id when there is no record.
     pub name: String,
+    /// The zone of the body in the game: the `entityName` that the system file gives it. `None` when no system file places it.
+    pub zone: Option<String>,
     /// `None` when the body has no star map record.
     pub kind: Option<BodyKind>,
     /// Whether a system file places it. The package of a body needs the place and the star, so a
@@ -113,7 +115,7 @@ pub fn planet_tree(p4k: &MappedP4k, db: &Database) -> Result<Vec<StarSystem>, Er
     }
     for (container, planet) in std::mem::take(&mut walk.planets).into_values() {
         let id = stem(&container).to_owned();
-        let body = Body { name: id.clone(), id, kind: None, placed: false, planet: Some(planet), children: Vec::new() };
+        let body = Body { name: id.clone(), id, zone: None, kind: None, placed: false, planet: Some(planet), children: Vec::new() };
         system(&mut systems, &container)?.bodies.push(body);
     }
     let mut systems: Vec<StarSystem> = systems.into_values().collect();
@@ -158,7 +160,7 @@ impl Walk<'_> {
             }
             let id = stem(&child.socpak_path).to_owned();
             let (name, kind) = record.map_or_else(|| (id.clone(), None), |(name, kind)| (name, Some(kind)));
-            found.push(Body { id, name, kind, placed: true, planet, children });
+            found.push(Body { id, name, zone: Some(child.entity_name), kind, placed: true, planet, children });
         }
         Ok(found)
     }

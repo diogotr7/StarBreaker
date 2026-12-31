@@ -18,7 +18,8 @@
 //! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat and `cloud_export` writes them.
 //!
 //! [`BodyGround`] answers the height and the colour of the ground near the surface, with the ground tiles
-//! of the game: [`Ground`] for a tech v4 body and [`GroundV5`] for a tech v5 body. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
+//! of the game: [`Ground`] for a tech v4 body and [`GroundV5`] for a tech v5 body. [`named_places`] lists the places on it and [`find_place`] finds one.
+//! [`find_player`] finds the place of a player from the position that the game shows. [`plan_area`] makes an [`Area`] around a place
 //! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
 //! [`GroundView`] draws the body and an area from above, to choose on.
 //!
@@ -55,6 +56,7 @@ mod object_export;
 mod objects;
 mod placed;
 mod places;
+mod player;
 mod sea;
 mod sea_snow;
 mod shot;
@@ -79,6 +81,7 @@ pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
 pub use placed::{CoverLook, DetailRule, MeasuredTo, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
+pub use player::{PlayerPlace, find_player};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
 pub use tree::{Body, BodyKind, StarSystem, planet_tree};

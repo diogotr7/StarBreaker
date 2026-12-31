@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 17;
+pub const CONTRACT_VERSION: u32 = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,6 +97,13 @@ pub enum MeshAttribute {
     UnpackedColor,
     /// The displacement mask of the same bits.
     UnpackedColorAlpha,
+    /// The point from the centre of the box of the model, in the axes and the
+    /// lengths of the object. The exporter writes it, and the size after it,
+    /// into the box of a model that is a grid of pictures of the object
+    /// ([`crate::picture`]). Since version 18.
+    BoxPoint,
+    /// The size of that box: the same at each point.
+    BoxSize,
 }
 
 /// The values of [`MeshAttribute::UnpackedColor`] and then
@@ -126,6 +133,13 @@ impl MeshAttribute {
     /// and the mask after it): the exporter writes it only for some meshes.
     pub fn is_unpacked_color(self) -> bool {
         matches!(self, Self::UnpackedColor | Self::UnpackedColorAlpha)
+    }
+
+    /// True for the values of the box of a model of pictures
+    /// ([`MeshAttribute::BoxPoint`] and [`MeshAttribute::BoxSize`]): the exporter
+    /// writes them only for such a model.
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::BoxPoint | Self::BoxSize)
     }
 
     pub fn value_type(self) -> ValueType {

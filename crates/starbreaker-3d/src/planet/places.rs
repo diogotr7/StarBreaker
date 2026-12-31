@@ -31,9 +31,12 @@ pub struct NamedPlace {
 impl NamedPlace {
     /// Latitude and longitude in degrees: [`direction`] the other way.
     pub fn latitude_longitude(&self) -> [f64; 2] {
-        let [x, y, z] = self.position;
-        [z.atan2(x.hypot(y)), y.atan2(x)].map(f64::to_degrees)
+        latitude_longitude(self.position)
     }
+}
+
+pub(super) fn latitude_longitude([x, y, z]: [f64; 3]) -> [f64; 2] {
+    [z.atan2(x.hypot(y)), y.atan2(x)].map(f64::to_degrees)
 }
 
 /// The named places on the ground of `planet`, sorted by name.

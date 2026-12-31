@@ -19,7 +19,7 @@ applies:
 - `crates/starbreaker-3d/` — scene graph, `.soc` / light / interior
   parsing, entity / character / armour assembly, GLB and decomposed
   export (`src/decomposed.rs`, `src/socpak.rs`, `src/types.rs`).
-  Planet and star packages (`planet export`): `src/planet/` (the light of the air: `air.rs`, the sea: `sea.rs`, the clouds: `clouds.rs`, `cloud_map.rs`, the ground near the surface: `ground.rs`, that of a tech v5 body: `ground/v5.rs`, with the images of its small cells `ground/v5/cells.rs`, `area_cells.rs`, one area of it with rings around it: `ground/rings.rs`, `area_export.rs`, the textures of an area as one image: `ground/texture_atlas.rs`, where the rocks, trees and large plants of a body stand: `objects.rs`, and its grass and small stones: `objects/ground_cover.rs`, both for a tech v5 body: `objects/v5.rs`, the rule of either kind with its ground: `objects/body.rs`, which of them a package gets and their limit: `objects/plan.rs`, `object_export.rs`, the list of them for the scene: `placed.rs`, the game's simpler models and where each starts: `detail.rs`; their models: `src/pipeline/model_library.rs`, their points in the scene: `src/pipeline/blend_assembly/placed_objects.rs`, checked in Blender with `tests/data/placed_objects_roundtrip.py`), contract chapters "Planet packages", "Star packages".
+  Planet and star packages (`planet export`): `src/planet/` (the light of the air: `air.rs`, the sea: `sea.rs`, the clouds: `clouds.rs`, `cloud_map.rs`, the ground near the surface: `ground.rs`, that of a tech v5 body: `ground/v5.rs`, with the images of its small cells `ground/v5/cells.rs`, `area_cells.rs`, one area of it with rings around it: `ground/rings.rs`, `area_export.rs`, the textures of an area as one image: `ground/texture_atlas.rs`, where the rocks, trees and large plants of a body stand: `objects.rs`, and its grass and small stones: `objects/ground_cover.rs`, both for a tech v5 body: `objects/v5.rs`, the rule of either kind with its ground: `objects/body.rs`, which of them a package gets and their limit: `objects/plan.rs`, `object_export.rs`, the list of them for the scene: `placed.rs`, the game's simpler models and where each starts: `detail.rs`; the box of a far model that is a grid of pictures of the plant: `src/picture_box.rs`; their models: `src/pipeline/model_library.rs`, their points in the scene: `src/pipeline/blend_assembly/placed_objects.rs`, checked in Blender with `tests/data/placed_objects_roundtrip.py`), contract chapters "Planet packages", "Star packages".
 - `crates/starbreaker-blend/` — `.blend` library writer used by the decomposed export.
   A file of datablocks only, for append (the finished materials of an outfit): `src/datablock_file.rs`.
   Shader node trees and shared groups go through `src/node_tree/`; check a change in
@@ -58,7 +58,7 @@ applies:
   reader, validator; `docs/shader-graph-contract.md`) and the translator:
   SPIR-V to a scalar expression graph, reference interpreter, difference test
   (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`),
-  per-material variant, binding tables (`data/<family>.json`) and graph
+  per-material variant, binding tables (`data/<family>.json`), a grid of pictures of an object (`src/picture.rs`) and graph
   writer. The decomposed export calls it from
   `crates/starbreaker-3d/src/shader_graph/` (always on; survey:
   `cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file>`).

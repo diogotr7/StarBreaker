@@ -296,7 +296,7 @@ fn a_material_with_missing_data_gets_the_sidecar_field_and_is_counted_apart() {
     let mut graphs = super::ShaderGraphs::for_export(&p4k, Some(&root), 0).unwrap();
     let sub = hull();
     let record = serde_json::json!({"submaterial_name": "hull"});
-    let table = graphs.shared.table(&sub.shader).unwrap();
+    let table = graphs.shared.table(&sub).unwrap();
     let request = request_hash(&record, &format!("{sub:?}"), &graphs.contexts[table]);
     let reason = "texture without a file: diffuseMap (textures/x_diff.tif is not in the game data)";
     graphs.index.entries.insert(request, IndexEntry::Refused { reason: reason.to_owned() });

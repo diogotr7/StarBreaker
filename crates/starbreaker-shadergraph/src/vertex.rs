@@ -67,6 +67,13 @@
 //!   probe value is equal to them on all probes. The vector from the point to
 //!   the camera is minus the position.
 //!
+//! One exception has no position: the vertex shader of a model that is a grid
+//! of pictures ([`crate::picture`], [`Probed::of_pictures`], WOR-4939) makes
+//! its one face from the number of the vertex. Only the table of such a model
+//! asks for this probe. A value made from that number is
+//! [`Component::Derived`], whatever its probe values: the export writes no
+//! such face, so the table has a rule for each.
+//!
 //! Only the vertex shaders of a static mesh are probed: the streams
 //! above with a position, no texture (also no array of textures or
 //! samplers) and no storage buffer ([`buffers`] names those). A skinned or
@@ -143,7 +150,7 @@ use rspirv::spirv::{BuiltIn, StorageClass};
 use crate::contract::{MeshAttribute, unpack_color};
 use crate::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
 use crate::module::{Module, Type};
-use crate::translate::{Translation, translate, translate_vertex_textures};
+use crate::translate::{Translation, translate, translate_vertex_number, translate_vertex_textures};
 use crate::Error;
 
 /// What one scalar of a vertex shader output is.
@@ -294,6 +301,9 @@ pub(crate) enum Stream {
     /// component. Only with [`Probed::with_absent_streams`] (see the module
     /// text).
     Absent,
+    /// The number of the vertex ([`Probed::of_pictures`]): each value that
+    /// reads it is [`Component::Derived`].
+    VertexNumber,
 }
 
 /// The storage buffer of the compute-skinned vertex, and the names of its
@@ -510,7 +520,7 @@ impl Inputs for ProbeInputs<'_> {
                 Stream::Tangent => return pack(p.tangent, p.sign < 0.0),
                 Stream::Bitangent => return pack(p.bitangent, false),
                 Stream::QTangent => return pack_qtangent(p).get(i).copied().unwrap_or(0),
-                Stream::Absent => return 0,
+                Stream::Absent | Stream::VertexNumber => return 0,
                 Stream::Position => &p.position,
                 Stream::Color => &p.color,
                 Stream::Uv => &p.uv,
@@ -710,6 +720,20 @@ impl Probed {
         let allowed = |name: &str, ty: &Type| still.contains_key(name) || moves && matches!(ty, Type::Sampler);
         let Some(streams) = streams_with(module, absent, &allowed)? else { return Ok(None) };
         let t = translate(module)?;
+        Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams, textured: BTreeSet::new() }))
+    }
+
+    /// The vertex shader of a model that is a grid of pictures: it reads no
+    /// vertex stream, and makes its face from the number of the vertex (see
+    /// the module text). Nothing for a shader that reads a stream, a texture
+    /// or a run-time buffer.
+    pub fn of_pictures(module: &Module) -> Result<Option<Self>, Error> {
+        let reads_stream = module.vars.iter().any(|(&id, var)| var.class == StorageClass::Input && module.location(id).is_some());
+        if reads_stream || !textures(module)?.is_empty() || !buffers(module)?.is_empty() {
+            return Ok(None);
+        }
+        let t = translate_vertex_number(module)?;
+        let streams = vec![(format!("builtin.{}", BuiltIn::VertexIndex as u32), Stream::VertexNumber)];
         Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams, textured: BTreeSet::new() }))
     }
 
@@ -1001,13 +1025,27 @@ pub(crate) fn layout(
                 assumed.push(Vec::new());
                 continue;
             }
+            let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
+            let derived = || {
+                let mut from: Vec<String> = leaves
+                    .iter()
+                    .map(|leaf| stream_of(streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
+                    .collect();
+                from.sort();
+                from.dedup();
+                Component::Derived(from)
+            };
+            if leaves.iter().any(|leaf| stream_of(streams, leaf).is_some_and(|(_, stream, _)| stream == Stream::VertexNumber)) {
+                components.push(derived());
+                assumed.push(Vec::new());
+                continue;
+            }
             let product = uniform_product(graph, root, streams);
             if let Some((factor, leaves, None)) = &product {
                 components.push(Component::Uniforms { factor: *factor, leaves: leaves.clone() });
                 assumed.push(Vec::new());
                 continue;
             }
-            let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
             let reads_uniform = leaves.iter().any(|leaf| stream_of(streams, leaf).is_none());
             let scaled = product.and_then(|(factor, leaves, mesh)| {
                 let (attribute, component) = mesh?;
@@ -1043,15 +1081,7 @@ pub(crate) fn layout(
                     && c[..4].iter().all(|v| *v == 0.0 || *v == 1.0);
                 (!identity).then_some(Component::UvAffine(c))
             });
-            components.push(affine.or(named).or(scaled).or(facing.map(Component::Facing)).unwrap_or_else(|| {
-                let mut from: Vec<String> = leaves
-                    .iter()
-                    .map(|leaf| stream_of(streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
-                    .collect();
-                from.sort();
-                from.dedup();
-                Component::Derived(from)
-            }));
+            components.push(affine.or(named).or(scaled).or(facing.map(Component::Facing)).unwrap_or_else(derived));
         }
         layout.outputs.insert(location, components);
         layout.assumed.insert(location, assumed);

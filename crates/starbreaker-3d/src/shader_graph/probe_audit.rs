@@ -7,7 +7,7 @@ use std::io::Write;
 fn evidence(graphs: &mut ShaderGraphs, p4k: &MappedP4k, path: &str, index: usize) -> serde_json::Value {
     let file = load_material_file(p4k, path).unwrap();
     let sub = &file.materials[index];
-    let table = graphs.shared.table(&sub.shader).unwrap();
+    let table = graphs.shared.table(sub).unwrap();
     let p = graphs.prepare(table, sub).unwrap();
     let source = graphs.shared.opened().unwrap();
     let values = graphs.shared.values(source, table, sub, true);
@@ -75,7 +75,7 @@ fn lit_rows() {
         };
         for (index, sub) in file.materials.iter().enumerate() {
             records += 1;
-            let Ok(table) = graphs.shared.table(&sub.shader) else { continue };
+            let Ok(table) = graphs.shared.table(sub) else { continue };
             let t = &graphs.shared.tables[table];
             let Some(lit) = &t.lit else { continue };
             let flags = graphs.shared.flags(source, table, sub);
@@ -97,12 +97,12 @@ fn lit_rows() {
                 modules += 1;
                 let key = format!("{table} {} {} {} {:?}",pixel.hash,pixel.gl,pixel.rt,selected.vertex_entry);
                 let old = probes.entry(key.clone()).or_insert_with(|| source.pixel_inputs(&t.family,
-                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,&t.still_textures,pixel));
+                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,select::MeshRule::of(t),pixel));
                 let values = graphs.shared.values(source, table, sub, true);
                 let binding = TableBinding::new(t, &values);
                 let new_key = format!("{key} {values:?}");
                 let new = repeats.entry(new_key).or_insert_with(|| source.pixel_inputs_with(&t.family,
-                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,&t.still_textures,pixel,
+                    selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,select::MeshRule::of(t),pixel,
                     &|kind, leaf| binding.vertex_value(kind, leaf), &|leaf| binding.moving(leaf).is_some(), &|leaf| t.object_word_bits(leaf)));
                 let mut row = serde_json::json!({"path":path,"index":index,"family":sub.shader,"hash":pixel.hash,"pass":pass});
                 match (old, new) {
@@ -130,7 +130,7 @@ fn lit_rows() {
                                 let mesh = t.pixel_sources(inputs);
                                 let key = format!("{table} {} {:?} {mesh:?}", pixel.hash, selected.blend);
                                 cuts.entry(key).or_insert_with(|| translate_spirv(&pixel.spirv, selected.blend,
-                                    Some((lit, &mesh))).map(|v| format!("{:?} {:?}",v.lit,v.roots))).clone()
+                                    Some((lit, &mesh)), &LoopCounts::new()).map(|v| format!("{:?} {:?}",v.lit,v.roots))).clone()
                             };
                             row["probe_cut"] = serde_json::to_value(cut(old)).unwrap();
                             row["material_cut"] = serde_json::to_value(cut(new)).unwrap();

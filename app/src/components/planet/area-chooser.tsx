@@ -1,5 +1,5 @@
 // Choose one area of a planet or moon for the export: on a globe, by a place
-// search or by numbers. The globe is too rough to aim with, so a preview shows
+// search, by the position that the game shows (`PlayerPosition`) or by numbers. The globe is too rough to aim with, so a preview shows
 // the area from above. Three switches add the rocks, trees and plants of the
 // game. All pictures, the cost, the number of objects and the limits come from
 // the Rust code of the export (`planet_area_commands.rs`).
@@ -23,6 +23,7 @@ import { NO_OBJECTS, OBJECT_SWITCHES, chosenObjects, findPlaces, placeWithin, ro
 import { usePlanetStore } from "../../stores/planet-store";
 import { AreaGlobe } from "./area-globe";
 import { NumberField } from "./number-field";
+import { PlayerPosition } from "./player-position";
 
 /** Width of a new area in metres. */
 const FIRST_WIDTH = 10_000;
@@ -149,14 +150,23 @@ function ObjectSwitches({ objects, note, onChange, children }: ObjectSwitchesPro
   );
 }
 
-export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () => void }) {
+interface AreaChooserProps {
+  body: PlanetBody;
+  /** The centre to begin with, in place of the chosen one. */
+  start: LatitudeLongitude | null;
+  onClose: () => void;
+  /** Choose on another body, from this place. */
+  onOpenOther: (id: string, place: LatitudeLongitude) => void;
+}
+
+export function AreaChooser({ body, start, onClose, onOpenOther }: AreaChooserProps) {
   const chosen = usePlanetStore((s) => s.areas[body.id]) ?? null;
   const setArea = usePlanetStore((s) => s.setArea);
   const [info, setInfo] = useState<PlanetAreaBody | null>(null);
   const [globe, setGlobe] = useState<Blob | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [area, setDraft] = useState<PlanetArea | null>(chosen);
-  const [focus, setFocus] = useState<LatitudeLongitude>(chosen ?? { latitude: 15, longitude: 0 });
+  const [area, setDraft] = useState<PlanetArea | null>(start ? { ...(chosen ?? { width: FIRST_WIDTH, detail: null }), ...rounded(start) } : chosen);
+  const [focus, setFocus] = useState<LatitudeLongitude>(start ?? chosen ?? { latitude: 15, longitude: 0 });
   const [cost, setCost] = useState<PlanetAreaCost | null>(null);
   const [costError, setCostError] = useState<string | null>(null);
   const [objects, setObjects] = useState<PlanetObjects>(chosen?.objects ?? NO_OBJECTS);
@@ -289,6 +299,8 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
             </div>
           </div>
 
+          <PlayerPosition body={body.id} onPlace={goTo} onOpenOther={onOpenOther} />
+
           {area && info ? (
             <>
               <div className="flex flex-col gap-1.5">
@@ -314,7 +326,7 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
               </ObjectSwitches>
             </>
           ) : (
-            <p className="text-xs text-text-dim leading-relaxed">No area chosen: the whole body is exported. Click the globe or pick a place.</p>
+            <p className="text-xs text-text-dim leading-relaxed">No area chosen: the whole body is exported. Click the globe, pick a place or paste a position.</p>
           )}
         </div>
 

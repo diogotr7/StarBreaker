@@ -8,7 +8,7 @@ import { AreaChooser } from "../components/planet/area-chooser";
 import { ExportProgressOverlay } from "../components/export-progress-overlay";
 import { ResizeHandle } from "../components/resize-handle";
 import { browseOutputDir, cancelExport, type PlanetBody } from "../lib/commands";
-import { areaLabel } from "../lib/planet-area";
+import { areaLabel, type LatitudeLongitude } from "../lib/planet-area";
 import { bodyRows, exportableIds } from "../lib/planets";
 import { useExportStore } from "../stores/export-store";
 import { usePlanetStore } from "../stores/planet-store";
@@ -85,8 +85,8 @@ export function PlanetsView() {
   const outputDir = useExportStore((s) => s.outputDir);
   const setOutputDir = useExportStore((s) => s.setOutputDir);
   const [optionsWidth, setOptionsWidth] = useState(280);
-  /** The body whose area the user chooses now. */
-  const [choosing, setChoosing] = useState<PlanetBody | null>(null);
+  /** The body whose area the user chooses now, and the place to begin with. */
+  const [choosing, setChoosing] = useState<{ body: PlanetBody; start: LatitudeLongitude | null } | null>(null);
 
   useEffect(() => {
     load();
@@ -95,7 +95,14 @@ export function PlanetsView() {
   const canExport = selected.size > 0 && outputDir !== null && !exporting;
   const bodies = (count: number) => `${count} ${count === 1 ? "body" : "bodies"}`;
 
-  if (choosing) return <AreaChooser key={choosing.id} body={choosing} onClose={() => setChoosing(null)} />;
+  const openBody = (id: string, start: LatitudeLongitude) => {
+    const row = systems.flatMap((system) => bodyRows(system.bodies)).find(({ body }) => body.id === id);
+    if (row) setChoosing({ body: row.body, start });
+  };
+
+  if (choosing) {
+    return <AreaChooser key={choosing.body.id} {...choosing} onClose={() => setChoosing(null)} onOpenOther={openBody} />;
+  }
 
   return (
     <div className="flex-1 flex overflow-hidden relative">
@@ -136,7 +143,7 @@ export function PlanetsView() {
             <section key={system.id} className="mb-3">
               <h3 className="px-3 py-1 text-xs font-semibold text-text capitalize">{system.id} system</h3>
               {bodyRows(system.bodies).map(({ body, depth }) => (
-                <BodyRow key={body.id} body={body} depth={depth} onChooseArea={() => setChoosing(body)} />
+                <BodyRow key={body.id} body={body} depth={depth} onChooseArea={() => setChoosing({ body, start: null })} />
               ))}
             </section>
           ))}

@@ -305,6 +305,7 @@ fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
         margin: [0.0, 0.0],
         volume: None,
         cube: None,
+        grid: None,
         points: None,
         layer: layer.map(str::to_owned),
     };

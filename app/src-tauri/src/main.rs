@@ -273,6 +273,7 @@ fn main() {
             planet_area_commands::planet_area_preview,
             planet_area_commands::planet_area_cost,
             planet_area_commands::planet_area_objects,
+            planet_area_commands::planet_area_player,
             character_commands::dna_preview_glb,
             character_commands::dna_head_id_max,
             character_commands::dna_export_chf_to,
