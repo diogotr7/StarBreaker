@@ -17,25 +17,35 @@ use crate::pipeline::palette::srgb_to_linear;
 /// The global map at the P4k path `path`, a climate map or a cloud map: red and green are its two
 /// values, blue is 0.
 pub(super) fn values_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
+    let (values, [width, height]) = map_values(p4k, path)?;
+    let rgb: Vec<f32> = values.into_iter().flat_map(|[x, y]| [x, y, 0.0]).collect();
+    exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
+}
+
+/// The two values of each texel of the climate map or the cloud map at `path`, 0 to 1, and its width and height.
+pub(super) fn map_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<[f32; 2]>, [u32; 2]), Error> {
     let image = read_dds(p4k, path)?;
     if image.is_srgb() {
         return Err(planet_error(path, "the map is a colour image; its values must be linear"));
     }
     let values = image.decode_bc5_to_float_rg(0).map_err(|error| planet_error(path, error))?
         .ok_or_else(|| planet_error(path, "the map is not BC5 with two unsigned channels"))?;
-    let rgb: Vec<f32> = values.as_chunks::<2>().0.iter().flat_map(|[x, y]| [*x, *y, 0.0]).collect();
-    let (width, height) = image.dimensions(0);
-    exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
+    Ok((values.as_chunks::<2>().0.to_vec(), image.dimensions(0).into()))
 }
 
 /// The height map at the P4k path `path`, 0 to 1 in red, and its width and height.
 pub(super) fn height_exr(p4k: &MappedP4k, path: &str) -> Result<(Vec<u8>, [u32; 2]), Error> {
-    let image = read_dds(p4k, path)?;
-    let values = heights(&image).ok_or_else(|| planet_error(path, "the height map is not one channel of 16 bits"))?;
+    let (values, [width, height]) = height_values(p4k, path)?;
     let rgb: Vec<f32> = values.into_iter().flat_map(|height| [height, 0.0, 0.0]).collect();
-    let (width, height) = image.dimensions(0);
     let file = exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the height map could not be written as EXR"))?;
     Ok((file, [width, height]))
+}
+
+/// The texels of the height map at `path`, 0 to 1, and its width and height.
+pub(super) fn height_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<f32>, [u32; 2]), Error> {
+    let image = read_dds(p4k, path)?;
+    let values = heights(&image).ok_or_else(|| planet_error(path, "the height map is not one channel of 16 bits"))?;
+    Ok((values, image.dimensions(0).into()))
 }
 
 /// The heights of an image with one channel of 16 bits, 0 to 1.

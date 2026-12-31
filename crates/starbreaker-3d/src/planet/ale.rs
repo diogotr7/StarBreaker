@@ -61,6 +61,8 @@ pub(super) struct Data {
     pub near_colors: BTreeMap<String, Level>,
     #[serde(rename = "bedrockColorGlossLUT")]
     pub bedrock_colors: BTreeMap<String, Level>,
+    #[serde(rename = "globalSplatXY")]
+    pub splat_size: [u32; 2],
 }
 
 #[derive(Deserialize)]
@@ -69,8 +71,20 @@ pub(super) struct General {
     pub tech: PlanetTech,
     #[serde(rename = "fRotationSpeed")]
     pub rotation_speed: f32,
+    #[serde(rename = "uniqueEcoSystemsGUIDs")]
+    pub ground_tiles: Vec<String>,
+    #[serde(rename = "textureLayers")]
+    pub layers: Layers,
     #[serde(rename = "tSphere")]
     pub sphere: Sphere,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Layers {
+    #[serde(rename = "localHumidityInfluence")]
+    pub humidity_influence: f32,
+    #[serde(rename = "localTemperatureInfluence")]
+    pub temperature_influence: f32,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +101,14 @@ pub(super) struct Sphere {
     pub hemisphere_mapping: bool,
     #[serde(rename = "bGasGiant")]
     pub gas_giant: bool,
+    #[serde(rename = "fFractalScale")]
+    pub fractal_scale: f32,
+    #[serde(rename = "fGScale")]
+    pub tile_height_scale: f32,
+    #[serde(rename = "bRandomOffsetsIn2D")]
+    pub offsets_in_2d: bool,
+    #[serde(rename = "fBedrockSlopeCutoff")]
+    pub bedrock_slope: f32,
 }
 
 #[derive(Deserialize)]

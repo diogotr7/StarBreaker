@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use starbreaker_common::CigGuid;
 use starbreaker_datacore::database::Database;
+use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
 use super::{Planet, all_planets, containers, in_system_directory, planet_error, stem};
@@ -180,10 +181,14 @@ impl Walk<'_> {
             return Ok(None);
         };
         let key = text("name").map_err(|error| lacks(error.to_string()))?;
-        let name = key.and_then(|key| localized(&key, &self.localization)).unwrap_or_else(|| {
-            let name = self.db.resolve_string2(record.name_offset);
-            name.rsplit_once('.').map_or(name, |(_, name)| name).to_owned()
-        });
-        Ok(Some((name, kind)))
+        Ok(Some((name_of(self.db, &self.localization, record, key), kind)))
     }
+}
+
+/// The English text of `key`, the name of a star map record. The name of the record itself when there is no text.
+pub(super) fn name_of(db: &Database, localization: &HashMap<String, String>, record: &Record, key: Option<String>) -> String {
+    key.and_then(|key| localized(&key, localization)).unwrap_or_else(|| {
+        let name = db.resolve_string2(record.name_offset);
+        name.rsplit_once('.').map_or(name, |(_, name)| name).to_owned()
+    })
 }

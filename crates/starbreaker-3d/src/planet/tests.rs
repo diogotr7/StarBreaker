@@ -88,6 +88,8 @@ pub(super) fn body_json() -> Value {
             "General": {
                 "bV5Planet": "eV4",
                 "fRotationSpeed": 4.11999989,
+                "uniqueEcoSystemsGUIDs": ["abc"],
+                "textureLayers": { "localHumidityInfluence": 64, "localTemperatureInfluence": 32 },
                 "tSphere": {
                     // The game leaves out the extension of some bodies.
                     "sMaterialTerrainPlanet": "textures/moon/surface",
@@ -96,6 +98,10 @@ pub(super) fn body_json() -> Value {
                     "fNegativeOffsetWorld": 0.5,
                     "bHemisphereMapping": false,
                     "bGasGiant": false,
+                    "fFractalScale": 2.0,
+                    "fGScale": 1.0,
+                    "bRandomOffsetsIn2D": true,
+                    "fBedrockSlopeCutoff": 0.2,
                 },
             },
             "atmoParams": {
@@ -122,6 +128,7 @@ pub(super) fn body_json() -> Value {
             },
             "nearColorGlossLUT": table(0),
             "bedrockColorGlossLUT": table(200),
+            "globalSplatXY": [4, 4],
         },
     })
 }
@@ -177,6 +184,17 @@ fn a_body_keeps_its_values_and_source_paths() {
         climate_map: r"Data\Textures\Moon\odd_splat_name.dds".into(),
         splat_map: r"Data\Textures\Moon\s.dds".into(),
         height_map: r"Data\Textures\Moon\h.dds".into(),
+        offset_map: None,
+    });
+    assert_eq!(planet.ground, GroundSettings {
+        tiles: vec!["abc".into()],
+        splat_size: [4, 4],
+        fractal_scale: 2.0,
+        tile_height_scale: 1.0,
+        offsets_in_2d: true,
+        humidity_influence: 64.0,
+        temperature_influence: 32.0,
+        bedrock_slope: 0.2,
     });
     assert_eq!(planet.atmosphere.rayleigh.beta, [0.1, 0.2, 0.3]);
     assert_eq!(planet.atmosphere.absorption.layer_thickness, 12.0);

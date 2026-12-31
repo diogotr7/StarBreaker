@@ -15,6 +15,9 @@
 //! `air` works out the light of the air, and `air_images` puts it into images.
 //! `sea` reads the sea, of ice or water, and `sea_snow` works out the snow on its ice.
 //!
+//! [`Ground`] answers the height and the colour of the ground near the surface, with the ground tiles
+//! of the game. [`area_cost`] says what an [`Area`] of it costs, and [`named_places`] lists the places on it.
+//!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
 //!
@@ -28,8 +31,10 @@ mod air_images;
 mod ale;
 mod color_table;
 mod export;
+mod ground;
 mod images;
 mod material;
+mod places;
 mod sea;
 mod sea_snow;
 mod shot;
@@ -45,7 +50,9 @@ mod tree_tests;
 
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{export_planet, planet_scene_path};
+pub use ground::{Area, AreaCost, Ground, GroundSettings, area_cost};
 pub use material::SurfaceMaterial;
+pub use places::{NamedPlace, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
 pub use tree::{Body, BodyKind, StarSystem, planet_tree};
@@ -89,6 +96,7 @@ pub struct Planet {
     /// on `stanton4`.
     pub rotation_speed: f32,
     pub surface: SurfaceMaterial,
+    pub ground: GroundSettings,
     /// `nearColorGlossLUT`.
     pub near_colors: ColorTable,
     /// `bedrockColorGlossLUT`.
@@ -296,7 +304,7 @@ fn read_container(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<Planet>, E
 }
 
 fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> Result<Planet, Error> {
-    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors } = source.data;
+    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size } = source.data;
     let sphere = general.sphere;
     if !(sphere.radius.is_finite() && sphere.radius > 0.0) {
         return Err(planet_error(file, format!("fPlanetTerrainRadius is {}", sphere.radius)));
@@ -346,6 +354,16 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
         height_negative_offset: sphere.negative_offset,
         rotation_speed: general.rotation_speed,
         surface: SurfaceMaterial::load(p4k, file, &sphere.material)?,
+        ground: GroundSettings {
+            tiles: general.ground_tiles,
+            splat_size,
+            fractal_scale: sphere.fractal_scale,
+            tile_height_scale: sphere.tile_height_scale,
+            offsets_in_2d: sphere.offsets_in_2d,
+            humidity_influence: general.layers.humidity_influence,
+            temperature_influence: general.layers.temperature_influence,
+            bedrock_slope: sphere.bedrock_slope,
+        },
         near_colors: table("nearColorGlossLUT", near_colors)?,
         bedrock_colors: table("bedrockColorGlossLUT", bedrock_colors)?,
         atmosphere: Atmosphere {

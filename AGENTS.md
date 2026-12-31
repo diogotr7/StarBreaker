@@ -19,7 +19,7 @@ applies:
 - `crates/starbreaker-3d/` — scene graph, `.soc` / light / interior
   parsing, entity / character / armour assembly, GLB and decomposed
   export (`src/decomposed.rs`, `src/socpak.rs`, `src/types.rs`).
-  Planet and star packages (`planet export`): `src/planet/` (the light of the air: `air.rs`, the sea: `sea.rs`), contract chapters "Planet packages", "Star packages".
+  Planet and star packages (`planet export`): `src/planet/` (the light of the air: `air.rs`, the sea: `sea.rs`, the ground near the surface, in no package yet: `ground.rs`), contract chapters "Planet packages", "Star packages".
 - `crates/starbreaker-blend/` — `.blend` library writer used by the decomposed export.
   A file of datablocks only, for append (the finished materials of an outfit): `src/datablock_file.rs`.
   Shader node trees and shared groups go through `src/node_tree/`; check a change in
