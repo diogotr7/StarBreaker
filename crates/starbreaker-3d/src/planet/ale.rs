@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use starbreaker_chunks::{ChunkFile, known_types::crch};
 
-use super::{Absorption, CloudScattering, CloudShape, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading};
+use super::{Absorption, CloudScattering, CloudShape, CloudsInAir, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading};
 
 /// One level of a colour table: rows of RGB and gloss.
 pub(super) type Level = Vec<Vec<[u8; 4]>>;
@@ -129,6 +129,14 @@ pub(super) struct Atmosphere {
     pub shading: Shading,
     #[serde(rename = "NightSky")]
     pub night_sky: NightSky,
+    #[serde(rename = "UnifiedRaymarching")]
+    pub raymarching: Raymarching,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Raymarching {
+    #[serde(rename = "UseNewMultiscatterLut")]
+    pub clouds_in_air: bool,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +212,8 @@ pub(super) struct VolumeClouds {
     pub animation: VolumeAnimation,
     #[serde(rename = "Textures")]
     pub textures: VolumeTextures,
+    #[serde(rename = "AtmosphereLuts")]
+    pub in_air: CloudsInAir,
 }
 
 #[derive(Deserialize)]

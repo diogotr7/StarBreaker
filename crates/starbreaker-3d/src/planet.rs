@@ -65,7 +65,7 @@ mod tree;
 #[cfg(test)]
 mod tree_tests;
 
-pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, VolumeClouds};
+pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors};
@@ -165,6 +165,8 @@ pub struct Atmosphere {
     pub absorption: Absorption,
     pub shading: Shading,
     pub night_sky: NightSky,
+    /// The light that this air scatters many times has the clouds of the body in it, where it has some.
+    pub clouds_in_air: bool,
 }
 
 /// What the ground gives back to the air. It is not the colour of the terrain, and it can be over 1.
@@ -371,7 +373,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
     }).transpose()?;
     let volume_clouds = ale::volume_clouds(volume_clouds).map_err(|error| planet_error(file, format!("volCloudParams: {error}")))?
         .map(|clouds| {
-            let ale::VolumeClouds { general, scattering, shape, animation, textures } = clouds;
+            let ale::VolumeClouds { general, scattering, shape, animation, textures, in_air } = clouds;
             // The game adds these two only where it changes the property map.
             let changed = |field: &str, authored: &str| if animation.dynamic { optional_image(field, authored) } else { Ok(None) };
             Ok::<_, Error>(VolumeClouds {
@@ -395,6 +397,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
                 },
                 scattering,
                 shape,
+                in_air,
             })
         })
         .transpose()?;
@@ -433,6 +436,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
             absorption: atmosphere.absorption,
             shading: atmosphere.shading,
             night_sky: atmosphere.night_sky,
+            clouds_in_air: atmosphere.raymarching.clouds_in_air,
         },
         ocean_offset,
         ocean,

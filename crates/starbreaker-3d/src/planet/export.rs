@@ -71,7 +71,12 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
     let level = sea.as_ref().map(|sea| sea.sea.level);
     let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
-    let air = Air::new(&planet.atmosphere, planet.air_radius()).map_err(|reason| planet_error(&planet.container, reason))?;
+    let air = Air::new(&planet.atmosphere, planet.air_radius())
+        .and_then(|air| match &planet.volume_clouds {
+            Some(clouds) if planet.atmosphere.clouds_in_air => air.under(clouds, planet.air_radius()),
+            _ => Ok(air),
+        })
+        .map_err(|reason| planet_error(&planet.container, reason))?;
     let no_air = || planet_error(&planet.container, "the air could not be written as EXR");
     // The ground that you see, in radii of the ground of the air.
     let ground = radius / planet.air_radius();
