@@ -95,6 +95,24 @@ fn the_light_has_the_two_phases_and_the_sun() {
     }
 }
 
+/// A ray that leaves the ground meets the inner side. It must find no light there, whatever kind of ray it is: the ground has the
+/// light of the sky already. A ray that comes from outside, as the reflection in a ship, still meets the air.
+#[test]
+fn the_inner_side_lets_every_ray_through() {
+    let (_, tree) = shell();
+    let end = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeOutputMaterial").unwrap();
+    let (mix, _) = tree.source((end, 0)).unwrap();
+    assert_eq!(tree.node_ref(mix).idname(), "ShaderNodeMixShader");
+    let (side, output) = tree.source((mix, 0)).unwrap();
+    assert_eq!(tree.node_ref(side).outputs().nth(output).unwrap().name, "Backfacing");
+    let [outer, inner] = [1, 2].map(|input| tree.source((mix, input)).unwrap().0);
+    assert_eq!(tree.node_ref(outer).idname(), "ShaderNodeAddShader");
+    assert_eq!(tree.node_ref(inner).idname(), "ShaderNodeBsdfTransparent");
+    assert!(tree.source((inner, 0)).is_none());
+    let color = tree.node_ref(inner).inputs().next().unwrap().value;
+    assert!(matches!(color, SocketValue::Color([1.0, 1.0, 1.0, _])), "{color:?}");
+}
+
 #[test]
 fn the_images_are_linear() {
     let (library, _) = shell();

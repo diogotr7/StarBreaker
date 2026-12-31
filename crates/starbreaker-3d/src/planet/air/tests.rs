@@ -2,7 +2,7 @@
 //! was compared with a frame of the game (WOR-4664). The body is made up.
 
 use super::*;
-use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading};
+use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading, ale, tests::volume_clouds};
 
 fn atmosphere() -> Atmosphere {
     Atmosphere {
@@ -13,6 +13,7 @@ fn atmosphere() -> Atmosphere {
         absorption: Absorption { layer_height: 6.0, layer_thickness: 8.0, beta: [0.002, 0.001, 0.0005] },
         shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8] },
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
+        clouds_in_air: false,
     }
 }
 
@@ -106,6 +107,7 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         absorption: Absorption { layer_height: 0.0, layer_thickness: 0.0, beta: [0.0; 3] },
         shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
+        clouds_in_air: false,
     };
     let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
     assert_light(air.sun_through(ground, 1.0), [0.91957, 0.89296, 0.86125], "sun 1");
@@ -148,4 +150,38 @@ fn a_cloud_has_the_sun_of_its_height() {
     // Over the ground the sun sets later.
     assert_eq!(air.cloud_light(1.0, -0.05)[0], DVec3::ZERO);
     assert!(air.cloud_light(1.01, -0.05)[0].x > 0.0);
+}
+
+/// The clouds of `planet::tests` in the made-up air. The numbers are those of a copy of the shader with 8192 rays (WOR-4803). They are
+/// at samples of the table of the game, which has 32 heights and 64 suns.
+#[test]
+fn clouds_change_the_light_that_the_air_scatters_many_times() {
+    let air = Air::new(&atmosphere(), RADIUS).unwrap();
+    let part = ale::volume_clouds(volume_clouds()).unwrap().unwrap();
+    let layer = CloudedLayer::new([part.general.bottom, part.general.top], &part.scattering, &part.in_air, RADIUS).unwrap();
+    // Under the clouds, in them and over them. With no clouds the first is [0.0606, 0.0632, 0.0710].
+    for (level, sun, wanted) in [
+        (6.0, 55.0, [0.006443, 0.006978, 0.008488]),
+        (9.0, 50.0, [0.013129, 0.014486, 0.015044]),
+        (14.0, 57.0, [0.020721, 0.020119, 0.020333]),
+        (24.0, 45.0, [0.011643, 0.012261, 0.013587]),
+        (28.0, 60.0, [0.017826, 0.018094, 0.018975]),
+    ] {
+        let radius = (1.0 + (level / 31.0 * air.horizon).powi(2)).sqrt();
+        let got = air.many_under_clouds(&layer, radius, 2.0 * sun / 63.0 - 1.0);
+        // The rays go by chance: with 1024 of them the copy itself is up to 2.3 % off here.
+        let near = (got - DVec3::from_array(wanted)).abs().cmple(DVec3::from_array(wanted) * 0.03);
+        assert!(near.all(), "{level} {sun}: {got}, not {wanted:?}");
+    }
+}
+
+/// The game makes the light of the sky on the ground from the table with no clouds.
+#[test]
+fn clouds_in_the_air_do_not_change_the_light_of_the_sky_on_the_ground() {
+    let clear = Air::new(&atmosphere(), RADIUS).unwrap();
+    let mut clouded = Air::new(&atmosphere(), RADIUS).unwrap();
+    clouded.clouded = Some(Table::fill([2, 2], |_| DVec3::ZERO));
+    assert_eq!(clouded.sky_light(1.0, 0.5), clear.sky_light(1.0, 0.5));
+    assert_eq!(clouded.cloud_light(1.0, 0.5), [clear.cloud_light(1.0, 0.5)[0], DVec3::ZERO]);
+    assert!(clouded.eye(1.0, 0.95, true, 0.3, 0.2).rayleigh.cmplt(clear.eye(1.0, 0.95, true, 0.3, 0.2).rayleigh).all());
 }

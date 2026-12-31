@@ -112,6 +112,7 @@ pub(super) fn body_json() -> Value {
                 "Absorption": { "LayerHeight": 1.0, "LayerThickness": 12.0, "Beta": [0.7, 0.8, 0.9] },
                 "Shading": { "SkyIrradianceBoost": 2.0, "NightSkyIrradianceBoost": 3.0, "InscatterTint": [0.5, 0.6, 0.7] },
                 "NightSky": { "Brightness": 0.01, "Tint": [0.2, 0.3, 0.4] },
+                "UnifiedRaymarching": { "UseNewMultiscatterLut": true },
             },
             "cloudParams": {
                 "General": { "Enabled": false, "LayerHeight": 4.0, "Tint": [1.0, 0.5, 0.25] },
@@ -203,6 +204,7 @@ fn a_body_keeps_its_values_and_source_paths() {
     assert_eq!(planet.atmosphere.ground, GroundBounce { reflectance: 0.1, tint: [1.0, 0.9, 0.8] });
     assert_eq!(planet.atmosphere.shading, Shading { sky_boost: 2.0, night_sky_boost: 3.0, inscatter_tint: [0.5, 0.6, 0.7] });
     assert_eq!(planet.atmosphere.night_sky, NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.4] });
+    assert!(planet.atmosphere.clouds_in_air);
 }
 
 #[test]
@@ -237,6 +239,10 @@ pub(super) fn volume_clouds() -> Value {
             "StencilMap": "textures/moon/h.dds", "TypeOffsetMap": "",
             "ShapeNoiseMap": "textures/moon/s.tif", "ShapeNoiseMin": -0.5, "ShapeNoiseMax": 1.5, "ErosionNoiseMap": "textures/moon/h.dds",
             "MipBias": { "ShapeNoise": -1.0, "ErosionNoise": -2.0 },
+        },
+        "AtmosphereLuts": {
+            "MinCloudHeightScale": 0.5, "MaxCloudHeightScale": 1.5, "BetaScale": 0.5, "Albedo": 0.7, "Coverage": 0.8, "DensityMean": 0.3,
+            "DensityStd": 0.05, "DensityGradientControl": 4.0, "CloudPatchSize": 2.0,
         },
     })
 }
@@ -297,6 +303,47 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     json["data"]["cloudParams"]["Textures"]["globalCloudsMap"] = "".into();
     let layer = read(&json).unwrap().cloud_layer.unwrap();
     assert_eq!((layer.map, layer.height), (None, 4.0));
+}
+
+/// The files have three layouts for the clouds in the air.
+#[test]
+fn the_clouds_in_the_air_have_an_extinction_and_an_albedo_in_each_layout() {
+    let of = |change: fn(&mut Value)| {
+        let mut part = volume_clouds();
+        change(&mut part);
+        let clouds = ale::volume_clouds(part).unwrap().unwrap();
+        (clouds.in_air.coefficients(&clouds.scattering), clouds.in_air)
+    };
+    let near = |got: Result<(glam::DVec3, f64), String>, extinction: [f64; 3], albedo: f64| {
+        let (first, second) = got.unwrap();
+        assert!(first.abs_diff_eq(extinction.into(), 1e-6) && (second - albedo).abs() < 1e-6, "{first} {second}");
+    };
+
+    let (got, values) = of(|_| ());
+    near(got, [0.4 * 0.5 / 0.7, 0.8 * 0.5 / 0.7, 1.2 * 0.5 / 0.7], 0.7);
+    assert_eq!((values.bottom_scale, values.top_scale, values.cover, values.density), (0.5, 1.5, 0.8, 0.3));
+    assert_eq!((values.density_spread, values.edge, values.patch_size), (0.05, 4.0, 2.0));
+
+    let (got, _) = of(|part| {
+        part["Scattering"].as_object_mut().unwrap().remove("Beta");
+        part["Scattering"]["BetaEx"] = json!([0.5, 1.0, 1.5]);
+    });
+    near(got, [0.25, 0.5, 0.75], 0.7);
+
+    // The older one: both factors are on the values that the clouds have.
+    let (got, values) = of(|part| {
+        let values = part["AtmosphereLuts"].as_object_mut().unwrap();
+        values.remove("Albedo");
+        values.remove("CloudPatchSize");
+        values.insert("BetaExScale".into(), 0.8.into());
+    });
+    near(got, [0.4, 0.8, 1.2], 0.5);
+    assert_eq!(values.patch_size, 1.0);
+
+    let (got, _) = of(|part| {
+        part["AtmosphereLuts"].as_object_mut().unwrap().remove("Albedo");
+    });
+    assert!(got.unwrap_err().contains("BetaExScale"));
 }
 
 #[test]

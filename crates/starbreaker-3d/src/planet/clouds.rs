@@ -46,6 +46,59 @@ pub struct VolumeClouds {
     pub erosion_noise: CloudNoise,
     pub scattering: CloudScattering,
     pub shape: CloudShape,
+    pub in_air: CloudsInAir,
+}
+
+/// The mean cloud layer that the game puts into its table of the light that the air scatters many times (`AtmosphereLuts`). It is
+/// for the whole body, and apart from the clouds that you see. `air::clouded` has the rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudsInAir {
+    /// Factors on [`VolumeClouds::heights`].
+    #[serde(rename(deserialize = "MinCloudHeightScale"))]
+    pub bottom_scale: f32,
+    #[serde(rename(deserialize = "MaxCloudHeightScale"))]
+    pub top_scale: f32,
+    /// On `Beta` or `BetaEx` of [`CloudScattering`], the one that the file has.
+    #[serde(rename(deserialize = "BetaScale"))]
+    pub scale: f32,
+    /// An older layout has this factor on the extinction in place of `Albedo`.
+    #[serde(rename(deserialize = "BetaExScale"))]
+    pub extinction_scale: Option<f32>,
+    #[serde(rename(deserialize = "Albedo"))]
+    pub albedo: Option<f32>,
+    #[serde(rename(deserialize = "Coverage"))]
+    pub cover: f32,
+    #[serde(rename(deserialize = "DensityMean"))]
+    pub density: f32,
+    #[serde(rename(deserialize = "DensityStd"))]
+    pub density_spread: f32,
+    /// How sudden the bottom and the top of the layer are.
+    #[serde(rename(deserialize = "DensityGradientControl"))]
+    pub edge: f32,
+    /// The length of a cloud, for a layer of height 1. The older layout does not have it, and each file that has it has 1.
+    #[serde(rename(deserialize = "CloudPatchSize"), default = "one")]
+    pub patch_size: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl CloudsInAir {
+    /// The extinction per kilometre, and the part of it that is scatter. The two layouts agree: `stanton4` has the albedo that
+    /// the older factors of the other bodies give, 0.81.
+    pub(super) fn coefficients(&self, scattering: &CloudScattering) -> Result<(DVec3, f64), String> {
+        let [scatter, extinction] = scattering.coefficients()?;
+        let scale = f64::from(self.scale);
+        match (self.albedo.map(f64::from), self.extinction_scale.map(f64::from)) {
+            (Some(albedo), None) if scattering.scatter.is_some() => Ok((scatter * scale / albedo, albedo)),
+            (Some(albedo), None) => Ok((extinction * scale, albedo)),
+            (None, Some(extinction_scale)) if scattering.scatter.is_some() => {
+                Ok((extinction * extinction_scale, scattering.albedo() * scale / extinction_scale))
+            }
+            _ => Err("AtmosphereLuts of the clouds needs one of Albedo and BetaExScale".into()),
+        }
+    }
 }
 
 /// A noise volume.
@@ -163,9 +216,13 @@ impl CloudScattering {
         self.octave_attenuation.max(self.octave_contribution)
     }
 
+    fn albedo(&self) -> f64 {
+        self.albedo.unwrap_or(ALBEDO).into()
+    }
+
     /// Scatter and extinction per kilometre.
     pub(super) fn coefficients(&self) -> Result<[DVec3; 2], String> {
-        let albedo = f64::from(self.albedo.unwrap_or(ALBEDO));
+        let albedo = self.albedo();
         let rgb = |values: [f32; 3]| DVec3::from_array(values.map(f64::from));
         match (self.scatter, self.extinction) {
             (Some(scatter), None) => Ok([rgb(scatter), rgb(scatter) / albedo]),
