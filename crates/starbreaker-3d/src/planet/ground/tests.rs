@@ -313,7 +313,9 @@ fn the_colour_depends_on_the_distance() {
     same(colors.close, [0.1; 3]);
     ground.bedrock_slope = -1.0;
     let colors = ground.color_at(direction(0.3, 0.5), 0.0);
-    [colors.close, colors.middle, colors.far].map(|color| same(color, [0.3; 3]));
+    for color in [colors.close, colors.middle, colors.far] {
+        same(color, [0.3; 3]);
+    }
 }
 
 /// An object stands on the same ground, in steps of 32-bit numbers: 1/32 m on a body of 295 km.
