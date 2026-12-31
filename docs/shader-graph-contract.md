@@ -226,9 +226,10 @@ sampler returns.
 | `linear` | The value is the stored value. |
 | `signed` | The value of each colour channel is `stored * 2 - 1`. |
 
-Alpha is always the stored value.
+Alpha is always the stored value. The encoding is that of the source file, also
+for a signed file (BC5 SNORM) in a slot that is no normal slot.
 
-A source file of one or two channels (BC4, BC5) has an exported image with the
+A source file of one or two channels (BC4, BC5, R8, R8G8, R16, R16G16) has an exported image with the
 missing channels filled. The sampler of the game gives 0 for them, and 1 for the
 alpha. The graph has these constants and does not read those channels.
 

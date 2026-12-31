@@ -50,8 +50,10 @@ pub(crate) struct DdsInfo {
     pub average: Option<f32>,
 }
 
-/// `DXGI_FORMAT_R8G8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
+/// `DXGI_FORMAT_R8G8_UNORM` and `DXGI_FORMAT_R8_UNORM`, which [`DxgiFormat`]
+/// (the block formats) does not have.
 const DXGI_R8G8_UNORM: u32 = 49;
+const DXGI_R8_UNORM: u32 = 61;
 
 impl DdsInfo {
     /// What the header of `dds` says.
@@ -62,10 +64,14 @@ impl DdsInfo {
             | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
             | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
             || dxgi == Some(DXGI_R8G8_UNORM);
-        let channels = match format {
-            Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm) => 1,
-            Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm) => 2,
-            _ if dxgi == Some(DXGI_R8G8_UNORM) => 2,
+        let pf = &dds.header.pixel_format;
+        let uncompressed = { pf.four_cc } == [0; 4] && dxgi.is_none();
+        let masks = [{ pf.r_bit_mask }, { pf.g_bit_mask }, { pf.b_bit_mask }, { pf.a_bit_mask }].map(|mask| mask != 0);
+        let channels = match (format, dxgi, masks) {
+            (Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm), ..) | (_, Some(DXGI_R8_UNORM), _) => 1,
+            (Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm), ..) | (_, Some(DXGI_R8G8_UNORM), _) => 2,
+            (.., [true, false, false, false]) if uncompressed => 1,
+            (.., [true, true, false, false]) if uncompressed => 2,
             _ => 4,
         };
         Self {
@@ -77,6 +83,27 @@ impl DdsInfo {
             cube: dds.is_cubemap(),
             average: dds.average_brightness(),
         }
+    }
+
+    /// How the graph reads the exported image of the file to get the numbers
+    /// of the game's sampler. The image stores a signed value as
+    /// `value * 0.5 + 0.5`. It fills the channels that the file does not have
+    /// (grey, or the blue of a normal map): the sampler gives 0 for them, and 1
+    /// for the alpha (WOR-4758: `UnpackHeightDistributionMap` reads the height
+    /// and its range).
+    pub fn read(&self) -> (Encoding, [Channel; 4]) {
+        let encoding = match (self.signed, self.srgb) {
+            (true, _) => Encoding::Signed,
+            (false, true) => Encoding::Srgb,
+            (false, false) => Encoding::Linear,
+        };
+        let (none, one) = (Channel::Constant(0.0), Channel::Constant(1.0));
+        let channels = match self.channels {
+            1 => [Channel::Color(0), none, none, one],
+            2 => [Channel::Color(0), Channel::Color(1), none, one],
+            _ => IMAGE,
+        };
+        (encoding, channels)
     }
 }
 
@@ -381,27 +408,10 @@ fn resolve(
         let none = Channel::Constant(0.0);
         (Encoding::Linear, [Channel::Alpha, none, none, none])
     } else if normal {
-        // The exported image stores each of the two channels as
-        // `value * 0.5 + 0.5`. A signed format gives the value; an unsigned
-        // format gives the stored number, and an sRGB file (a specular image
-        // in the slot) its linear value.
-        let encoding = match (info.signed, info.srgb) {
-            (true, _) => Encoding::Signed,
-            (false, true) => Encoding::Srgb,
-            (false, false) => Encoding::Linear,
-        };
-        (encoding, IMAGE)
+        // The exported image can have the gloss in its alpha: all its channels.
+        (info.read().0, IMAGE)
     } else {
-        // The exported image of a file of one channel is grey: the others
-        // repeat it, and the shader would read them (WOR-4758: `UnpackHeightDistributionMap`
-        // reads the height and its range).
-        let (none, one) = (Channel::Constant(0.0), Channel::Constant(1.0));
-        let channels = match info.channels {
-            1 => [Channel::Color(0), none, none, one],
-            2 => [Channel::Color(0), Channel::Color(1), none, one],
-            _ => IMAGE,
-        };
-        (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, channels)
+        info.read()
     };
     // The images of one texture differ in size between the materials of a
     // variant, so the shared graph has no margin for a clamp sampler.
