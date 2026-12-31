@@ -31,8 +31,12 @@ pub(super) struct Group {
     pub bedrock_offset: f64,
     /// It stands on bare rock, and otherwise only elsewhere.
     pub on_bedrock: bool,
-    /// The group belongs to the ground cover, which has its own points.
-    pub ground_cover: bool,
+    /// The models, if the group belongs to the ground cover, which has its own points.
+    pub ground_cover: Vec<Cover>,
+    /// The lowest and the highest slope for the ground cover: 1 minus the upward part of the normal.
+    pub cover_slope: [f32; 2],
+    /// The ground cover floats on the sea, and is not there where the ground is higher.
+    pub on_sea: bool,
     /// Where the models stand around the point, in place of the point itself. One after the other.
     pub offsets: Option<usize>,
     pub brushes: Vec<Brush>,
@@ -46,6 +50,41 @@ pub(super) struct Brush {
     pub kind: ObjectKind,
     pub source: BrushSource,
     pub mask: [i32; 2],
+}
+
+/// One model of a group of the ground cover.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Cover {
+    /// Its place in [`Presets::models`].
+    pub model: u32,
+    pub kind: ObjectKind,
+    pub source: CoverSource,
+}
+
+/// The fields of `GroundCoverProperties` that decide where a model stands. `bAlignToRiver` needs a river.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(super) struct CoverSource {
+    #[serde(rename = "sPath")]
+    path: String,
+    #[serde(rename = "sMaterialOverride")]
+    material: String,
+    #[serde(rename = "nInstances")]
+    pub count: u32,
+    #[serde(rename = "fMinScale")]
+    pub smallest: f32,
+    #[serde(rename = "fMaxScale")]
+    pub largest: f32,
+    /// The ground around may be this far from flat, in metres.
+    #[serde(rename = "fPlaneMaxDistError")]
+    pub most_bend: f32,
+    /// Metres along the upward axis of the model.
+    #[serde(rename = "fZOffset")]
+    pub raise: f64,
+    /// Metres to each side.
+    #[serde(rename = "fXYOffset")]
+    pub farthest: f64,
+    #[serde(rename = "bAlignToSurface")]
+    pub align_to_ground: bool,
 }
 
 /// The fields of `BrushProperties` that decide where a model stands.
@@ -135,6 +174,12 @@ struct Limits {
     lowest_mask: f32,
     #[serde(rename = "fMaxSpawnMask")]
     highest_mask: f32,
+    #[serde(rename = "fGroundCoverMinSlope")]
+    least_cover_slope: f32,
+    #[serde(rename = "fGroundCoverMaxSlope")]
+    most_cover_slope: f32,
+    #[serde(rename = "bSpawnOceanLevel")]
+    on_sea: bool,
     #[serde(rename = "iOffsetArray")]
     offsets: i32,
     #[serde(rename = "fBedrockOffset")]
@@ -146,7 +191,7 @@ struct Limits {
 #[derive(Deserialize)]
 struct Distribution {
     #[serde(rename = "GroundCoverProperties")]
-    ground_cover: Vec<serde::de::IgnoredAny>,
+    ground_cover: Vec<CoverSource>,
 }
 
 /// The presets of a body, by their places in its list, and what they name.
@@ -189,13 +234,12 @@ impl Presets {
     fn group(&mut self, source: &GroupSource, numbers: &mut HashMap<ObjectModel, u32>) -> Group {
         let limits = &source.limits;
         let brushes = source.brushes.iter().cloned().map(|source| {
-            let model = ObjectModel { geometry: source.path.clone(), material: (!source.material.is_empty()).then(|| source.material.clone()) };
-            let kind = kind(&source.path);
-            let number = *numbers.entry(model).or_insert_with_key(|model| {
-                self.models.push(model.clone());
-                self.models.len() as u32 - 1
-            });
-            Brush { model: number, kind, mask: [source.lowest_mask, source.highest_mask].map(mask_value), source }
+            let (model, kind) = self.model(&source.path, &source.material, numbers);
+            Brush { model, kind, mask: [source.lowest_mask, source.highest_mask].map(mask_value), source }
+        }).collect();
+        let ground_cover = source.distribution.ground_cover.iter().cloned().map(|source| {
+            let (model, kind) = self.model(&source.path, &source.material, numbers);
+            Cover { model, kind, source }
         }).collect();
         Group {
             chance: source.probability,
@@ -203,10 +247,28 @@ impl Presets {
             mask: [limits.lowest_mask, limits.highest_mask].map(mask_value),
             bedrock_offset: limits.bedrock_offset,
             on_bedrock: limits.on_bedrock,
-            ground_cover: !source.distribution.ground_cover.is_empty(),
+            ground_cover,
+            cover_slope: [limits.least_cover_slope, limits.most_cover_slope],
+            on_sea: limits.on_sea,
             offsets: usize::try_from(limits.offsets).ok(),
             brushes,
         }
+    }
+
+    /// The number and the kind of a model.
+    fn model(&mut self, path: &str, material: &str, numbers: &mut HashMap<ObjectModel, u32>) -> (u32, ObjectKind) {
+        let model = ObjectModel { geometry: path.to_string(), material: (!material.is_empty()).then(|| material.to_string()) };
+        let number = *numbers.entry(model).or_insert_with_key(|model| {
+            self.models.push(model.clone());
+            self.models.len() as u32 - 1
+        });
+        (number, kind(path))
+    }
+
+    /// How far a model of the ground cover can stand from the middle of its cell, in metres.
+    pub(super) fn cover_reach(&self) -> f64 {
+        let covers = self.presets.iter().flat_map(|preset| &preset.groups).flat_map(|group| &group.ground_cover);
+        covers.map(|cover| cover.source.farthest.abs() * std::f64::consts::SQRT_2 + cover.source.raise.abs()).fold(0.0, f64::max)
     }
 
     /// How far a model can stand from its point, in metres.
@@ -274,17 +336,26 @@ mod tests {
             "probability": 50,
             "Advanced Properties": {
                 "fMinElevation": -10, "fMaxElevation": 20, "fMinSpawnMask": 0.5, "fMaxSpawnMask": 1, "iOffsetArray": -1, "fBedrockOffset": 0.1, "bBedrockOnly": true,
+                "fGroundCoverMinSlope": 0.1, "fGroundCoverMaxSlope": 0.2, "bSpawnOceanLevel": true,
             },
             "BrushProperties": [brush("a.cgf"), brush("b.cgf"), brush("a.cgf")],
-            "Procedural Distribution": { "GroundCoverProperties": [] },
+            "Procedural Distribution": { "GroundCoverProperties": [{
+                "sPath": "b.cgf", "sMaterialOverride": "", "nInstances": 2, "fMinScale": 1, "fMaxScale": 2, "fPlaneMaxDistError": 0.3, "fZOffset": -3,
+                "fXYOffset": -4, "bAlignToSurface": true,
+            }] },
         }]})).unwrap();
         let sources = HashMap::from([("one".to_string(), source)]);
         let mut found = Presets::default();
         found.add(&["one", NO_PRESET, "one"].map(String::from), &sources).unwrap();
         assert_eq!((&found.presets[0], &found.presets[1]), (&found.presets[2], &Preset::default()));
         let [group] = &found.presets[0].groups[..] else { panic!() };
-        assert_eq!((group.chance, group.elevation, group.mask, group.offsets, group.on_bedrock, group.ground_cover), (50.0, [-10.0, 20.0], [127, 255], None, true, false));
-        // Each model has one number.
+        assert_eq!((group.chance, group.elevation, group.mask, group.offsets, group.on_bedrock), (50.0, [-10.0, 20.0], [127, 255], None, true));
+        assert_eq!((group.cover_slope, group.on_sea), ([0.1, 0.2], true));
+        let [cover] = &group.ground_cover[..] else { panic!() };
+        assert_eq!((cover.source.count, cover.source.most_bend, cover.source.align_to_ground), (2, 0.3, true));
+        assert!((found.cover_reach() - (3.0 + 32.0_f64.sqrt())).abs() < 1e-9);
+        // Each model has one number, in both layers.
+        assert_eq!(cover.model, 1);
         assert_eq!((group.brushes.iter().map(|brush| brush.model).collect::<Vec<_>>(), found.models.len()), (vec![0, 1, 0], 2));
         assert!(found.add(&["two".to_string()], &sources).unwrap_err().contains("GUID two"));
     }

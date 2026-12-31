@@ -1,5 +1,5 @@
-//! What looks random in the places of the objects: the seed of a point ([`point_seed`]), its rolls ([`Rolls`]) and the
-//! table of 256 numbers that turns, moves and sizes the objects ([`table`]). All of it is fixed by the place on the
+//! What looks random in the places of the objects: the seed of a point ([`point_seed`], [`cover_seed`]), its rolls
+//! ([`Rolls`]) and the table of 256 numbers that turns, moves and sizes the objects ([`table`]). All of it is fixed by the place on the
 //! body, with 32-bit numbers that wrap.
 
 /// The seed of the point `id` of the cell `[column, row]`. `tile` is where the point is in its ground tile.
@@ -7,6 +7,13 @@ pub(super) fn point_seed([column, row]: [i32; 2], tile: [i32; 2], id: u32) -> u3
     let cell = hash(hash(column.wrapping_mul(2000) as u32).wrapping_add(hash(row as u32)));
     let place = tile.map(|at| hash(at as u32));
     hash(cell.wrapping_add(place[0]).wrapping_add(place[1]).wrapping_add(id))
+}
+
+/// The seed of a cell of the ground cover, which counts row by row in its patch. The game leaves out the row of the patch
+/// and its face, so there are patches with the same seeds.
+pub(super) fn cover_seed(patch_size: f32, patch_column: i32, cell: u32) -> u32 {
+    let patch = hash((patch_size as i32).wrapping_add(patch_column.wrapping_mul(2)) as u32);
+    hash(patch.wrapping_add(cell))
 }
 
 /// The integer hash of Thomas Wang. The game shifts to the right with the sign.
@@ -36,6 +43,11 @@ impl Iterator for Rolls {
         self.0 = self.0.wrapping_mul(0x343_FD).wrapping_add(0x26_9EC3);
         Some((self.0 >> 16) as u32)
     }
+}
+
+/// A roll as a part of 100.
+pub(super) fn percent(roll: u32) -> f32 {
+    roll as f32 * 100.0 * 2.0_f32.powi(-32)
 }
 
 /// Entry `number` of the table, 0 to 1. The table repeats.

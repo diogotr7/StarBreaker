@@ -4,11 +4,11 @@ use glam::DMat3;
 use serde_json::{Value, json};
 
 use super::areas::AreaKind;
-use super::presets::{Brush, Group, Preset};
+use super::presets::{Brush, Cover, Group, Preset};
 use super::*;
 use crate::planet::ObjectModel;
 
-const RADIUS: f64 = 1e6;
+pub(super) const RADIUS: f64 = 1e6;
 
 fn brush(change: impl Fn(&mut Value)) -> Brush {
     let mut source = json!({
@@ -23,9 +23,19 @@ fn brush(change: impl Fn(&mut Value)) -> Brush {
     Brush { model: 0, kind: ObjectKind::Rock, mask: [0, 255], source: serde_json::from_value(source).unwrap() }
 }
 
+pub(super) fn cover(change: impl Fn(&mut Value)) -> Cover {
+    let mut source = json!({
+        "sPath": "objects/x/flora/grass.cgf", "sMaterialOverride": "", "nInstances": 1, "fMinScale": 1.0, "fMaxScale": 1.0,
+        "fPlaneMaxDistError": 1.0, "fZOffset": 0.0, "fXYOffset": 0.0, "bAlignToSurface": false,
+    });
+    change(&mut source);
+    Cover { model: 0, kind: ObjectKind::Plant, source: serde_json::from_value(source).unwrap() }
+}
+
 pub(super) fn group(chance: f32) -> Group {
     Group {
-        chance, elevation: [-100.0, 1000.0], mask: [0, 255], bedrock_offset: 0.0, on_bedrock: false, ground_cover: false, offsets: None,
+        chance, elevation: [-100.0, 1000.0], mask: [0, 255], bedrock_offset: 0.0, on_bedrock: false, ground_cover: Vec::new(), cover_slope: [0.0, 1.0],
+        on_sea: false, offsets: None,
         brushes: vec![brush(|_| {})],
     }
 }
@@ -36,6 +46,7 @@ pub(super) fn rules(presets: &[&[Group]], lists: &[&[(u32, usize)]]) -> ObjectRu
         radius: RADIUS,
         has_objects: true,
         sea: Some(Sea { height: 0.0, frozen: false }),
+        sea_level: 0.0,
         coast: Coast { lowest: -10.0, highest: 5.0, blend: 20.0 },
         entries: Vec::new(),
         ground_kinds: vec![GroundKind { lists: lists.iter().map(|list| list.to_vec()).collect(), coast: Some(1) }],
@@ -46,6 +57,7 @@ pub(super) fn rules(presets: &[&[Group]], lists: &[&[(u32, usize)]]) -> ObjectRu
         },
         keep_out: Vec::new(),
         points: Vec::new(),
+        cover_grid: None,
     }
 }
 
@@ -209,11 +221,11 @@ fn a_list_that_is_not_in_use_has_no_presets_but_a_place() {
 }
 
 #[test]
-fn an_entry_with_no_kind_of_ground_is_the_first_of_both() {
+fn an_entry_names_a_preset_and_a_kind_of_ground() {
     let table = |first: usize| { let mut rows = vec![vec![1; TABLE_SIDE]; TABLE_SIDE]; rows[0][0] = first; rows };
     let presets: Vec<Vec<u8>> = table(3).iter().map(|row| row.iter().map(|entry| *entry as u8).collect()).collect();
-    assert_eq!(entries(&presets, &table(2), 4, 3).unwrap()[..2], [(3, 2), (1, 1)]);
-    assert_eq!(entries(&presets, &table(255), 4, 3).unwrap()[..2], [(0, 0), (1, 1)]);
+    assert_eq!(entries(&presets, &table(2), 4, 3).unwrap()[..2], [(3, Some(2)), (1, Some(1))]);
+    assert_eq!(entries(&presets, &table(255), 4, 3).unwrap()[..2], [(3, None), (1, Some(1))]);
     assert!(entries(&presets, &table(0), 3, 3).unwrap_err().contains("objectPresetLUT has 3"));
     assert!(entries(&presets[1..], &table(0), 4, 3).is_err());
 }

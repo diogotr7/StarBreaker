@@ -1,5 +1,5 @@
 //! The ground as the processor of the game works it out for the objects that stand on it: [`Ground::object_height`],
-//! [`Ground::object_normal`], [`Ground::object_soil`] and [`Ground::object_tile_texel`].
+//! [`Ground::object_elevation`], [`Ground::object_normal`], [`Ground::object_soil`] and [`Ground::object_tile_texel`].
 //!
 //! The rule is the one of the parent module. The numbers are not: the game has 32 bits for the place in the maps, so a
 //! place in a tile moves in steps of 1/16 texel, and the height moves in steps of 1/16 m on a body of 1000 km. An
@@ -104,6 +104,12 @@ impl Mapping {
 impl Ground {
     /// The height over the radius of the body where an object stands, in metres. `up` has the length 1.
     pub(in crate::planet) fn object_height(&self, up: DVec3) -> f64 {
+        // The sum has 32 bits too.
+        f64::from(self.object_elevation(up) + self.mapping.radius as f32) - self.mapping.radius
+    }
+
+    /// The same height before it moves to a step of the sum with the radius.
+    pub(in crate::planet) fn object_elevation(&self, up: DVec3) -> f32 {
         let place = self.mapping.processor_place(up);
         let [global] = self.height.read(place.global.map(f64::from), 0.0);
         let mut tiles = 0.0;
@@ -113,9 +119,7 @@ impl Ground {
             tiles += f64::from(place.parts()[cell]) * part * (height - 0.5);
         });
         let height = ((global - self.negative_offset) * self.height_scale + tiles * TILE_HEIGHT_RANGE * self.tile_height_scale) as f32;
-        let height = self.ice.map_or(height, |ice| height.max(ice - ICE_DEPTH));
-        // The sum has 32 bits too.
-        f64::from(height + self.mapping.radius as f32) - self.mapping.radius
+        self.ice.map_or(height, |ice| height.max(ice - ICE_DEPTH))
     }
 
     /// The upward normal of the ground at `up`, which is `height` over the radius, from points `step` metres away.

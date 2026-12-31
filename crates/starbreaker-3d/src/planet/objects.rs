@@ -1,5 +1,6 @@
 //! The trees, rocks and large plants of a tech v4 body, where the game has them: [`ObjectRules::place`], and
-//! [`ObjectRules::count`] for how many there are.
+//! [`ObjectRules::count`] for how many there are. The grass and the small stones are a layer of their own:
+//! `ground_cover`.
 //!
 //! Every place is fixed by the data of the body. `cells` has the points where an object can stand, `chance` the seed
 //! of a point, `choice` picks the group of models that stands there, and `spawn` puts each model of the group around the
@@ -10,14 +11,14 @@
 //! `tests/planet_objects.rs` has some of them. That place has no coast, no area that keeps objects away, no ice and no
 //! model that leans, so those parts are only as the program says.
 //!
-//! What is not here: the ground cover, which has its own points; the presets along rivers with their cliffs and banks,
-//! which need the rivers in the ground; decals, animals and what players can harvest. A body with an older or another
-//! kind of ground is an error of [`Ground::load`].
+//! What is not here: the presets along rivers with their cliffs and banks, which need the rivers in the ground; decals,
+//! animals and what players can harvest. A body with an older or another kind of ground is an error of [`Ground::load`].
 
 mod areas;
 mod cells;
 mod chance;
 mod choice;
+mod ground_cover;
 mod presets;
 mod spawn;
 #[cfg(test)]
@@ -34,6 +35,7 @@ use self::areas::{AreaSource, KeepOut};
 use self::cells::{CELL, Cell, TablePoint, cells_near, point_table};
 use self::chance::point_seed;
 use self::choice::{GroundKind, Site};
+use self::ground_cover::Grid;
 use self::presets::Presets;
 use self::spawn::Stand;
 use super::far_colors::NO_PRESET;
@@ -54,13 +56,17 @@ pub struct ObjectRules {
     /// `bSpawnObjects`.
     has_objects: bool,
     sea: Option<Sea>,
+    /// `OceanRadius`, which a body with no sea has too: metres over the radius of the body.
+    sea_level: f32,
     coast: Coast,
     /// The preset and the kind of ground for each entry of the climate, as places in `presets` and `ground_kinds`.
-    entries: Vec<(usize, usize)>,
+    entries: Vec<(usize, Option<usize>)>,
     ground_kinds: Vec<GroundKind>,
     presets: Presets,
     keep_out: Vec<KeepOut>,
     points: Vec<TablePoint>,
+    /// `None`: the body has no ground cover.
+    cover_grid: Option<Grid>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +96,20 @@ struct Data {
     #[serde(rename = "brushIDLUT")]
     ground_kinds: Vec<Vec<usize>>,
     areas: Vec<AreaSource>,
+    #[serde(rename = "oceanParams")]
+    ocean: OceanSource,
+}
+
+#[derive(Deserialize)]
+struct OceanSource {
+    #[serde(rename = "Geometry")]
+    geometry: OceanGeometry,
+}
+
+#[derive(Deserialize)]
+struct OceanGeometry {
+    #[serde(rename = "OceanRadius")]
+    level: f32,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +118,8 @@ struct General {
     sphere: Sphere,
     #[serde(rename = "bUseVertexDerivedSpawnPointDensity")]
     points_of_the_mesh: bool,
+    #[serde(rename = "bDisableGroundCover")]
+    no_ground_cover: bool,
     brushes: Vec<BrushSource>,
     #[serde(rename = "coastDressing")]
     coast: Dressing,
@@ -113,6 +135,8 @@ struct General {
 struct Sphere {
     #[serde(rename = "bSpawnObjects")]
     has_objects: bool,
+    #[serde(rename = "iTessDepth")]
+    depth: u8,
 }
 
 #[derive(Deserialize)]
@@ -167,7 +191,7 @@ impl ObjectRules {
     pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
         let lacks = |reason: String| planet_error(&planet.container, reason);
         let (file, json) = planet_text(p4k, &planet.container)?.ok_or_else(|| lacks("holds no planet data".into()))?;
-        let Data { general, ground_kinds, areas } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
+        let Data { general, ground_kinds, areas, ocean } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
         if general.points_of_the_mesh {
             return Err(lacks("its objects stand on the points of its mesh, which is not supported".into()));
         }
@@ -193,21 +217,33 @@ impl ObjectRules {
             radius: planet.radius.into(),
             has_objects: general.sphere.has_objects,
             sea: planet.ocean.as_ref().map(|ocean| Sea { height: ocean.radius_offset, frozen: ocean.frozen }),
+            sea_level: ocean.geometry.level,
             coast: Coast { lowest: general.coast_lowest, highest: general.coast_highest, blend: general.coast_blend },
             entries: entries(&planet.object_presets.table, &ground_kinds, guids.len(), kinds.len()).map_err(lacks)?,
             ground_kinds: kinds,
             presets: presets::load(p4k, planet)?,
             keep_out: areas.iter().filter_map(KeepOut::new).collect(),
             points: point_table(),
+            cover_grid: if general.no_ground_cover { None } else { Grid::new(planet.radius.into(), general.sphere.depth) },
         })
     }
 
     /// The objects that stand in `area`, in the same order each time. `ground` is that of the same body.
     pub fn place(&self, ground: &Ground, area: &Area) -> PlacedObjects {
-        let mut objects: Vec<PlacedObject> = self.cells(area).into_par_iter()
-            .flat_map_iter(|cell| {
+        self.collect(self.cells(area), |cell, add| self.fill(ground, area, cell, add))
+    }
+
+    /// How many objects of each kind [`Self::place`] gives. It does all of the work but keeps no object.
+    pub fn count(&self, ground: &Ground, area: &Area) -> HashMap<ObjectKind, u64> {
+        self.tally(self.cells(area), |cell, add| self.fill(ground, area, cell, add))
+    }
+
+    /// The objects that `fill` gives for each part of the ground.
+    fn collect<T: Send + Sync>(&self, parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> PlacedObjects {
+        let mut objects: Vec<PlacedObject> = parts.par_iter()
+            .flat_map_iter(|part| {
                 let mut objects = Vec::new();
-                self.fill(ground, area, &cell, |object| objects.push(object));
+                fill(part, &mut |object| objects.push(object));
                 objects
             })
             .collect();
@@ -222,11 +258,11 @@ impl ObjectRules {
         PlacedObjects { models, objects }
     }
 
-    /// How many objects of each kind [`Self::place`] gives. It does all of the work but keeps no object.
-    pub fn count(&self, ground: &Ground, area: &Area) -> HashMap<ObjectKind, u64> {
-        self.cells(area).par_iter()
-            .fold(HashMap::new, |mut counts, cell| {
-                self.fill(ground, area, cell, |object| *counts.entry(object.kind).or_default() += 1);
+    /// The number of the objects that `fill` gives.
+    fn tally<T: Send + Sync>(&self, parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> HashMap<ObjectKind, u64> {
+        parts.par_iter()
+            .fold(HashMap::new, |mut counts, part| {
+                fill(part, &mut |object| *counts.entry(object.kind).or_default() += 1);
                 counts
             })
             .reduce(HashMap::new, |mut all, counts| {
@@ -245,7 +281,7 @@ impl ObjectRules {
     }
 
     /// Gives the objects of `cell` that stand in `area` to `add`.
-    fn fill(&self, ground: &Ground, area: &Area, cell: &Cell, mut add: impl FnMut(PlacedObject)) {
+    fn fill(&self, ground: &Ground, area: &Area, cell: &Cell, add: &mut dyn FnMut(PlacedObject)) {
         let reach = self.presets.reach();
         let centre_distance = self.radius + ground.object_height(cell.up);
         let keep_out: Vec<&KeepOut> = self.keep_out.iter()
@@ -274,8 +310,12 @@ impl ObjectRules {
         let normal = ground.object_normal(up, height, NORMAL_STEP);
         let slope = 1.0 - normal.dot(up);
         let [column, row] = soil.entry;
-        let (preset, kind) = self.entries[row * TABLE_SIDE + column];
-        let coast = self.coast_preset(kind, height as f32);
+        // An entry with no kind of ground has the first preset on the first kind.
+        let (preset, kind) = match self.entries[row * TABLE_SIDE + column] {
+            (preset, Some(kind)) => (preset, kind),
+            (_, None) => (0, 0),
+        };
+        let coast = self.coast_preset(kind, ground.object_elevation(up));
         let ice = self.sea.filter(|sea| sea.frozen).map(|sea| f64::from(sea.height)).filter(|ice| ice + ICE_EDGE >= height);
         let height = ice.unwrap_or(height);
 
@@ -288,16 +328,17 @@ impl ObjectRules {
         self.spawn(&stand, group, |up| ground.object_height(up), add);
     }
 
-    /// The preset that the coast adds at this height. Lower, the game exchanges the preset for the ground cover only.
+    /// The preset that the coast adds at this height, which is not yet a step of the sum with the radius. Lower, only the
+    /// ground cover has the preset of the coast.
     fn coast_preset(&self, kind: usize, height: f32) -> Option<usize> {
         let Coast { lowest, highest, blend } = self.coast;
         (self.sea.is_some() && height > lowest && height > highest && height < blend).then(|| self.ground_kinds[kind].coast)?
     }
 }
 
-/// The preset and the kind of ground of each entry of the climate, row by row. An entry with a kind of ground that is
-/// not there has the first preset on the first kind, as in the game.
-fn entries(presets: &[Vec<u8>], kinds: &[Vec<usize>], preset_count: usize, kind_count: usize) -> Result<Vec<(usize, usize)>, String> {
+/// The preset and the kind of ground of each entry of the climate, row by row. The kind is `None` if the body does not
+/// have it.
+fn entries(presets: &[Vec<u8>], kinds: &[Vec<usize>], preset_count: usize, kind_count: usize) -> Result<Vec<(usize, Option<usize>)>, String> {
     let lengths = [presets.iter().map(Vec::len).collect::<Vec<_>>(), kinds.iter().map(Vec::len).collect()];
     if lengths.iter().any(|lengths| *lengths != [TABLE_SIDE; TABLE_SIDE]) {
         return Err(format!("objectPresetLUT and brushIDLUT are not {TABLE_SIDE} x {TABLE_SIDE}"));
@@ -307,8 +348,7 @@ fn entries(presets: &[Vec<u8>], kinds: &[Vec<usize>], preset_count: usize, kind_
     }
     presets.iter().flatten().zip(kinds.iter().flatten())
         .map(|(preset, kind)| match usize::from(*preset) {
-            _ if *kind >= kind_count => Ok((0, 0)),
-            preset if preset < preset_count => Ok((preset, *kind)),
+            preset if preset < preset_count => Ok((preset, Some(*kind).filter(|kind| *kind < kind_count))),
             preset => Err(format!("objectPresetLUT has {preset}, but there are {preset_count} object presets")),
         })
         .collect()
