@@ -83,13 +83,13 @@ mod tests {
     use super::*;
     use crate::decomposed::texture_container_tests::fixture::archive_with_extra;
 
-    /// Slots: paint, a print, a plain decal, a hidden print. No name says what a slot is.
+    /// Slots: paint, a print, a plain decal, a decal that is not drawn. No name says what a slot is.
     fn materials(source: &str) -> Option<MtlFile> {
         let xml = r#"<Material><SubMaterials>
             <Material Name="a" Shader="LayerBlend_V2"><Textures/></Material>
             <Material Name="b" Shader="MeshDecal" StringGenMask="%STENCIL_MAP"><Textures/></Material>
             <Material Name="c" Shader="MeshDecal" StringGenMask="%DIFFUSE_MAP"><Textures/></Material>
-            <Material Name="d" Shader="MeshDecal" StringGenMask="%STENCIL_MAP" Opacity="0"><Textures/></Material>
+            <Material Name="d" Shader="NoDraw" StringGenMask="%DECAL"><Textures/></Material>
         </SubMaterials></Material>"#;
         let mut materials = crate::mtl::parse_mtl(&crate::test_xml::encode(xml)).unwrap();
         materials.source_path = Some(source.into());
