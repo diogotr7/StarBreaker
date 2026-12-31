@@ -3903,7 +3903,7 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
 
 #### Simpler models far away
 
-The game has up to 5 simpler models for a model (`<model>_lod1.cgf` and on) and shows one of them from a distance on. The package has them all, and
+The game has up to 5 simpler models for a model (`<model>_lod1.cgf` and on) and shows one of them from a distance on. The package has them, and
 the modifier picks one for each object while Blender runs (WOR-4924). It reads the active camera of the scene, so the models follow a camera that
 moves, turns its lens or has an animation. The points have no distance in them. The choice is the same in the viewport and in the render.
 
