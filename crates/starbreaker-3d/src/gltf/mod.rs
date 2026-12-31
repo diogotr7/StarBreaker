@@ -342,6 +342,8 @@ mod tests_decal_visibility;
 #[cfg(test)]
 mod tests_empty_mesh;
 #[cfg(test)]
+mod tests_glass;
+#[cfg(test)]
 mod tests_interiors;
 #[cfg(test)]
 mod tests_layer_gloss;
