@@ -190,9 +190,11 @@ use super::values::ParamDefaults;
 /// signed file in each slot, WOR-4852; 53: the build of `Vegetation` for an
 /// object that a planet places, `placed_build` of the table, a value that the
 /// vertex shader makes from the words of the object, `Component::OfObject`, and
-/// the zone of an instance, which is not rotated in the vertex stage, WOR-4833)
-/// gets a new number, so that old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 53;
+/// the zone of an instance, which is not rotated in the vertex stage, WOR-4833;
+/// 54: a named slot (`$Diffuse`, `$Height`) takes the default of its `TexUsage`
+/// too, WOR-4784) gets a new number, so that old index entries are not used
+/// again.
+pub(crate) const SELECT_VERSION: u32 = 54;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 

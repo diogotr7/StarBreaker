@@ -34,6 +34,15 @@ pub(super) fn is_hull_material(path: &str) -> bool {
     lower.contains("/ships/") && !lower.contains("_int_")
 }
 
+/// The most that the decals of an object of a character go up. `size`: the box of its mesh.
+pub(super) fn item_lift_limit(size: [f32; 3], scale: [f32; 3]) -> f64 {
+    // As `Object.dimensions` of Blender. A flat side does not count.
+    let sides = size.iter().zip(scale).map(|(side, scale)| side * scale.abs());
+    let thinnest = sides.filter(|side| *side > 0.0).min_by(f32::total_cmp);
+    let (least, most) = ITEM_LIFT_RANGE;
+    thinnest.map_or(most, |side| (f64::from(side) * ITEM_LIFT_PER_THICKNESS).clamp(least, most))
+}
+
 /// The decal lift of each object of a package.
 pub(super) struct DecalLifts {
     hull: f64,
@@ -49,13 +58,7 @@ impl DecalLifts {
 
     /// A character with these objects.
     pub(super) fn of_character(refs_by_asset: &HashMap<String, Vec<LinkedMeshRef>>) -> Self {
-        let limit = |mesh_ref: &LinkedMeshRef| {
-            // As `Object.dimensions` of Blender. A flat side does not count.
-            let sides = mesh_ref.size.iter().zip(mesh_ref.object_scale).map(|(side, scale)| side * scale.abs());
-            let thinnest = sides.filter(|side| *side > 0.0).min_by(f32::total_cmp);
-            let (least, most) = ITEM_LIFT_RANGE;
-            thinnest.map_or(most, |side| (f64::from(side) * ITEM_LIFT_PER_THICKNESS).clamp(least, most))
-        };
+        let limit = |mesh_ref: &LinkedMeshRef| item_lift_limit(mesh_ref.size, mesh_ref.object_scale);
         let limits = refs_by_asset.iter().flat_map(|(asset, refs)| {
             refs.iter().map(move |mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), limit(mesh_ref)))
         });

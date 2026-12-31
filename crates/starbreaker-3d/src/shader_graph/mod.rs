@@ -103,7 +103,7 @@ use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadercache::{EXT_PAK, VULKAN_PAK, pak_entry};
 use starbreaker_shadergraph::bind::{Sources, bindings};
-use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, declaration_default};
+use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, declaration_default, failed_load_default};
 use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op};
 use starbreaker_shadergraph::light::LightRule;
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
@@ -913,9 +913,10 @@ impl Shared {
     }
 
     /// What the engine binds to the empty slot of each texture of `sub`, by
-    /// shader texture name: the default texture of the engine slot that the
-    /// texture's declaration names (or that its `TexUsage` gives,
-    /// [`declaration_default`]), with the material's flags: its one value, or
+    /// shader texture name: the default texture of the `TexUsage` that the
+    /// texture's declaration states ([`declaration_default`]; for an entry of
+    /// `sub` whose file is empty or does not load, [`failed_load_default`]),
+    /// with the material's flags: its one value, or
     /// its image when it is not one value, or when the add-on edits the slot
     /// after import (`SubMaterial::editable`). With no shader cache, no
     /// texture has an engine slot.
@@ -928,15 +929,18 @@ impl Shared {
     ) -> impl FnMut(&str) -> EmptySlot + 'a {
         let slots = source.map(|source| source.texture_slots(&self.tables[table].family, &self.flags(source, table, sub)));
         let kept = sub.editable.texture_slots.clone();
+        let entries: Vec<String> = sub.authored_textures.iter().map(|t| t.slot.clone()).collect();
         move |name: &str| {
             let Some((slot, usage)) =
                 slots.as_ref().and_then(|d| Some((d.slots.get(name)?, d.usages.get(name).map(String::as_str))))
             else {
                 return EmptySlot::Unknown("the shader declares no engine slot for it".to_owned());
             };
-            let Some(default) = declaration_default(slot, usage) else {
-                return EmptySlot::Unknown(format!("the public engine rule has no default for the engine slot ${slot}"));
-            };
+            let has_entry = self.tables[table]
+                .material_textures
+                .get(name)
+                .is_some_and(|rule| entries.iter().any(|e| e.eq_ignore_ascii_case(&rule.slot)));
+            let default = if has_entry { failed_load_default(slot, usage) } else { declaration_default(usage) };
             match self.default_texel(p4k, default.file) {
                 // A slot that the add-on edits after import keeps its read:
                 // the default image is bound, so a pattern can replace it.

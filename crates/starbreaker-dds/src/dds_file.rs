@@ -625,6 +625,21 @@ impl DdsFile {
         marker == CRY_MARKER && image_flags & CRY_IMAGE_FLAG_SRGB_READ != 0
     }
 
+    /// The file stores red only (R8, BC4, or an uncompressed format with no
+    /// other mask). A sampler gives 0 for its green and blue, but
+    /// [`Self::decode_rgba`] repeats the red in them.
+    pub fn is_one_channel(&self) -> bool {
+        let pf = &self.header.pixel_format;
+        match &self.dxt10_header {
+            Some(dx10) if { dx10.dxgi_format } == DXGI_R8_UNORM => true,
+            None if { pf.four_cc } == [0; 4] => {
+                let [red, others] = [pf.r_bit_mask, pf.g_bit_mask | pf.b_bit_mask | pf.a_bit_mask];
+                red != 0 && others == 0
+            }
+            dx10 => matches!(resolve_format(pf, dx10.as_ref()), Ok(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm)),
+        }
+    }
+
     /// The average brightness that the resource compiler wrote in the
     /// CryEngine header (`fAvgBrightness`), or `None` for a file without the
     /// `'CRYF'` marker or with a value that is not a finite number. The
@@ -921,6 +936,9 @@ fn decode_dxgi_uncompressed(
     }
 }
 
+/// `DXGI_FORMAT_R8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
+const DXGI_R8_UNORM: u32 = 61;
+
 /// Bytes per pixel for known uncompressed DXGI formats.
 /// Returns `None` for block-compressed or unknown formats.
 fn dxgi_uncompressed_bpp(dxgi_format: u32) -> Option<usize> {
@@ -1101,6 +1119,24 @@ mod tests {
         assert_eq!(with_average(true, 0.0293f32.to_bits()), Some(0.0293));
         assert_eq!(with_average(false, 0.0293f32.to_bits()), None, "no CRYF marker");
         assert_eq!(with_average(true, f32::NAN.to_bits()), None);
+    }
+
+    #[test]
+    fn a_file_with_red_only_is_one_channel() {
+        let dxgi = |format| DdsFile::headers_only(&header_bytes(0, true, Some(format))).unwrap().is_one_channel();
+        assert!([61, 80, 81].into_iter().all(dxgi), "R8, BC4");
+        assert!(![49, 28, 87, 71, 77, 83, 98].into_iter().any(dxgi), "R8G8, RGBA8, BGRA8, BC1, BC3, BC5, BC7");
+        let masks = |[r, g, b, a]: [u32; 4]| {
+            let mut file = DdsFile::headers_only(&header_bytes(0, true, None)).unwrap();
+            let pf = &mut file.header.pixel_format;
+            pf.four_cc = [0; 4];
+            (pf.r_bit_mask, pf.g_bit_mask, pf.b_bit_mask, pf.a_bit_mask) = (r, g, b, a);
+            file.is_one_channel()
+        };
+        assert!(masks([0xff, 0, 0, 0]));
+        assert!(!masks([0xff_0000, 0xff00, 0xff, 0]));
+        assert!(!masks([0, 0, 0, 0xff]), "alpha only");
+        assert!(!DdsFile::headers_only(&header_bytes(0, true, None)).unwrap().is_one_channel(), "DXT1");
     }
 
     #[test]

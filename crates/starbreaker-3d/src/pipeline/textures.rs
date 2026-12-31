@@ -7,7 +7,7 @@
 //! Public exports: `PngCache`, `cached_load`, `load_diffuse_texture`,
 //! `load_normal_texture`, `load_roughness_texture`, `load_package_texture_dds`, `decode_png`.
 
-use starbreaker_dds::{DdsError, DdsFile, DxgiFormat};
+use starbreaker_dds::{DdsError, DdsFile, DxgiFormat, SelectedDds};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
@@ -1328,23 +1328,48 @@ pub(crate) fn load_diffuse_texture(
     tif_path: &str,
     mip_level: u32,
 ) -> Option<Vec<u8>> {
+    let (dds, mip, rgba) = decode_texture(p4k, tif_path, mip_level)?;
+    let (w, h) = dds.dimensions(mip);
+    encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, dds.is_srgb()))
+}
+
+/// [`load_diffuse_texture`] with 0 in green and blue, which is what a sampler
+/// gives for a file that [`is_one_channel`].
+pub(crate) fn load_red_texture(p4k: &MappedP4k, tif_path: &str, mip_level: u32) -> Option<Vec<u8>> {
+    let (dds, mip, mut rgba) = decode_texture(p4k, tif_path, mip_level)?;
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel[1..3].fill(0);
+    }
+    let (w, h) = dds.dimensions(mip);
+    encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, dds.is_srgb()))
+}
+
+/// Whether the file of a texture stores red only ([`DdsFile::is_one_channel`]).
+pub(crate) fn is_one_channel(p4k: &MappedP4k, tif_path: &str) -> bool {
+    dds_base(p4k, tif_path)
+        .and_then(|(_, bytes)| DdsFile::headers_only(&bytes).ok())
+        .is_some_and(|dds| dds.is_one_channel())
+}
+
+/// The archive path and bytes of the DDS file that a texture path names.
+fn dds_base(p4k: &MappedP4k, tif_path: &str) -> Option<(String, Vec<u8>)> {
     if tif_path.starts_with('$') {
         return None;
     }
-
     let dds_path = tif_path
         .strip_suffix(".tif")
         .map(|base| format!("{base}.dds"))
         .unwrap_or_else(|| tif_path.to_string());
-
     let p4k_dds_path = datacore_path_to_p4k(&dds_path);
-    let base_entry = p4k.entry_case_insensitive(&p4k_dds_path)?;
-    let base_bytes = p4k.read(base_entry).ok()?;
+    let base_bytes = p4k.read(p4k.entry_case_insensitive(&p4k_dds_path)?).ok()?;
+    Some((p4k_dds_path, base_bytes))
+}
 
-    let sibling_reader = P4kSiblingReader {
-        p4k,
-        base_path: p4k_dds_path,
-    };
+/// The file of a texture with its mip nearest to `mip_level`, the index of
+/// that mip and its RGBA pixels.
+fn decode_texture(p4k: &MappedP4k, tif_path: &str, mip_level: u32) -> Option<(SelectedDds, usize, Vec<u8>)> {
+    let (base_path, base_bytes) = dds_base(p4k, tif_path)?;
+    let sibling_reader = P4kSiblingReader { p4k, base_path };
     let dds = DdsFile::from_split_selected(&base_bytes, &sibling_reader, |colour, _| {
         let mip = select_available_mip(mip_level as usize, colour);
         (mip..mip + 1, 0..0)
@@ -1353,10 +1378,8 @@ pub(crate) fn load_diffuse_texture(
 
     // Use requested mip level, clamped to available levels
     let mip = select_available_mip(mip_level as usize, dds.mip_count());
-    let (w, h) = dds.dimensions(mip);
     let rgba = dds.decode_rgba(mip).ok()?;
-
-    encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, dds.is_srgb()))
+    Some((dds, mip, rgba))
 }
 
 /// The RGBA pixels (width, height, bytes) of the largest mip of a texture with
@@ -1446,15 +1469,7 @@ fn normal_dds_base(
     p4k: &MappedP4k,
     tif_path: &str,
 ) -> Option<(String, Vec<u8>, Result<DxgiFormat, DdsError>)> {
-    if tif_path.starts_with('$') {
-        return None;
-    }
-    let dds_path = tif_path
-        .strip_suffix(".tif")
-        .map(|base| format!("{base}.dds"))
-        .unwrap_or_else(|| tif_path.to_string());
-    let p4k_dds_path = datacore_path_to_p4k(&dds_path);
-    let base_bytes = p4k.read(p4k.entry_case_insensitive(&p4k_dds_path)?).ok()?;
+    let (p4k_dds_path, base_bytes) = dds_base(p4k, tif_path)?;
     let header = DdsFile::headers_only(&base_bytes).ok()?;
     let format =
         starbreaker_dds::resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref());
