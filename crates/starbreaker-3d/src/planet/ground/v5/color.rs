@@ -3,10 +3,11 @@
 //! Two global maps have the colour of the soil and of the rock. The game bends the soil map along the flow of the ground and with
 //! noise, and mixes both by the kind of the ground. This is the colour of its far patches (`GetAlbedo_V5` from 512 m on): from close
 //! by the game puts an image of the ground on it, which an area does not have.
+//!
+//! The game bakes the ground without its bare rock ([`GroundV5::baked_color`]) and lays the rock over it when it draws the picture.
 
 use glam::{DVec2, DVec3};
 
-use super::super::map::Map;
 use super::GroundV5;
 use super::relief::{Page, Shape, from_above, random};
 use super::rock::{Rock, Soil};
@@ -115,14 +116,23 @@ fn band_noise(uv: DVec2) -> f64 {
 }
 
 impl GroundV5 {
-    /// Linear RGB. `normal` and `rock` are those of the same point.
+    /// The colour that one sees, linear RGB. `normal` and `rock` are those of the same point.
     pub(super) fn color_of(&self, up: DVec3, shape: &Shape, soil: &Soil, normal: DVec3, rock: Rock, step: f64) -> Rgb {
-        let uv = self.color_place(shape);
-        let global = |map: &Map<3>, uv: [f64; 2]| DVec3::from(map.read_average(uv, step / self.global_texel(map.rows())));
-        let (plain_soil, plain_rock) = (global(&self.soil_color, uv), global(&self.rock_color, uv));
-        if let Rock::Shown { image, uv: place } = rock {
-            return self.rock_color_of(up, shape, [plain_soil, plain_rock], (image, place), DVec2::from(uv), step);
+        match rock {
+            Rock::Shown { image, uv } => self.rock_color_of(up, shape, (image, uv), step),
+            Rock::None | Rock::Covered => self.baked_color(up, shape, soil, normal, step),
         }
+    }
+
+    /// The plain colours of the soil and of the rock at a place of the global maps.
+    fn plain_colors(&self, uv: [f64; 2], step: f64) -> [Rgb; 2] {
+        [&self.soil_color, &self.rock_color].map(|map| DVec3::from(map.read_average(uv, step / self.global_texel(map.rows()))))
+    }
+
+    /// The colour of the ground under the layer of bare rock, linear RGB.
+    pub(super) fn baked_color(&self, up: DVec3, shape: &Shape, soil: &Soil, normal: DVec3, step: f64) -> Rgb {
+        let uv = self.color_place(shape);
+        let [plain_soil, plain_rock] = self.plain_colors(uv, step);
 
         // Cells of about 2 m with a random number each.
         let small = self.mapping.radius * (-(self.mapping.radius / 2.0).log2().round()).exp2();
@@ -207,13 +217,15 @@ impl GroundV5 {
     }
 
     /// The colour of rock that shows (`ComputeTriplanarAlbedo`): bands by the height between the two colours of the maps.
-    fn rock_color_of(&self, up: DVec3, shape: &Shape, [soil, rock]: [Rgb; 2], (image, place): (usize, [f64; 2]), uv: DVec2, step: f64) -> Rgb {
+    fn rock_color_of(&self, up: DVec3, shape: &Shape, (image, place): (usize, [f64; 2]), step: f64) -> Rgb {
+        let uv = self.color_place(shape);
+        let [soil, rock] = self.plain_colors(uv, step);
         let index = self.rock_set(shape);
         let (set, colors) = (&self.settings.rock_sets[index], &self.settings.colors);
         let mask = &self.rock_images[index][image].mask;
         let repeats = step / self.repeat(up, self.settings.projection.scale.into());
         let [shift, light] = mask.read_average(place, repeats * mask.rows() as f64);
-        let band = shape.height * BANDS + (band_noise(uv) - 0.5) * f64::from(colors.cliff_noise_shift) + (shift - 0.5) * f64::from(colors.cliff_mask_shift);
+        let band = shape.height * BANDS + (band_noise(DVec2::from(uv)) - 0.5) * f64::from(colors.cliff_noise_shift) + (shift - 0.5) * f64::from(colors.cliff_mask_shift);
         let [band] = self.gradient.read_average([0.0, band], step * BANDS * self.gradient.rows() as f64);
         let share = part(f64::from(set.gradient_middle) + (part(band) * 2.0 - 1.0) * f64::from(set.gradient_range));
         each(DVec3::splat(light), mix(soil, rock, share), overlay_approx)

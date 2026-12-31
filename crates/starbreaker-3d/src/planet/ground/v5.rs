@@ -6,8 +6,8 @@
 //! the names of the images, and `tiles` the tiles.
 //!
 //! The rule is that of the shader `PlanetTerrainV5` (WOR-4842). The height is checked against objects that the game put on
-//! the ground, from a captured GPU frame (`tests`), and the colour against those that the game baked for its patches of 4 to 32 km
-//! (WOR-4854).
+//! the ground, from a captured GPU frame (`tests`), and the baked colour against that of the game for its patches of 4 to 32 km
+//! (WOR-4854). The colour of the layer of bare rock over it is read from the shader and not checked against the game.
 //!
 //! What is not in the rule: rivers, ground that was shaped by hand, plants and stones that colour the ground from far away, and
 //! the images of the ground that the game shows below 512 m.

@@ -12,7 +12,7 @@ use crate::planet::{BodyGround, Ground, ObjectRules, Planet, find_planet, plan_a
 
 /// Places of objects of two GPU frames.
 const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1.tsv");
-/// Colours that the game baked for its far patches in two GPU frames.
+/// Colours that the game baked for its far patches in two GPU frames. They have no layer of bare rock.
 const COLORS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_colour.tsv");
 const RULE: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_rule.tsv");
 
@@ -69,7 +69,7 @@ fn the_ground_of_nyx1_has_the_colours_of_the_game() {
     for row in rows(COLORS) {
         let up = DVec3::new(row[0], row[1], row[2]).normalize();
         let point = ground.at(up, 0.0);
-        let color = ground.color_at(up, &point, 0.0).map(to_srgb);
+        let color = ground.baked_color(up, &point.shape, &point.soil, point.normal, 0.0).to_array().map(|channel| to_srgb(channel as f32));
         let off = (0..3).map(|channel| (color[channel] - row[4 + channel]).abs()).fold(0.0, f64::max);
         all.push(off);
         if point.shape.beach > 0.001 { beaches.push(off) }
@@ -100,15 +100,14 @@ fn the_rule_is_that_of_the_other_program() {
         let middle = if shape.beach > 0.0 || shape.base.kinds.beach > 0.0 { row[6] } else { shape.height - shape.base.global - shape.base.tiles };
         let found = [point.height, shape.base.global, shape.base.tiles, middle, shape.beach, point.soil.mask, point.soil.local, point.soil.size, 1.0 - point.normal.z];
         let wanted = [row[3], row[4], row[5], row[6], row[7], row[8], row[9], row[10], row[12]];
-        // It leaves out the stones of a beach.
-        for index in (0..9).filter(|index| names[*index] != "size" || shape.beach == 0.0) {
+        for index in 0..9 {
             off[index].push((found[index] - wanted[index]).abs());
         }
         let rock = match point.rock { Rock::None => -1.0, Rock::Covered => 3.0, Rock::Shown { image: 1, .. } => 2.0, Rock::Shown { .. } => row[11].clamp(0.0, 1.0) };
         other_rock += usize::from(rock != row[11]);
-        if row[13] == 0.0 && !matches!(point.rock, Rock::Shown { .. }) {
-            let color = ground.color_at(up, &point, 0.0);
-            colors.push((0..3).map(|channel| (f64::from(color[channel]) - row[14 + channel]).abs()).fold(0.0, f64::max));
+        if row[13] == 0.0 {
+            let color = ground.baked_color(up, shape, &point.soil, point.normal, 0.0);
+            colors.push((0..3).map(|channel| (color[channel] - row[14 + channel]).abs()).fold(0.0, f64::max));
         }
     }
     let mut wrong = Vec::new();
