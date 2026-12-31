@@ -732,6 +732,8 @@ pub struct MaterialTextures {
     /// and the layer has a gloss texture. Its repeat is `roughness_transform`.
     /// `roughness` is then `None`: the palette of the instance is a part of it.
     pub layer_gloss: Vec<Option<LayerGloss>>,
+    /// Per-submaterial: the means of the textures of a glass material.
+    pub glass_maps: Vec<Option<crate::glass::GlassMaps>>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
     /// Per-submaterial alpha mode that replaces the material's own

@@ -11,6 +11,7 @@ use starbreaker_dds::{DdsError, DdsFile, DxgiFormat};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
+use crate::glass::{self, GlassMaps};
 use crate::layer_paint;
 use crate::mtl;
 use crate::relief_shade;
@@ -90,6 +91,7 @@ pub(super) fn empty_material_textures(len: usize) -> MaterialTextures {
         occlusion_transform: Vec::with_capacity(len),
         layered_base: Vec::with_capacity(len),
         layer_gloss: Vec::with_capacity(len),
+        glass_maps: Vec::with_capacity(len),
         bundled_fallbacks: Vec::with_capacity(len),
         alpha: vec![None; len],
     }
@@ -411,6 +413,34 @@ fn load_layer_gloss(
         .and_then(|(path, _)| mean_smoothness(p4k, &path, mip, png_cache))
         .unwrap_or(1.0);
     Some(LayerGloss { map, large_map })
+}
+
+/// The means of the textures that the glass shader reads. A texture that is
+/// missing has the value that changes nothing.
+fn load_glass_maps(
+    p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
+    mip: u32,
+    png_cache: &mut PngCache,
+) -> GlassMaps {
+    let path = |flag: &str, slot: &str| {
+        let texture = material.texture_slots.iter().find(|texture| !texture.is_virtual && texture.slot == slot);
+        texture.filter(|_| glass::has_flag(material, flag)).map(|texture| texture.path.clone())
+    };
+    let whole = GlassMaps::default();
+    let mut picture = |path: Option<String>| decode_png(&load_texture_png(p4k, &path?, mip, png_cache)?);
+    let thickness = picture(path("HEIGHT_MAP", "TexSlot8"))
+        .map_or(whole.thickness, |image| mean_channel(&image, 0, |value| f32::from(value) / 255.0));
+    let tint = picture(path("TINT_MAP", "TexSlot4")).map_or(whole.tint, |image| {
+        std::array::from_fn(|channel| mean_channel(&image, channel, |value| srgb_to_linear(f32::from(value) / 255.0)))
+    });
+    let gloss = path("NORMAL_MAP", "TexSlot2").and_then(|path| mean_smoothness(p4k, &path, mip, png_cache));
+    GlassMaps { gloss: gloss.unwrap_or(whole.gloss), thickness, tint }
+}
+
+fn mean_channel(image: &image::RgbaImage, channel: usize, value: impl Fn(u8) -> f32) -> f32 {
+    let sum: f64 = image.pixels().map(|texel| f64::from(value(texel.0[channel]))).sum();
+    (sum / f64::from(image.width() * image.height())) as f32
 }
 
 /// The mean smoothness (0 to 1) in the alpha of a normal map.
@@ -1124,6 +1154,7 @@ pub(crate) fn load_material_textures(
         textures
             .layer_gloss
             .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, material, layer, mip, png_cache, include_normals)));
+        textures.glass_maps.push(material.is_glass().then(|| load_glass_maps(p4k, material, mip, png_cache)));
         textures.bundled_fallbacks.push(fallback_tags);
     }
 

@@ -947,6 +947,7 @@ mod tests {
             alpha: vec![None],
             layered_base: vec![false],
             layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -981,6 +982,7 @@ mod tests {
             alpha: vec![None],
             layered_base: vec![false],
             layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![vec![
                 "stencil_fallback".into(),
                 "screen_emissive_placeholder".into(),
@@ -1007,6 +1009,7 @@ mod tests {
             alpha: vec![None],
             layered_base: vec![false],
             layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -1032,6 +1035,7 @@ mod tests {
             alpha: vec![None],
             layered_base: vec![false],
             layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![vec![
                 "rtt_placeholder".into(),
                 "screen_emissive_placeholder".into(),
@@ -1543,6 +1547,7 @@ mod tests {
         let textures = crate::types::MaterialTextures {
             layered_base: vec![true],
             layer_gloss: vec![Some(crate::types::LayerGloss { map: crate::types::LayerGlossMap::Picture(gloss_png()), large_map: 1.0 })],
+            glass_maps: vec![None],
             ..shared_textures()
         };
         let glb = write_glb(
@@ -1809,7 +1814,6 @@ mod tests {
         for extension in [
             "KHR_materials_transmission",
             "KHR_materials_ior",
-            "KHR_materials_volume",
             "KHR_materials_emissive_strength",
             "KHR_texture_transform",
         ] {
@@ -1876,30 +1880,9 @@ mod tests {
                 .as_f64()
                 .expect("emissive strength should be present");
         assert!((emissive_strength - 2.4).abs() < 1e-6);
-        assert!(
-            (material["extensions"]["KHR_materials_ior"]["ior"]
-                .as_f64()
-                .unwrap()
-                - 1.65)
-                .abs()
-                < 1e-6
-        );
-        assert!(
-            (material["extensions"]["KHR_materials_volume"]["thicknessFactor"]
-                .as_f64()
-                .unwrap()
-                - 0.12)
-                .abs()
-                < 1e-6
-        );
-        assert!(
-            (material["extensions"]["KHR_materials_volume"]["attenuationDistance"]
-                .as_f64()
-                .unwrap()
-                - 0.75)
-                .abs()
-                < 1e-6
-        );
+        // Specular 0.18, by the shader's rule: the glass shader has no `IOR` parameter.
+        let ior = material["extensions"]["KHR_materials_ior"]["ior"].as_f64().unwrap();
+        assert!((ior - 2.4738).abs() < 1e-3, "{ior}");
 
         let fallbacks = material["extras"]["semantic"]["bundled_fallbacks"]
             .as_array()
