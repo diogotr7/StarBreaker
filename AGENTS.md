@@ -47,7 +47,7 @@ applies:
   Custom properties (also material pointers and nested groups): `src/idprop.rs`, and a text that has them, so that the
   render does not get what they point at: `src/text.rs`. Checked in Blender with `tests/data/paint_registry_roundtrip.py`.
 - `crates/starbreaker-nodes/` — makes every Blender material; the add-on makes none (WOR-3924). The node tree of a translated material (`plan.rs` stage cut, `emit.rs` operations, `material.rs` tree; `support.rs` says
-  what it cannot write yet), of the light through leaves (`translucent.rs`), of the relief decals (`relief.rs`), of the projected decals
+  what it cannot write yet), of the light through leaves and on grass (`translucent.rs`), of the relief decals (`relief.rs`), of the projected decals
   (`projector.rs`), of the families with no graph (`surface.rs`, `glow_surface.rs`), and of the fog volumes and radar
   holograms (`fog.rs`, `card.rs`, `mesh_object.rs`), of the planets (`planet.rs`, their air `planet_air.rs`, their sea `planet_sea.rs` and `planet_water.rs`, their clouds `planet_clouds.rs`, with the sphere, camera and sun of `view.rs`) and stars (`star.rs`), and the modifiers for NoDraw faces and glass panes (`face_modifiers.rs`) and for placed objects (`placed_objects.rs`, the haze in front of them: `object_air.rs`). `starbreaker-3d` puts them into `scene.blend`
   (`pipeline/blend_assembly/scene_materials.rs`, `item_materials.rs`, `fog_volumes.rs`, `holo_volumes.rs`, `scene_world.rs`, `face_modifiers.rs`). `data/` was recorded

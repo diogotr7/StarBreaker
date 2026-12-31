@@ -2,7 +2,7 @@
  {
   "name": "a full colour",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -48,7 +48,7 @@
  {
   "name": "a full colour of cloth",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -94,7 +94,7 @@
  {
   "name": "a full colour with a coat",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -140,7 +140,7 @@
  {
   "name": "a full colour of skin",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -186,7 +186,7 @@
  {
   "name": "a metal",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -232,7 +232,7 @@
  {
   "name": "one full colour of two",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -310,7 +310,7 @@
  {
   "name": "a full number is no colour",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -388,7 +388,7 @@
  {
   "name": "a texture on the way",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -465,7 +465,7 @@
  {
   "name": "a full constant",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -501,7 +501,7 @@
  {
   "name": "a constant of one number",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -533,7 +533,7 @@
  {
   "name": "numbers in an operation",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"
@@ -577,7 +577,7 @@
  {
   "name": "just below full",
   "graph": {
-   "contract_version": 16,
+   "contract_version": 17,
    "source": {
     "spirv_hash": "synthetic-0000",
     "translator_version": "synthetic"

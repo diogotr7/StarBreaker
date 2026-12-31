@@ -944,6 +944,7 @@ fn grass_shines_in_a_paler_tone_of_its_own_colour() {
         targets.albedo[3] = g.float(share);
         let (surface, _) = standard(&mut g, &targets).unwrap();
         assert_eq!(surface.translucency, None);
+        assert_eq!(surface.grass.map(|x| f32::from_bits(g.const_bits(x).unwrap())), (share > 0.0).then_some(share));
         for (got, blade) in g.evaluate(&surface.reflectance.unwrap(), &mut Named(HashMap::new())).into_iter().map(f32::from_bits).zip(blade) {
             let want = 0.04 + (blade - 0.04) * share;
             assert!((got - want).abs() < 1e-4, "share {share}: {got} {want}");
