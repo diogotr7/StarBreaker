@@ -229,13 +229,14 @@ fn a_mesh_that_takes_a_cover_gets_the_uv_density() {
 }
 
 /// The texture streamer of the game reads the number from the record of the submesh. The exporter works it out from the mesh, which can have
-/// other submeshes than the file. Both are the same for the rocks and trees of the planets.
+/// other submeshes than the file. Of the rocks of the planets 96 % are the same within 2 %, and no other one is far enough off to move the
+/// size of a texture by a quarter of a level.
 #[test]
 #[ignore = "requires Data.p4k; set STARBREAKER_TEST_P4K"]
 fn the_uv_density_is_the_one_of_the_file() {
     let path = std::env::var("STARBREAKER_TEST_P4K").expect("set STARBREAKER_TEST_P4K");
     let p4k = starbreaker_p4k::MappedP4k::open(std::path::Path::new(&path)).expect("open Data.p4k");
-    let (mut near, mut far) = (0, Vec::new());
+    let (mut near, mut far, mut most) = (0, Vec::new(), 0.0f32);
     let is_model = |name: &str| name.starts_with("data\\objects\\planets\\geology\\") && name.ends_with(".cgfm");
     for entry in p4k.entries().iter().filter(|entry| is_model(&entry.name.to_lowercase())).step_by(5) {
         let bytes = p4k.read(entry).unwrap();
@@ -246,11 +247,12 @@ fn the_uv_density_is_the_one_of_the_file() {
         for submesh in &file.submeshes {
             let first = mesh.indices[submesh.first_index as usize] as usize;
             let ratio = densities[first] / submesh.uv_density;
+            most = most.max((0.5 * ratio.log2()).abs());
             if (ratio - 1.0).abs() < 0.02 { near += 1 } else { far.push(format!("{} {ratio} of {}", entry.name, submesh.uv_density)) }
         }
     }
-    println!("{near} submeshes within 2 %, {} not: {:#?}", far.len(), &far[..far.len().min(30)]);
-    assert!(near > 100 && far.len() * 50 < near);
+    println!("{near} submeshes within 2 %, {} not, at most {most} levels off: {far:#?}", far.len());
+    assert!(near > 1000 && far.len() * 20 < near && most < 0.25);
 }
 
 /// A plant with packed values in the bits of its vertex colour (WOR-4759).

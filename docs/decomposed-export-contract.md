@@ -2697,6 +2697,13 @@ parameter `PackedVertexData`. A graph that reads them for another material is
 refused. A mesh asset of an earlier export to the same root that lacks them is
 written again. The colour itself stays in `Color`.
 
+### UV density
+
+A mesh with a first UV set and a submesh whose submaterial takes a cover (`cover` in the table of its shader family) has the point attribute
+`starbreaker_uv_density` (`FLOAT`): the area of the first UV set on one square metre of the submesh, in the mesh's own units. It is
+0 where a submesh has no area. A material works out from it which size of its textures the camera needs
+([Smaller textures far away](#smaller-textures-far-away)). A reused mesh asset without it is written again.
+
 ### UV metric (shader-graph contract version 12)
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the

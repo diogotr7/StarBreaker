@@ -146,8 +146,8 @@ pub(crate) fn reads_uv_density(mesh: &Mesh, materials: &Option<MtlFile>) -> bool
     mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(takes_cover)
 }
 
-/// For each vertex the area of the first UV set on one square metre of its submesh: the number that the game has in the record
-/// of the submesh ([`crate::ivo::skin::SubMeshDescriptor::uv_density`]). 0 where a submesh has no area. `None`: no UV set.
+/// For each vertex the area of the first UV set on one square metre of its submesh: nearly the number that the game has in the
+/// record of the submesh ([`crate::ivo::skin::SubMeshDescriptor::uv_density`]). 0 where a submesh has no area. `None`: no UV set.
 pub(crate) fn vertex_uv_density(mesh: &Mesh) -> Option<Vec<f32>> {
     let uv = mesh.uvs.as_ref()?;
     let mut densities = vec![0.0; mesh.positions.len()];
