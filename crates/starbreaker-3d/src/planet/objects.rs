@@ -14,9 +14,11 @@
 //! `plan` says which of them a package gets, and stops when they are too many: [`plan_objects`].
 //!
 //! What is not here: the presets along rivers with their cliffs and banks, which need the rivers in the ground; decals,
-//! animals and what players can harvest. The objects of a tech v5 body follow other files and are an error.
+//! animals and what players can harvest. The objects of a tech v5 body follow other files and have a rule of their own:
+//! [`ObjectRulesV5`]. `body` has the rule of either kind.
 
 mod areas;
+mod body;
 mod cells;
 mod chance;
 mod choice;
@@ -30,6 +32,7 @@ mod tests;
 mod v5;
 
 use std::collections::HashMap;
+use std::hash::Hash;
 
 use glam::DVec3;
 use rayon::prelude::*;
@@ -48,7 +51,7 @@ use self::spawn::Stand;
 use self::surface::SurfaceGroups;
 use super::far_colors::NO_PRESET;
 use super::ground::check_v4;
-use super::{Area, Ground, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, Planet, planet_error, planet_text};
+use super::{Area, Ground, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Planet, planet_error, planet_text};
 use crate::Error;
 
 /// Metres between the points that give the normal of the ground.
@@ -252,44 +255,24 @@ impl ObjectRules {
 
     /// How many objects of each kind [`Self::place`] gives. It does all of the work but keeps no object.
     pub fn count(&self, ground: &Ground, area: &Area) -> HashMap<ObjectKind, u64> {
-        self.tally(self.cells(area), |cell, add| self.fill(ground, area, cell, add))
+        tally(self.cells(area), |cell, add| self.fill(ground, area, cell, &mut |object| add(object.kind)))
     }
 
     /// The objects that `fill` gives for each part of the ground.
     fn collect<T: Send + Sync>(&self, ground: &Ground, parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> PlacedObjects {
-        let mut objects: Vec<PlacedObject> = parts.par_iter()
-            .flat_map_iter(|part| {
-                let mut objects = Vec::new();
-                fill(part, &mut |object| objects.push(object));
-                objects
-            })
-            .collect();
+        let mut objects = gather(parts, fill);
         // Only the models that stand somewhere, in the order of the first object of each. One under another cover is another
         // model.
         let (mut models, mut numbers, mut looks) = (Vec::new(), HashMap::new(), HashMap::new());
         for object in &mut objects {
-            let (_, cover) = *looks.entry(object.climate).or_insert_with(|| self.surfaces.look(ground, object.climate));
+            let ObjectValues::V4 { climate, .. } = object.values else { unreachable!("this rule places the objects of a v4 body") };
+            let (_, cover) = *looks.entry(climate).or_insert_with(|| self.surfaces.look(ground, climate));
             object.model = *numbers.entry((object.model, cover)).or_insert_with(|| {
                 models.push(ObjectModel { cover: cover.map(str::to_owned), ..self.presets.models[object.model as usize].clone() });
                 models.len() as u32 - 1
             });
         }
         PlacedObjects { models, objects, soils: looks.into_iter().map(|(climate, (look, _))| (climate, look)).collect() }
-    }
-
-    /// The number of the objects that `fill` gives.
-    fn tally<T: Send + Sync>(&self, parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> HashMap<ObjectKind, u64> {
-        parts.par_iter()
-            .fold(HashMap::new, |mut counts, part| {
-                fill(part, &mut |object| *counts.entry(object.kind).or_default() += 1);
-                counts
-            })
-            .reduce(HashMap::new, |mut all, counts| {
-                for (kind, count) in counts {
-                    *all.entry(kind).or_default() += count;
-                }
-                all
-            })
     }
 
     fn cells(&self, area: &Area) -> Vec<Cell> {
@@ -353,6 +336,32 @@ impl ObjectRules {
         let Coast { lowest, highest, blend } = self.coast;
         (self.sea.is_some() && height > lowest && height > highest && height < blend).then(|| self.ground_kinds[kind].coast)?
     }
+}
+
+/// The objects that `fill` gives for each part of the ground, in the order of the parts.
+fn gather<T: Send + Sync>(parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(PlacedObject)) + Sync) -> Vec<PlacedObject> {
+    parts.par_iter()
+        .flat_map_iter(|part| {
+            let mut objects = Vec::new();
+            fill(part, &mut |object| objects.push(object));
+            objects
+        })
+        .collect()
+}
+
+/// How often `fill` gives each key.
+fn tally<T: Send + Sync, K: Eq + Hash + Send>(parts: Vec<T>, fill: impl Fn(&T, &mut dyn FnMut(K)) + Sync) -> HashMap<K, u64> {
+    parts.par_iter()
+        .fold(HashMap::new, |mut counts, part| {
+            fill(part, &mut |key| *counts.entry(key).or_default() += 1);
+            counts
+        })
+        .reduce(HashMap::new, |mut all, counts| {
+            for (key, count) in counts {
+                *all.entry(key).or_default() += count;
+            }
+            all
+        })
 }
 
 /// The preset and the kind of ground of each entry of the climate, row by row. The kind is `None` if the body does not

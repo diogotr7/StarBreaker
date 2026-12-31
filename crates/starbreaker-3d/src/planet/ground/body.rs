@@ -7,7 +7,7 @@ use super::{Area, Ground, GroundColors, GroundV5};
 use crate::Error;
 use crate::planet::{Planet, PlanetTech};
 
-/// The height and the colour of the ground. The objects of a body need its [`Ground`].
+/// The height and the colour of the ground.
 pub enum BodyGround {
     V4(Box<Ground>),
     V5(Box<GroundV5>),
