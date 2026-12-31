@@ -375,8 +375,12 @@ fn layered_normal_map(
     if let (Some(repeat), Some(map)) = (large_repeat, large_map) {
         return Some((map.path.clone(), repeat));
     }
-    let repeat = make_texture_transform([layer_paint::uv_tiling(layer); 2], 0);
-    Some((layer_normal_gloss_path(p4k, layer)?, repeat))
+    Some((layer_normal_gloss_path(p4k, layer)?, layer_repeat(layer)))
+}
+
+/// The repeat of the textures of a layer, which the shader reads with the first UV set.
+fn layer_repeat(layer: &mtl::MatLayer) -> Option<TextureTransformInfo> {
+    make_texture_transform([layer_paint::uv_tiling(layer); 2], 0)
 }
 
 /// The mean smoothness in the gloss texture of a layer: the alpha of its normal map.
@@ -925,6 +929,8 @@ pub(crate) fn load_material_textures(
             None
         };
         let used_layered_base = layered_base.is_some();
+        // Nothing with a repeat of its own is mixed into the picture of the layer.
+        let mut only_layers = used_layered_base;
         let mut diffuse = if used_layered_base {
             layered_base.clone().or(direct_diffuse.clone())
         } else {
@@ -939,6 +945,7 @@ pub(crate) fn load_material_textures(
                 build_illum_blend_texture(p4k, material, diffuse.as_ref(), mip, png_cache)
             {
                 diffuse = Some(blended);
+                only_layers = false;
                 push_fallback_tag(&mut fallback_tags, "illum_blend_fallback");
             }
         }
@@ -952,6 +959,7 @@ pub(crate) fn load_material_textures(
         };
         if let Some(stencil) = stencil {
             diffuse = Some(stencil);
+            only_layers = false;
             push_fallback_tag(&mut fallback_tags, "stencil_fallback");
         }
 
@@ -1042,8 +1050,9 @@ pub(crate) fn load_material_textures(
         textures.occlusion.push(occlusion.clone());
         textures
             .diffuse_transform
-            .push(diffuse.as_ref().and_then(|_| {
-                simple_texture_transform(material, Some(mtl::TextureSemanticRole::BaseColor))
+            .push(diffuse.as_ref().and_then(|_| match surface_layer {
+                Some(layer) if only_layers => layer_repeat(layer),
+                _ => simple_texture_transform(material, Some(mtl::TextureSemanticRole::BaseColor)),
             }));
         textures.normal_transform.push(normal_transform.filter(|_| normal.is_some()));
         textures.roughness_transform.push(normal_transform.filter(|_| roughness.is_some()));

@@ -1,4 +1,4 @@
-//! The normal map of a layered paint in a bundled GLB, from a small synthetic
+//! The normal map and the colour of a layered paint in a bundled GLB, from a small synthetic
 //! game archive to the written document: which map, and how often it repeats.
 use super::tests_stencil_decal::document;
 use crate::decomposed::texture_container_tests::fixture::{SyntheticArchive, archive_with_extra, synthetic_dds};
@@ -46,7 +46,7 @@ fn normal(textures: &MaterialTextures) -> [u8; 2] {
 
 /// Scale and UV set of the normal map.
 fn repeat(textures: &MaterialTextures) -> ([f32; 2], u32) {
-    textures.normal_transform[0].as_ref().map_or(([1.0; 2], 0), |t| (t.scale, t.tex_coord))
+    textures.normal_transform[0].map_or(([1.0; 2], 0), |t| (t.scale, t.tex_coord))
 }
 
 const LARGE_DIFFUSE: &str = r#"<Texture Map="TexSlot1" File="Test/large_diff.tif"/>"#;
@@ -67,6 +67,7 @@ fn a_paint_has_the_normal_map_of_its_layer_at_the_repeat_of_the_layer() {
         let textures = load(&game(shader, flags, textures, params, PAINT));
         assert_eq!(normal(&textures), LAYER_NORMAL[..2], "{shader} {flags} {params}");
         assert_eq!(repeat(&textures), ([6.0; 2], 0), "{shader} {flags} {params}");
+        assert_eq!(textures.diffuse_transform[0], textures.normal_transform[0], "the colour lies on the bumps");
     }
 }
 
