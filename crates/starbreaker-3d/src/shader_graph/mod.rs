@@ -656,6 +656,15 @@ impl Shared {
                 return Err("not supported: a screen derivative of the mesh in a variant that the table's mesh_steps rule does not name (the exporter writes no mesh steps for it)".to_owned());
             }
         }
+        // The same for the unpacked vertex colour (`Table::packed_color`).
+        if !self.tables[table].packed_color.as_ref().is_some_and(|rule| sub.packs_vertex_color(rule)) {
+            let reads = |mesh: &BTreeMap<String, MeshSource>, leaf: &str| {
+                matches!(mesh.get(leaf), Some(MeshSource::Attribute { attribute, .. }) if attribute.is_unpacked_color())
+            };
+            if variant.graph.live(&variant.roots).into_iter().any(|n| matches!(&variant.graph.node(n).op, Op::Leaf(leaf) if reads(&mesh, leaf))) {
+                return Err("not supported: a packed vertex colour in a material that the table's packed_color rule does not name (the exporter writes no unpacked colour for it)".to_owned());
+            }
+        }
         // The material makes the pixel derivatives from the UV metric, which the exporter writes
         // only for a family with `Table::pixel_derivatives`.
         if self.tables[table].pixel_derivatives.is_none() {

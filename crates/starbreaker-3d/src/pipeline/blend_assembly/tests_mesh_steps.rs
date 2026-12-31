@@ -2,6 +2,8 @@
 //! any pair of steps gives the game's `CalcUV2Context` frame, the gate on
 //! the submaterial's flags, and the six attributes in a written `.blend`.
 
+use starbreaker_nodes::{UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
+
 use super::mesh_steps::{
     has_attributes, has_mesh_steps, needed_attributes, reads_mesh_steps, reads_uv_metric, vertex_steps, vertex_uv_metric,
     MESH_STEP_ATTRIBUTES, UV_METRIC_ATTRIBUTE,
@@ -198,4 +200,26 @@ fn a_hair_mesh_gets_the_uv_metric_and_no_steps() {
     assert!(has_attributes(&with, &[UV_METRIC_ATTRIBUTE]) && !has_mesh_steps(&with));
     let without = mesh_to_blend("hair", &mesh, &materials("Illum", ""), None, None, &[], &[]).unwrap();
     assert!(!has_attributes(&without, &[UV_METRIC_ATTRIBUTE]));
+}
+
+/// A plant with packed values in the bits of its vertex colour (WOR-4759).
+#[test]
+fn a_plant_with_a_packed_vertex_colour_gets_the_unpacked_values() {
+    let mut mesh = tilted_triangle(vec![submesh()]);
+    let names = [UNPACKED_COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE];
+    let plant = materials("Organic", "%ORGANIC_WIND_BENDING");
+    assert!(needed_attributes(&mesh, &plant).is_empty(), "the mesh has no colour");
+    mesh.colors = Some(vec![[255, 0b1100_1101, 0b1110_1010, 0b1011_0011]; 3]);
+    assert_eq!(needed_attributes(&mesh, &plant), names);
+    assert!(needed_attributes(&mesh, &materials("Organic", "")).is_empty());
+    let with = mesh_to_blend("plant", &mesh, &plant, None, None, &[], &[]).unwrap();
+    assert!(has_attributes(&with, &names));
+    // The values of the three vertices, one after the other.
+    let vector: Vec<u8> = [10.0f32 / 15.0, 6.0 / 15.0, 5.0 / 7.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mask: Vec<u8> = 1.0f32.to_le_bytes().to_vec();
+    for values in [vector.repeat(3), mask.repeat(3)] {
+        assert!(with.windows(values.len()).any(|w| w == values));
+    }
+    let without = mesh_to_blend("plant", &mesh, &materials("Organic", ""), None, None, &[], &[]).unwrap();
+    assert!(!has_attributes(&without, &names[..1]));
 }

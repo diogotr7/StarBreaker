@@ -128,7 +128,7 @@ pub use facing::FacingExpr;
 
 use rspirv::spirv::{BuiltIn, StorageClass};
 
-use crate::contract::MeshAttribute;
+use crate::contract::{MeshAttribute, unpack_color};
 use crate::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
 use crate::module::{Module, Type};
 use crate::translate::{Translation, translate, translate_vertex_textures};
@@ -350,18 +350,31 @@ fn probes() -> Vec<Probe> {
             continue;
         }
         let sign = if out.len() % 2 == 1 { -1.0 } else { 1.0 };
+        let mask = matches!(out.len(), 0 | 3);
         out.push(Probe {
             tangent,
             bitangent,
             normal: cross(tangent, bitangent).map(|x| sign * x),
             sign,
             position: random.vec3(-3.0, 3.0),
-            color: [0; 4].map(|_| random.between(0.1, 0.9)),
+            color: with_mask([0; 4].map(|_| random.between(0.1, 0.9)), mask),
             uv: [0; 2].map(|_| random.between(0.1, 0.9)),
             uv2: [0; 2].map(|_| random.between(1.1, 1.9)),
         });
     }
     out
+}
+
+/// The colour with the displacement mask of its bits ([`unpack_color`]) set to
+/// `mask`. The mask has two values only: it is 1 on some probes and 0 on
+/// others, else each constant 0 or 1 of a shader has its name.
+fn with_mask(mut color: [f32; 4], mask: bool) -> [f32; 4] {
+    let is_set = unpack_color(color.map(|c| (c * 255.0) as u8))[3] == 1.0;
+    if is_set != mask {
+        // The mask is bit 1 of the blue byte.
+        color[2] += if mask { 2.0 } else { -2.0 } / 255.0;
+    }
+    color
 }
 
 /// A unit vector as the mesh packs it: two components of 15 bits, bit 30 if
@@ -525,6 +538,12 @@ fn name(values: &[f32], probes: &[Probe], clips: Option<&[[f32; 4]]>) -> Option<
         candidates.push((mesh(Uv2, i as u8), Box::new(move |p| p.uv2[i])));
     }
     candidates.push((mesh(ColorAlpha, 0), Box::new(|p| p.color[3])));
+    // The shader makes the stored byte of each channel (`int(c * 255)`).
+    let unpacked = |p: &Probe| unpack_color(p.color.map(|c| (c * 255.0) as u8));
+    for i in 0..3 {
+        candidates.push((mesh(UnpackedColor, i as u8), Box::new(move |p| unpacked(p)[i])));
+    }
+    candidates.push((mesh(UnpackedColorAlpha, 0), Box::new(move |p| unpacked(p)[3])));
     candidates.push((Component::Handedness, Box::new(|p| p.sign)));
     candidates.push((Component::ViewDistance, Box::new(|p| length(p.position))));
     // The camera is at the origin: the vector from the point to it is minus the position.

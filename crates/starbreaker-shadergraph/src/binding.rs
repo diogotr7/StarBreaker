@@ -406,6 +406,31 @@ impl MeshSteps {
     }
 }
 
+/// The materials of a family whose vertex shader unpacks the bits of the vertex
+/// colour ([`Table::packed_color`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackedColor {
+    /// The shader flag (`%NAME`) of such a material.
+    pub flag: String,
+    /// A public parameter that also has to be other than 0, if there is one.
+    /// Its default in the shader is 0.
+    #[serde(default)]
+    pub parameter: Option<String>,
+    /// Where the shader unpacks the colour.
+    pub why: String,
+}
+
+impl PackedColor {
+    /// True for a material with these flags (its `StringGenMask`).
+    /// `parameter` gives the authored value of a public parameter.
+    pub fn applies(&self, string_gen_mask: &str, parameter: impl Fn(&str) -> Option<f32>) -> bool {
+        let flag = self.flag.trim_start_matches('%');
+        string_gen_mask.split('%').any(|token| token.eq_ignore_ascii_case(flag))
+            && self.parameter.as_deref().is_none_or(|name| parameter(name).is_some_and(|value| value != 0.0))
+    }
+}
+
 /// The rule [`Table::pixel_derivatives`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -644,6 +669,10 @@ pub struct Table {
     /// (`docs/decomposed-export-contract.md`, mesh steps).
     #[serde(default)]
     pub mesh_steps: Option<MeshSteps>,
+    /// The materials whose vertex colour has packed values. The exporter writes
+    /// the unpacked values of each vertex (`MeshAttribute::UnpackedColor`).
+    #[serde(default)]
+    pub packed_color: Option<PackedColor>,
     /// The screen derivatives of the first UV set are exact, per pixel of
     /// the render (`uv_pixel_x`, `uv_pixel_y`), with why. The exporter writes
     /// the UV metric into each mesh with a submaterial of the family

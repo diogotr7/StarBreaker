@@ -179,3 +179,16 @@ fn a_matrix_cell_that_moves_with_time_stays_a_symbol_of_the_proof() {
     let layout = layout(&g, &outputs, &locations, &streams, &uniform, &cell, &BTreeSet::new());
     assert!(matches!(&layout.outputs[&0][0], Component::UvAffineCells(a) if a.cells.len() == 1));
 }
+
+/// A mesh value that is the same on all probes gives its name to each constant
+/// with that value.
+#[test]
+fn no_packed_value_of_the_probe_colours_is_a_constant() {
+    let values: Vec<[f32; 4]> = probes().iter().map(|p| unpack_color(p.color.map(|c| (c * 255.0) as u8))).collect();
+    for field in 0..4 {
+        assert!(values.iter().any(|v| v[field] != values[0][field]), "field {field}: {values:?}");
+    }
+    for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+        assert!(values.iter().any(|v| (v[a] - v[b]).abs() > TOLERANCE), "fields {a} and {b}: {values:?}");
+    }
+}

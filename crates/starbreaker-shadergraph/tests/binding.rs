@@ -325,6 +325,23 @@ fn the_position_derivative_is_the_tangent_frame_also_with_no_tangent_input() {
     assert_eq!(leaves(&m), inputs);
 }
 
+/// The materials whose vertex colour has packed values (`packed_color`): in
+/// `Vegetation` a parameter has to say it too.
+#[test]
+fn the_plant_tables_name_the_materials_with_a_packed_vertex_colour() {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let applies = |family: &str, mask: &str, parameter: Option<f32>| {
+        let rule = tables.iter().find(|t| t.family == family).unwrap().packed_color.clone().unwrap();
+        rule.applies(mask, |name| parameter.filter(|_| name == "PackedVertexData"))
+    };
+    assert!(applies("Organic", "%BLENDLAYER%ORGANIC_WIND_BENDING", None));
+    assert!(!applies("Organic", "%BLENDLAYER", None));
+    assert!(applies("Vegetation", "%WIND_BENDING_VEGETATION", Some(1.0)));
+    assert!(!applies("Vegetation", "%WIND_BENDING_VEGETATION", Some(0.0)));
+    assert!(!applies("Vegetation", "%WIND_BENDING_VEGETATION", None));
+    assert!(!applies("Vegetation", "", Some(1.0)));
+}
+
 /// HardSurface (`mesh_steps`, WOR-1219): each screen derivative of the
 /// position and of both UV sets is the mesh step of its axis and component,
 /// with no factor; a derivative of any other input stays in the graph. The

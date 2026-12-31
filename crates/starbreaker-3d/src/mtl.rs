@@ -448,6 +448,11 @@ impl SubMaterial {
         })
     }
 
+    /// True for a material whose vertex shader unpacks the bits of the vertex colour.
+    pub(crate) fn packs_vertex_color(&self, rule: &starbreaker_shadergraph::binding::PackedColor) -> bool {
+        rule.applies(&self.string_gen_mask, |name| self.public_param_f32(&[name]))
+    }
+
     pub fn public_param_rgb(&self, names: &[&str]) -> Option<[f32; 3]> {
         names
             .iter()

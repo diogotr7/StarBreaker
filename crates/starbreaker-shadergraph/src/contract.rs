@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 14;
+pub const CONTRACT_VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,6 +90,22 @@ pub enum MeshAttribute {
     UvPixelX,
     /// The same along the screen y axis (`ddy`).
     UvPixelY,
+    /// The values that a plant packs in the bits of its vertex colour
+    /// ([`unpack_color`]): the height of the blend layers 1 and 2, and the
+    /// ambient occlusion. Each vertex has its own, so a graph cannot unpack
+    /// them from the colour between the vertices. Since version 15.
+    UnpackedColor,
+    /// The displacement mask of the same bits.
+    UnpackedColorAlpha,
+}
+
+/// The values of [`MeshAttribute::UnpackedColor`] and then
+/// [`MeshAttribute::UnpackedColorAlpha`] of a stored vertex colour (red, green,
+/// blue, alpha): `UnpackVertColorForWindBending` of the shader include
+/// ModificatorVT, without the fields of the wind.
+pub fn unpack_color([_, green, blue, alpha]: [u8; 4]) -> [f32; 4] {
+    let bits = |byte: u8, shift: u32, most: u8| f32::from(byte >> shift & most) / f32::from(most);
+    [bits(blue, 2, 15), bits(green, 1, 15), bits(alpha, 5, 7), bits(blue, 1, 1)]
 }
 
 impl MeshAttribute {
@@ -106,9 +122,15 @@ impl MeshAttribute {
         matches!(self, Self::UvPixelX | Self::UvPixelY)
     }
 
+    /// True for the unpacked vertex colour ([`MeshAttribute::UnpackedColor`]
+    /// and the mask after it): the exporter writes it only for some meshes.
+    pub fn is_unpacked_color(self) -> bool {
+        matches!(self, Self::UnpackedColor | Self::UnpackedColorAlpha)
+    }
+
     pub fn value_type(self) -> ValueType {
         match self {
-            Self::ColorAlpha | Self::FrontFacing => ValueType::Float,
+            Self::ColorAlpha | Self::FrontFacing | Self::UnpackedColorAlpha => ValueType::Float,
             _ => ValueType::Vector,
         }
     }

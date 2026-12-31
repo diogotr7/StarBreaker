@@ -78,6 +78,8 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
         MeshAttribute::Uv2StepY => "uv2_step_y",
         MeshAttribute::UvPixelX => "uv_pixel_x",
         MeshAttribute::UvPixelY => "uv_pixel_y",
+        MeshAttribute::UnpackedColor => "unpacked_color",
+        MeshAttribute::UnpackedColorAlpha => "unpacked_color_alpha",
     }
 }
 

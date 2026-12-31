@@ -15,6 +15,7 @@
   "view_prefixes": [
     "CB_PER_VIEW_COMMON."
   ],
+  "packed_color": {"flag": "%ORGANIC_WIND_BENDING", "why": "SharedVS of the family: with the flag it puts UnpackVertColorForWindBending (include ModificatorVT) in place of the vertex colour, or in own outputs before a tessellation shader"},
   "object_values": {
     "bedrock_color": {
       "leaves": ["in.var.BEDROCK_COLOR.x", "in.var.BEDROCK_COLOR.y", "in.var.BEDROCK_COLOR.z"],

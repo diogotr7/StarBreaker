@@ -183,8 +183,8 @@ use super::values::ParamDefaults;
 /// stage, `still_textures` of the table, WOR-4424; 49: the last probe also
 /// takes a vertex shader before a domain shader, WOR-4771; 50: a value of the
 /// object found by the texture of the vertex shader, the default block of an
-/// `Organic` layer entry with no file, and a UV scale whose parameter is off,
-/// WOR-4759) gets a new number, so that
+/// `Organic` layer entry with no file, a UV scale whose parameter is off, and
+/// the values in the bits of a vertex colour, WOR-4759) gets a new number, so that
 /// old index entries are not used again.
 pub(crate) const SELECT_VERSION: u32 = 50;
 

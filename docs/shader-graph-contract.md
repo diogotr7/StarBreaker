@@ -16,7 +16,7 @@ This document is the format. Version: **14**.
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Writer of the Blender nodes | `crates/starbreaker-nodes` |
-| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v14` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v15` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -38,9 +38,10 @@ Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
 [Pixel derivatives](#pixel-derivatives)). Version 13 adds the operation
 `sample_level` (see [Operations](#operations)). Version 14 adds the input
 class `object_value` and its field `default` (see [Values of the
-object](#values-of-the-object)). A
-reader of version 14 refuses an earlier version (`unknown_version`). So an
-export made with version 13 or earlier needs
+object](#values-of-the-object)). Version 15 adds the mesh attributes
+`unpacked_color` and `unpacked_color_alpha`. A
+reader of version 15 refuses an earlier version (`unknown_version`). So an
+export made with version 14 or earlier needs
 a new export:
 until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -134,6 +135,7 @@ makes it from Blender's data.
 | `uv_step_x`, `uv_step_y` | vector | The change of `uv` along `position_step_x` and `position_step_y`: `(du, dv, 0)`, V down. Since version 10. |
 | `uv2_step_x`, `uv2_step_y` | vector | The same for `uv2`. Since version 10. |
 | `uv_pixel_x`, `uv_pixel_y` | vector | The change of `uv` from one pixel of the render to the next along the screen x and y axis: the exact screen derivatives `ddx(uv)`, `ddy(uv)`, `(du, dv, 0)`, V down (see [Pixel derivatives](#pixel-derivatives)). Since version 12. |
+| `unpacked_color`, `unpacked_color_alpha` | vector, float | The values that a plant packs in the bits of its vertex colour: the height of blend layer 1, of blend layer 2 and the ambient occlusion; and the displacement mask. The vertex shader unpacks them at each vertex, so they are attributes of the mesh (`docs/decomposed-export-contract.md`, "Unpacked vertex colour"). Since version 15. |
 
 #### Mesh steps
 
@@ -2278,7 +2280,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 14
+## Not in version 15
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.
