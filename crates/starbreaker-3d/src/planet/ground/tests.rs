@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::processor::{Blocks, Footing, Mask};
+use super::textures::Overlay;
 use super::*;
 use crate::planet::tests::{SURFACE, ale, archive, body_json, zip};
 use starbreaker_chunks::known_types::crch;
@@ -28,7 +29,7 @@ fn blocks(humidity: u8, temperature: u8) -> Blocks {
 fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) -> (u8, u8)) -> Ground {
     let color = |red: f32| Map::table([(1, vec![[red, 0.0, 0.0, red / 4.0]])]);
     Ground {
-        mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d, shader_longitude: false },
+        mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d },
         height_scale: 0.0,
         negative_offset: 0.0,
         tile_height_scale: 1.0 / TILE_HEIGHT_RANGE,
@@ -40,9 +41,17 @@ fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) ->
         tiles,
         near_colors: color(1.0),
         bedrock_colors: color(2.0),
+        middle_colors: color(0.0),
+        textures: GroundTextures::new(vec![0], vec![plain_texture()], plain_texture()),
+        breakup: Breakup::new([1; 2], &[255]).unwrap(),
         footing_climate: blocks(128, 128),
         ice: None,
     }
+}
+
+/// A texture that changes no colour.
+fn plain_texture() -> Overlay {
+    Overlay::of(&[[crate::pipeline::palette::srgb_to_linear(0.5); 3]])
 }
 
 /// Flat ground: red 1 and gloss 0.25 for the soil, 2 and 0.5 for the bedrock.
@@ -55,7 +64,7 @@ fn direction(u: f64, v: f64) -> DVec3 {
     let (mut low, mut high) = (-1.0, 1.0);
     for _ in 0..60 {
         let sine = (low + high) / 2.0;
-        let at = Mapping { radius: 1.0, cells: [1; 2], tiles: 1.0, offsets_in_2d: false, shader_longitude: false }.spot(DVec3::new(0.0, 0.0, sine)).global[1];
+        let at = Mapping { radius: 1.0, cells: [1; 2], tiles: 1.0, offsets_in_2d: false }.spot(DVec3::new(0.0, 0.0, sine)).global[1];
         if at > v { low = sine } else { high = sine }
     }
     let longitude = (u - 0.5) * std::f64::consts::TAU + std::f64::consts::PI;
@@ -127,7 +136,7 @@ fn the_climate_map_is_read_half_a_cell_further() {
     ground.climate = Map::repeating([CELLS as u32; 2], (0..CELLS * CELLS).map(|cell| [if cell % CELLS == 4 { 0.75 } else { 0.0 }, 0.5]).collect(), 0.5).unwrap();
     // Red is the humidity, from a table of 2 x 2 texels.
     ground.near_colors = Map::table([(2, [0.25, 0.75, 0.25, 0.75].map(|red| [red, 0.0, 0.0, 0.0]).to_vec())]);
-    let red = |x: f64| ground.color_at(direction(x / CELLS as f64, 0.5), 0.0)[0];
+    let red = |x: f64| ground.color_at(direction(x / CELLS as f64, 0.5), 0.0).far[0];
     assert!((red(4.0) - 0.75).abs() < 1e-5 && (red(4.5) - 0.375).abs() < 1e-5 && (red(5.0) - 0.25).abs() < 1e-5, "{} {}", red(4.0), red(4.5));
 }
 
@@ -137,7 +146,7 @@ fn steep_ground_has_the_colour_of_bedrock_unless_it_is_dry() {
         let mut tile = tile(1, |_, _| 0.0);
         tile.climate = Map::repeating([1; 2], vec![[humidity, 0.5]], 0.5).unwrap();
         tile.normal = Map::repeating([1; 2], vec![normal], 0.5).unwrap();
-        ground(true, vec![tile], |_, _| (0, 0)).color_at(direction(0.3, v), 0.0)[0]
+        ground(true, vec![tile], |_, _| (0, 0)).color_at(direction(0.3, v), 0.0).far[0]
     };
     // A normal 0.7 to the side is 0.714 up: 0.286 of slope. 0.5 to the side is 0.134.
     for v in [0.5, 0.1] {
@@ -296,10 +305,33 @@ fn a_wide_step_keeps_its_share_of_bedrock() {
     let up = direction(0.31, 0.49);
     // Four texels: one tile of the equator mapping.
     let step = std::f64::consts::PI * 1000.0 / 4.0;
-    assert_eq!(ground.color_at(up, step)[0], 1.0, "the colour of the mean slope is that of flat ground");
-    let red = ground.mean_color(up, step)[0];
+    assert_eq!(ground.color_at(up, step).far[0], 1.0, "the colour of the mean slope is that of flat ground");
+    let red = ground.mean_color(up, step).far[0];
     assert!((1.2..1.8).contains(&red), "{red}");
     assert_eq!(ground.mean_color(up, 0.0), ground.color_at(up, 0.0));
+}
+
+/// Soil has the middle table from some distance on and its texture close by. Bedrock has no middle table, and another texture.
+#[test]
+fn the_colour_depends_on_the_distance() {
+    let mut ground = plain_ground();
+    ground.near_colors = Map::table([(1, vec![[0.2, 0.2, 0.2, 0.0]])]);
+    ground.middle_colors = Map::table([(1, vec![[0.4, 0.2, 0.0, 0.1]])]);
+    ground.bedrock_colors = Map::table([(1, vec![[0.3, 0.3, 0.3, 0.0]])]);
+    // Under the grey in the middle an overlay is a factor: 0.107 of 0.214 makes half of the light.
+    let half = Overlay::of(&[[crate::pipeline::palette::srgb_to_linear(0.5) / 2.0; 3]]);
+    ground.textures = GroundTextures::new(vec![0], vec![half], plain_texture());
+    let same = |found: [f32; 3], wanted: [f32; 3]| assert!(found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-5), "{found:?} is not {wanted:?}");
+    // The noise is 1 everywhere, so the share is 4 times the cover.
+    let colors = ground.color_at(direction(0.3, 0.5), 0.0);
+    same(colors.far, [0.28, 0.2, 0.12]);
+    same(colors.middle, [0.14, 0.1, 0.06]);
+    same(colors.close, [0.1; 3]);
+    ground.bedrock_slope = -1.0;
+    let colors = ground.color_at(direction(0.3, 0.5), 0.0);
+    for color in [colors.close, colors.middle, colors.far] {
+        same(color, [0.3; 3]);
+    }
 }
 
 /// An object stands on the same ground, in steps of 32-bit numbers: 1/32 m on a body of 295 km.

@@ -65,6 +65,8 @@ pub(super) struct Data {
     pub splat_size: [u32; 2],
     #[serde(rename = "objectPresetLUT")]
     pub object_presets: Vec<Vec<u8>>,
+    #[serde(rename = "groundTexIDLUT")]
+    pub ground_textures: Vec<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +91,14 @@ pub(super) struct Layers {
     pub humidity_influence: f32,
     #[serde(rename = "localTemperatureInfluence")]
     pub temperature_influence: f32,
+    #[serde(rename = "groundLayers")]
+    pub ground: Vec<GroundLayer>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct GroundLayer {
+    #[serde(rename = "textureName")]
+    pub texture: String,
 }
 
 #[derive(Deserialize)]
@@ -129,14 +139,22 @@ pub(super) struct Atmosphere {
     pub shading: Shading,
     #[serde(rename = "NightSky")]
     pub night_sky: NightSky,
+    #[serde(rename = "Radiometry")]
+    pub radiometry: Radiometry,
     #[serde(rename = "UnifiedRaymarching")]
     pub raymarching: Raymarching,
 }
 
 #[derive(Deserialize)]
+pub(super) struct Radiometry {
+    #[serde(rename = "UseSolarIrradiance")]
+    pub solar_irradiance: bool,
+}
+
+#[derive(Deserialize)]
 pub(super) struct Raymarching {
     #[serde(rename = "UseNewMultiscatterLut")]
-    pub clouds_in_air: bool,
+    pub new_multiscatter: bool,
 }
 
 #[derive(Deserialize)]

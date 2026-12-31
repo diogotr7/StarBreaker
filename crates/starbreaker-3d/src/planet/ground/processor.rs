@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn a_direction_has_the_place_of_the_shader_in_32_bits() {
-        let mapping = Mapping { radius: 1e6, cells: [1024, 1024], tiles: 512.0, offsets_in_2d: true, shader_longitude: false };
+        let mapping = Mapping { radius: 1e6, cells: [1024, 1024], tiles: 512.0, offsets_in_2d: true };
         for up in [[0.9, 0.05, 0.02], [-0.5, 0.8, 0.1], [0.3, -0.9, -0.2], [-0.2, -0.1, 0.9], [0.7, 0.2, -0.6]].map(|up| DVec3::from(up).normalize()) {
             let (spot, place) = (mapping.spot(up), mapping.processor_place(up));
             let near = |found: [f32; 2], wanted: [f64; 2], most: f64| found.iter().zip(wanted).all(|(found, wanted)| (f64::from(*found) - wanted).abs() < most);

@@ -11,13 +11,20 @@ const PHASES: CloudPhases = CloudPhases {
     forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7, air_octaves: true, forward_through: [0.7, 0.8, 0.9],
 };
 
-fn tree(phases: CloudPhases, tint: Option<&str>) -> NodeTree {
+fn shell(phases: CloudPhases, tint: Option<&str>) -> CloudShell<'_> {
     let air = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: 102.0, top: 1.1, mie_g: 0.5, sun: [2.0, 3.0, 4.0] };
-    let shell = CloudShell {
-        layer: "//layer.exr", tint, air, radius: 101.0, thickness: 0.01, scatter: [0.9, 0.8, 0.7], extinction: [1.0, 0.9, 0.8], light_tint: [1.0, 0.5, 0.9], phases,
-        sun_shell: AIR.shell, sun_axes: AIR.sun_axes,
-    };
-    Library::default().cloud_tree(&mut PtrAlloc::new(0x1000), &shell)
+    CloudShell {
+        layer: "//layer.exr", tint, air, radius: 101.0, thickness: 0.01, scatter: [0.9, 0.8, 0.7], extinction: [1.0, 0.9, 0.8], light_tint: [1.0, 0.5, 0.9],
+        sun_color: [1.0; 3], phases, sun_shell: AIR.shell, sun_axes: AIR.sun_axes,
+    }
+}
+
+fn tree(phases: CloudPhases, tint: Option<&str>) -> NodeTree {
+    tree_of(&shell(phases, tint))
+}
+
+fn tree_of(shell: &CloudShell) -> NodeTree {
+    Library::default().cloud_tree(&mut PtrAlloc::new(0x1000), shell)
 }
 
 /// The colour of the emission with its strength, and that of the transparent node.
@@ -42,13 +49,13 @@ fn the_light_is_that_of_the_rule() {
     ];
     let aside = [0.75f64.sqrt(), 0.0, 0.5];
     for (sun, phases, light) in [
-        ([0.0, 0.0, 1.0], PHASES, [0.223_553_648, 0.121_491_481, 0.198_280_819]),
-        (aside, PHASES, [0.136_535_493, 0.076_765_607, 0.128_885_804]),
+        ([0.0, 0.0, 1.0], PHASES, [0.220_408_029, 0.119_838_938, 0.195_556_374]),
+        (aside, PHASES, [0.132_954_828, 0.074_857_721, 0.125_826_014]),
         // All octaves have the same depth, as on microTech.
-        (aside, CloudPhases { attenuation: 1.0, ..PHASES }, [0.108_497_920, 0.059_968_075, 0.099_340_148]),
-        (aside, CloudPhases { air_octaves: false, ..PHASES }, [0.128_039_251, 0.067_372_777, 0.106_169_174]),
+        (aside, CloudPhases { attenuation: 1.0, ..PHASES }, [0.104_473_388, 0.057_923_724, 0.096_251_558]),
+        (aside, CloudPhases { air_octaves: false, ..PHASES }, [0.124_882_674, 0.065_948_103, 0.104_307_765]),
         // Half of the forward part goes into the backward part.
-        (aside, CloudPhases { preferred: 0.25, octaves: 2, ..PHASES }, [0.078_686_658, 0.046_241_544, 0.080_887_239]),
+        (aside, CloudPhases { preferred: 0.25, octaves: 2, ..PHASES }, [0.076_770_589, 0.045_232_384, 0.079_299_175]),
     ] {
         let tree = tree(phases, None);
         let [got, got_through] = seen(&reader(&tree, [0.0, 0.0, 1.0], sun, &pictures));
@@ -60,8 +67,25 @@ fn the_light_is_that_of_the_rule() {
     let tint = Picture::one([0.5, 1.0, 0.0]);
     let pictures = [pictures.as_slice(), &[("Cloud Tint", &tint)]].concat();
     let [got, got_through] = seen(&reader(&tree, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], &pictures));
-    assert_near(got, [0.111_776_824, 0.121_491_481, 0.0]);
+    assert_near(got, [0.110_204_015, 0.119_838_938, 0.0]);
     assert_near(got_through, THROUGH);
+}
+
+/// The colour of the sun is a factor on the octaves, not in their powers of what the air lets through, and the even light has it already.
+#[test]
+fn the_colour_of_the_sun_is_on_the_sunlight_only() {
+    let sun_color = [0.5, 1.25, 1.5];
+    let [white, colored] = [[1.0; 3], sun_color].map(|sun_color| tree_of(&CloudShell { sun_color, ..shell(PHASES, None) }));
+    let [layer, none, through, sunlight, even] = [[2.0, 0.3, 0.5], [0.0; 3], [1.0, 0.8, 0.6], [0.9, 0.8, 0.7], [0.05, 0.06, 0.07]].map(Picture::one);
+    let light = |tree: &NodeTree, sunlight: &Picture, even: &Picture| {
+        let pictures = [
+            ("Cloud Layer", &layer), ("Air Rayleigh", &none), ("Air Mie", &none), ("Air Through", &through), ("Sun On Clouds", sunlight), ("Even Light On Clouds", even),
+        ];
+        seen(&reader(tree, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], &pictures))[0]
+    };
+    let [direct, scattered] = [light(&white, &sunlight, &none), light(&white, &none, &even)];
+    assert!(direct.iter().chain(&scattered).all(|light| *light > 0.0));
+    assert_near(light(&colored, &sunlight, &even), std::array::from_fn(|channel| direct[channel] * sun_color[channel] + scattered[channel]));
 }
 
 /// Where there is no cloud the shell shows nothing; the clouds hide the air behind them and keep that in front.
@@ -87,25 +111,25 @@ fn the_air_in_front_belongs_to_the_clouds() {
 #[test]
 fn each_side_has_its_own_place_on_the_map() {
     let tree = tree(PHASES, None);
-    let layer = Picture::one([0.5, 0.0, 1.0]);
+    // A ray to the sun has the largest extinction for each colour, and no absorption at the edge.
+    let layer = Picture::one([0.5, 0.3, 1.0]);
     let pictures = [("Cloud Layer", &layer)];
     // A line along -Y that passes the centre at 60.6 on the +X side, 0.6 radii of the clouds.
     let across = 60.6;
     let half = (SHELL * SHELL - across * across).sqrt();
-    let through = |cloud: bool| [1.0, 0.9, 0.8].map(|extinction: f64| {
-        let way = 2.01 / ((0.64f64 + 0.0201).sqrt() + 0.8);
-        if cloud { (-0.5 * extinction * way).exp() } else { 1.0 }
-    });
-    for (y, is_back, is_shadow_ray, u, shows) in [
+    let way = 2.01 / ((0.64f64 + 0.0201).sqrt() + 0.8);
+    let to_viewer = [1.0, 0.9, 0.8].map(|extinction: f64| (-(0.5 * extinction + 0.3) * way).exp());
+    let to_sun = [(-0.5 * way).exp(); 3];
+    for (y, is_back, is_shadow_ray, u, through) in [
         // `u` is 0.5 + atan2(-y, -x) / 2 pi: the near place is at y = 0.8, the far one at -0.8.
-        (half, false, false, 0.5 - 126.869_898 / 360.0, true),
-        (-half, true, false, 0.5 + 126.869_898 / 360.0, false),
-        (-half, true, true, 0.5 + 126.869_898 / 360.0, true),
+        (half, false, false, 0.5 - 126.869_898 / 360.0, to_viewer),
+        (-half, true, false, 0.5 + 126.869_898 / 360.0, [1.0; 3]),
+        (-half, true, true, 0.5 + 126.869_898 / 360.0, to_sun),
     ] {
         let reader = Reader { incoming: [0.0, 1.0, 0.0], is_back, is_shadow_ray, ..reader(&tree, [across / SHELL, y / SHELL, 0.0], [0.0, 0.0, 1.0], &pictures) };
         let [got_u, got_v, _] = reader.input(reader.node("Cloud Layer"), 0);
         assert_near([got_u, got_v], [u, 0.5]);
-        assert_near(reader.output((reader.node("Seen Through Clouds"), 0)), through(shows));
+        assert_near(reader.output((reader.node("Seen Through Clouds"), 0)), through);
     }
     // A line that passes the clouds, on both sides of the shell.
     for (y, is_back) in [(1.0, false), (-1.0, true)] {

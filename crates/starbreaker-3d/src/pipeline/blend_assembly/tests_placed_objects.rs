@@ -1,17 +1,20 @@
 //! Tests of `placed_objects.rs`. The last two write scenes with models of the game: one for
 //! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender, and one with the objects of captured places.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use glam::{DQuat, DVec3, EulerRot, Quat};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, Block, BlendFile};
-use starbreaker_nodes::StarSurface;
+use starbreaker_nodes::{AirInside, AirPart, StarSurface};
 
+use super::package_files::PackageFiles;
 use super::placed_objects::PlacedScene;
+use super::tests_scene_materials::{instance, package_files, record, slot, write_scene_of, GRAPH};
 use super::*;
-use crate::pipeline::{export_models, ExportKind, ModelLibrary};
-use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, PlacedObject, PlacedObjects, SoilLook, find_planet};
+use crate::pipeline::{export_models, ExportKind, ModelLibrary, ObjectAir};
+use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook, find_planet};
 
 /// A small star: the scene that needs no image but the sky.
 fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> PlanetScene<'a> {
@@ -28,7 +31,7 @@ fn model(geometry: &str) -> ObjectModel {
 }
 
 fn object(kind: ObjectKind, model: u32, x: f64) -> PlacedObject {
-    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE, number: 7 }
+    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, values: ObjectValues::V4 { climate: CLIMATE, number: 7, season: Season::SINGLE } }
 }
 
 const CLIMATE: [u16; 2] = [1000, 2000];
@@ -96,11 +99,56 @@ fn a_list_that_does_not_fit_the_models_is_an_error() {
     assert!(refused(&["oak.cgf", "fern.cgf"], 0).contains("1 models"));
 }
 
+/// The numbers of each attribute of the points of an object.
+fn values_of(file: &BlendFile, object: &str) -> HashMap<String, Vec<f32>> {
+    let points = file.ids(b"OB").find(|found| found.id_name() == object).unwrap();
+    let mesh = file.block(ptr_at(points.data, layout("Object").offset("data"))).unwrap();
+    let heads = file.block(ptr_at(mesh.data, layout("Mesh").offset("attribute_storage.dna_attributes"))).unwrap();
+    let data = |ptr: u64| file.block(ptr).unwrap().data;
+    heads.data.chunks(layout("Attribute").size).map(|head| {
+        let (name, array) = (data(ptr_at(head, 0)), data(ptr_at(head, 16)));
+        let numbers = data(ptr_at(array, 0));
+        (cstr(name, 0, name.len()).to_owned(), (0..numbers.len() / 4).map(|index| f32_at(numbers, 4 * index)).collect())
+    }).collect()
+}
+
+fn assert_near(values: &HashMap<String, Vec<f32>>, name: &str, wanted: &[f32]) {
+    let found = &values[name];
+    assert!(found.len() == wanted.len() && found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-3), "{name}: {found:?}");
+}
+
+/// The materials of the models have the haze of their planet, and nothing else of the file changes.
+#[test]
+fn the_models_of_a_planet_are_behind_its_air() {
+    let files = package_files(GRAPH, vec![record("bark", 1), record("leaf", 2)]);
+    let write = |air: Option<&ObjectAir>| write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot("bark", 1), slot("leaf", 2)])]);
+    let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air })));
+    assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air })), "the file is the same each time");
+
+    let [plain, hazy] = [&plain, &hazy].map(|bytes| BlendFile::parse(bytes).unwrap());
+    let names = |file: &BlendFile, code: &[u8; 2]| file.ids(code).map(|block| block.id_name().to_owned()).collect::<Vec<_>>();
+    let images = |file: &BlendFile| file.ids(b"IM").filter(|image| cstr(image.data, layout("Image").offset("name"), 1024) == "//../../Data/x/inside.exr").count();
+    assert_eq!([images(&plain), images(&hazy)], [0, 1]);
+    let mut groups = names(&hazy, b"NT");
+    groups.retain(|name| !names(&plain, b"NT").contains(name));
+    groups.sort();
+    assert_eq!(groups, ["SB Air In Front", "SB Air In Front Of Object", "SB Air Step"]);
+    assert_eq!([names(&plain, b"MA"), names(&plain, b"OB")], [names(&hazy, b"MA"), names(&hazy, b"OB")]);
+    // Cycles does not take a leaf with haze for a lamp.
+    let sampling = |file: &BlendFile| {
+        let name = layout("IDProperty").offset("name");
+        file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_IDPROPERTY && block.data[name..].starts_with(b"emission_sampling\0")).count()
+    };
+    assert_eq!(sampling(&hazy), 2);
+}
+
 /// Each point has the values that the materials read, by name. Two models with the same objects link them one time.
 #[test]
 fn a_point_has_what_its_material_takes_from_the_ground() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()], vec!["stone".into()]] };
-    let bare = PlacedObject { climate: [3, 4], number: 255, ..object(ObjectKind::Rock, 1, 0.0) };
+    let bare = PlacedObject { values: ObjectValues::V4 { climate: [3, 4], number: 255, season: Season::GROUND_COVER }, ..object(ObjectKind::Rock, 1, 0.0) };
     let mut placed = PlacedObjects {
         models: vec![model("stone.cgf"); 2], objects: vec![object(ObjectKind::Rock, 0, 0.0), bare],
         soils: [(CLIMATE, SNOW), ([3, 4], SoilLook { ground: [1.0; 4], cover: None, ..SNOW })].into(),
@@ -112,19 +160,8 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
     let file = BlendFile::parse(&bytes).unwrap();
     assert_eq!(file.blocks().filter(|block| block.code == *b"ID\0\0").count(), 1);
 
-    let points = file.ids(b"OB").find(|object| object.id_name() == "ball Rocks").unwrap();
-    let mesh = file.block(ptr_at(points.data, layout("Object").offset("data"))).unwrap();
-    let heads = file.block(ptr_at(mesh.data, layout("Mesh").offset("attribute_storage.dna_attributes"))).unwrap();
-    let data = |ptr: u64| file.block(ptr).unwrap().data;
-    let values: std::collections::HashMap<&str, Vec<f32>> = heads.data.chunks(layout("Attribute").size).map(|head| {
-        let (name, array) = (data(ptr_at(head, 0)), data(ptr_at(head, 16)));
-        let numbers = data(ptr_at(array, 0));
-        (cstr(name, 0, name.len()), (0..numbers.len() / 4).map(|index| f32_at(numbers, 4 * index)).collect())
-    }).collect();
-    let near = |name: &str, wanted: &[f32]| {
-        let found = &values[name];
-        assert!(found.len() == wanted.len() && found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-3), "{name}: {found:?}");
-    };
+    let values = values_of(&file, "ball Rocks");
+    let near = |name: &str, wanted: &[f32]| assert_near(&values, name, wanted);
     near("starbreaker_ground_color", &[0.5, 0.25, 0.0, 1.0, 1.0, 1.0]);
     near("starbreaker_ground_color_srgb", &[0.7354, 0.5371, 0.0, 1.0, 1.0, 1.0]);
     near("starbreaker_ground_gloss", &[0.1, 1.0]);
@@ -136,9 +173,31 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
         near(&format!("starbreaker_cover_{name}"), &[value, 0.0]);
     }
     near("starbreaker_object_number", &[7.0, 255.0]);
+    near("starbreaker_season_offset", &[0.498, 0.498]);
+    near("starbreaker_health", &[0.0, 1.0]);
 
     placed.soils.remove(&[3, 4]);
     assert!(write(&placed).unwrap_err().to_string().contains("[3, 4]"));
+}
+
+/// An object of a body of planet tech V5 has other values, and none of those of the older one.
+#[test]
+fn a_point_on_a_v5_body_has_its_health_season_and_ground() {
+    let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()]] };
+    let of = |x: f64, health| PlacedObject { values: ObjectValues::V5 { health, season: -0.3, ground_height: 1700.5 }, ..object(ObjectKind::Rock, 0, x) };
+    let mut placed = PlacedObjects { models: vec![model("stone.cgf")], objects: vec![of(0.0, None), of(1.0, Some(0.8))], soils: HashMap::new() };
+    let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, origin: DVec3::Z * 5000.0, place: Place::default() })).write();
+    let bytes = write(&placed).unwrap();
+    let values = values_of(&BlendFile::parse(&bytes).unwrap(), "ball Rocks");
+    assert_near(&values, "starbreaker_health", &[0.0, 0.8]);
+    assert_near(&values, "starbreaker_place_season", &[-0.3, -0.3]);
+    assert_near(&values, "starbreaker_ground_height", &[1700.5, 1700.5]);
+    assert_near(&values, "starbreaker_up_direction", &[0.0, 0.0, 1.0, 0.0002, 0.0, 1.0]);
+    assert!(!values.contains_key("starbreaker_object_number") && !values.contains_key("starbreaker_ground_color"), "{:?}", values.keys());
+
+    placed.objects.push(object(ObjectKind::Tree, 0, 2.0));
+    placed.soils = [(CLIMATE, SNOW)].into();
+    assert!(write(&placed).unwrap_err().to_string().contains("two planet techs"));
 }
 
 /// The scenes: the name, the number of objects, and metres between two of them.
@@ -168,8 +227,11 @@ fn spiral(count: u32, distance: f64) -> Vec<PlacedObject> {
             position: DVec3::new(from_axis * cos, from_axis * sin, (RADIUS * RADIUS - from_axis * from_axis).sqrt()),
             rotation: Quat::from_euler(EulerRot::ZYX, index as f32 * 0.7, 0.1 * (index as f32 * 0.3).sin(), 0.1 * (index as f32 * 0.9).cos()),
             size: 0.75 + 0.5 * (index % 101) as f32 / 100.0,
-            climate: CLIMATE,
-            number: (index % 255 + 1) as u8,
+            values: ObjectValues::V4 {
+                climate: CLIMATE,
+                number: (index % 255 + 1) as u8,
+                season: if MODELS[model].0 == ObjectKind::Plant { Season::GROUND_COVER } else { Season::SINGLE },
+            },
         }
     }).collect()
 }
@@ -265,7 +327,7 @@ fn write_the_objects_of_captured_places() {
                 models.push(model.clone());
                 models.len() - 1
             }) as u32;
-            println!("{name}: {} {:?} at {:.1} m, climate {:?}", model.geometry, model.cover, object.position.distance(origin), object.climate);
+            println!("{name}: {} {:?} at {:.1} m, climate {:?}", model.geometry, model.cover, object.position.distance(origin), object.climate());
         }
         placed.models = models;
         let library = write_models(&folder, &p4k, &format!("{name} models"), &placed.models, ExportOptions { texture_mip: 0, ..ExportOptions::default() });

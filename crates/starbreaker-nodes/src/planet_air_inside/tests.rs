@@ -8,9 +8,9 @@ use super::*;
 use crate::planet::tests::{assert_near, Picture, Reader, AIR};
 use crate::{AirShell, Ground, PlanetSurface};
 
-const RADIUS: f64 = 1000.0;
+pub(crate) const RADIUS: f64 = 1000.0;
 /// The numbers of microTech, with an absorbing layer.
-const AIR_INSIDE: AirInside = AirInside {
+pub(crate) const AIR_INSIDE: AirInside = AirInside {
     light: "//inside.exr", ground_radius: RADIUS, top: 1.032,
     rayleigh: AirPart { scale: 0.0035, scatter: [36.9, 85.9, 210.5], extinction: [36.9, 85.9, 210.5] },
     mie: AirPart { scale: 0.001, scatter: [25.4; 3], extinction: [28.3; 3] },
@@ -28,7 +28,7 @@ fn light_at(band: LightInside, radius: f64, sun_height: f64) -> [f64; 3] {
     }
 }
 
-fn picture() -> Picture {
+pub(crate) fn picture() -> Picture {
     let layout = AirInsideLayout::new(AIR_INSIDE.top);
     let [columns, lines] = AirInsideLayout::SIZE;
     let texel = |index: usize| {
@@ -47,7 +47,7 @@ fn along(from: [f64; 3], way: [f64; 3], length: f64) -> [f64; 3] {
 }
 
 /// The light and what comes through, from `camera` for `length`, with the sun at +Z. Ground radii.
-fn sum(camera: [f64; 3], sight: [f64; 3], length: f64) -> [[f64; 3]; 2] {
+pub(crate) fn sum(camera: [f64; 3], sight: [f64; 3], length: f64) -> [[f64; 3]; 2] {
     let AirInside { rayleigh, mie, mie_g: g, mie_ramp: [start, distance], sun, .. } = AIR_INSIDE;
     let layer = AIR_INSIDE.layer.unwrap();
     let ramp = ((length - start) / distance).clamp(0.0, 1.0);

@@ -155,6 +155,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             // would strip the records that another package's import needs.
             shader_graphs: true,
             reuse_existing_sidecars: false,
+            object_air: None,
         }
     }
 }

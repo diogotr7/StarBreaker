@@ -12,20 +12,24 @@
 //! frames from 1 km over microTech and Daymar (WOR-4743), not between 22.8 and 30 degrees of latitude, where the two
 //! mappings of the tiles mix.
 //!
+//! The colour also depends on the distance from the camera ([`GroundColors`], `textures`): checked against GPU frames of
+//! microTech at eye height, on sand and on snow (WOR-4847).
 //! A tech v5 body has another rule ([`GroundV5`]). [`BodyGround`] is the ground of either kind.
 //!
 //! What is not in the rule: rivers, the ground that was shaped by hand (`geometryModifiers`) and the holes under
-//! cities and caves (`areas`), and what the game adds nearer than 300 m.
+//! cities and caves (`areas`), the pattern of the ground textures nearer than 300 m, and the far colour table, which the game
+//! mixes in from 1 to 3 km on.
 
 mod area;
 mod body;
-mod guid_files;
+pub(super) mod guid_files;
 mod map;
 mod mapping;
 mod processor;
 mod rings;
 #[cfg(test)]
 pub(super) mod tests;
+mod textures;
 mod tiles;
 mod v5;
 
@@ -38,15 +42,18 @@ use starbreaker_p4k::MappedP4k;
 pub use area::{Area, AreaCost, plan_area};
 pub use body::BodyGround;
 pub use v5::{GroundV5, GroundV5Settings};
+pub(super) use v5::ScatterSite;
 pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
+pub(super) use textures::TEXTURE_FADE;
 
 use self::map::{Map, mix};
 use self::mapping::{Mapping, Spot, TilePlace, equator_axes, pole_axes};
 use self::processor::{Blocks, height_part, ice};
+use self::textures::{Breakup, GroundTextures};
 use self::tiles::{Tile, tile_files};
 use super::images::{colors, height_values, map_values, read_dds};
-use super::{ColorTable, Planet, PlanetTech, planet_error};
+use super::{ColorTable, Planet, PlanetTech, middle_colors, planet_error};
 use crate::Error;
 
 /// Metres from the lowest to the highest value of the height image of a tile (`ecosystem_material_hscale`).
@@ -78,9 +85,26 @@ pub struct GroundSettings {
     pub temperature_influence: f32,
     /// `fBedrockSlopeCutoff`: 1 minus the upward part of the normal where bedrock starts.
     pub bedrock_slope: f32,
+    /// `groundLayers`: the textures of the ground, as the planet data names them.
+    pub textures: Vec<String>,
+    /// `groundTexIDLUT`: a row for each temperature. The low 5 bits are a place in `textures`. Not in a report, for its size.
+    #[serde(skip)]
+    pub texture_table: Vec<Vec<u8>>,
     /// What only a tech v5 body has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub v5: Option<GroundV5Settings>,
+}
+
+/// The mean colour of a piece of ground, linear RGB, at three distances from the camera. Between them the game mixes: `close` goes
+/// over to `middle` where the middle colour table comes in, and both go over to `far` where the ground texture goes away.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GroundColors {
+    /// The near colour table under the ground texture.
+    pub close: [f32; 3],
+    /// The near and the middle table under the ground texture.
+    pub middle: [f32; 3],
+    /// The near and the middle table.
+    pub far: [f32; 3],
 }
 
 /// The ground of a tech v4 body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.
@@ -102,6 +126,10 @@ pub struct Ground {
     /// Linear RGB and gloss.
     near_colors: Map<4>,
     bedrock_colors: Map<4>,
+    /// Linear RGB and how much of the ground it covers.
+    middle_colors: Map<4>,
+    textures: GroundTextures,
+    breakup: Breakup,
     /// The climate map again, as the processor reads it.
     footing_climate: Blocks,
     /// The height of the sea level over the radius, where the sea is ice.
@@ -130,7 +158,7 @@ fn check(planet: &Planet) -> Result<(), Error> {
 pub(super) fn check_v4(planet: &Planet) -> Result<(), Error> {
     match planet.tech {
         PlanetTech::V4 => Ok(()),
-        PlanetTech::V5 => Err(planet_error(&planet.container, "its ground is of planet tech v5, and the objects on it are not supported yet")),
+        PlanetTech::V5 => Err(planet_error(&planet.container, "its ground and its objects are of planet tech v5, which has other rules")),
     }
 }
 
@@ -150,7 +178,7 @@ impl Mapping {
         if cells[0] == 0 || !(tiles.is_finite() && tiles > 0.0) {
             return Err(planet_error(&planet.container, format!("globalSplatXY is {cells:?} and fFractalScale is {}", ground.fractal_scale)));
         }
-        Ok(Self { radius: planet.radius.into(), cells, tiles, offsets_in_2d: ground.offsets_in_2d, shader_longitude: ground.v5.is_some() })
+        Ok(Self { radius: planet.radius.into(), cells, tiles, offsets_in_2d: ground.offsets_in_2d })
     }
 }
 
@@ -179,6 +207,9 @@ impl Ground {
             tiles,
             near_colors: color_map(&planet.near_colors),
             bedrock_colors: color_map(&planet.bedrock_colors),
+            middle_colors: color_map(&middle_colors(p4k, planet)?),
+            textures: GroundTextures::load(p4k, planet)?,
+            breakup: Breakup::load(p4k)?,
             footing_climate: Blocks::load(p4k, &surface.climate_map)?,
             ice: ice(planet),
         })
@@ -191,8 +222,8 @@ impl Ground {
         self.height_at(DVec3::from(direction).normalize(), step)
     }
 
-    /// The colour of the bare ground, linear RGB. `direction` and `step` are those of [`Self::height`].
-    pub fn color(&self, direction: [f64; 3], step: f64) -> [f32; 3] {
+    /// The colours of the bare ground. `direction` and `step` are those of [`Self::height`].
+    pub fn color(&self, direction: [f64; 3], step: f64) -> GroundColors {
         self.color_at(DVec3::from(direction).normalize(), step)
     }
 
@@ -202,15 +233,19 @@ impl Ground {
     }
 
     /// [`Self::color`] of each point of `area`, in the order of [`Area::direction`].
-    pub fn colors(&self, area: &Area) -> Vec<[f32; 3]> {
+    pub fn colors(&self, area: &Area) -> Vec<GroundColors> {
         area.collect(|up| self.color_at(up, area.step()))
     }
 
-    /// The mean colour of the ground around a point, for points that are `step` metres apart. Steep places are bedrock, and
+    /// The mean colours of the ground around a point, for points that are `step` metres apart. Steep places are bedrock, and
     /// they are gone in the mean of the slope. So a wide step takes the mean of the colours and not the colour of the mean.
-    pub(super) fn mean_color(&self, up: DVec3, step: f64) -> [f32; 3] {
+    pub(super) fn mean_color(&self, up: DVec3, step: f64) -> GroundColors {
         let texels = self.tiles.iter().map(|tile| tile.normal.rows()).max().unwrap_or(1);
-        mean_color(&self.mapping, texels, up, step, |up, step| self.color_at(up, step))
+        let [close, middle, far] = mean_color(&self.mapping, texels, up, step, |up, step| {
+            let GroundColors { close, middle, far } = self.color_at(up, step);
+            [close, middle, far]
+        });
+        GroundColors { close, middle, far }
     }
 
     fn height_at(&self, up: DVec3, step: f64) -> f64 {
@@ -220,7 +255,7 @@ impl Ground {
         (global - self.negative_offset) * self.height_scale + (tile - 0.5) * TILE_HEIGHT_RANGE * self.tile_height_scale
     }
 
-    fn color_at(&self, up: DVec3, step: f64) -> [f32; 3] {
+    fn color_at(&self, up: DVec3, step: f64) -> GroundColors {
         let spot = self.mapping.spot(up);
         // The climate map is read half a cell of the splat map further (WOR-4743).
         let half_cell = |axis: usize| 0.5 / self.mapping.cells[axis] as f64;
@@ -228,9 +263,20 @@ impl Ground {
         let local = self.tile_value(&spot, step, |tile| &tile.climate);
         let climate = std::array::from_fn(|axis| (global[axis] + (local[axis] - 0.5) * self.influence[axis]).clamp(0.0, 1.0));
         let bedrock = is_bedrock(self.slope(up, &spot, step), self.bedrock_slope, local[0]);
-        let table = if bedrock { &self.bedrock_colors } else { &self.near_colors };
-        let [red, green, blue, _] = table.read(climate, TABLE_LEVEL);
-        [red, green, blue].map(|channel| channel as f32)
+        let read = |table: &Map<4>| {
+            let [red, green, blue, rest] = table.read(climate, TABLE_LEVEL);
+            ([red, green, blue], rest)
+        };
+        let (texture, near, far) = if bedrock {
+            let (color, _) = read(&self.bedrock_colors);
+            (self.textures.bedrock(), color, color)
+        } else {
+            let ((near, _), (middle, cover)) = (read(&self.near_colors), read(&self.middle_colors));
+            let share = self.breakup.share(cover, self.breakup.at(&spot.pole, step));
+            (self.textures.soil(climate), near, mix(near, middle, share))
+        };
+        let [close, middle, far] = [texture.over(near), texture.over(far), far].map(|color| color.map(|channel| channel as f32));
+        GroundColors { close, middle, far }
     }
 
     fn global<const N: usize>(&self, map: &Map<N>, uv: [f64; 2], step: f64) -> [f64; N] {
@@ -264,16 +310,16 @@ impl Ground {
     }
 }
 
-/// The mean of the colours around a point: [`Ground::mean_color`]. The tiles have `texels` from side to side.
-fn mean_color(mapping: &Mapping, texels: usize, up: DVec3, step: f64, color_at: impl Fn(DVec3, f64) -> [f32; 3]) -> [f32; 3] {
+/// The means of the `N` colours around a point: [`Ground::mean_color`]. The tiles have `texels` from side to side.
+fn mean_color<const N: usize>(mapping: &Mapping, texels: usize, up: DVec3, step: f64, colors_at: impl Fn(DVec3, f64) -> [[f32; 3]; N]) -> [[f32; 3]; N] {
     let side = (step / mapping.texel(up, texels)).ceil().clamp(1.0, MOST_COLORS);
     let (right, down) = up.any_orthonormal_pair();
     let count = side as usize;
     let beside = |index: usize| ((index as f64 + 0.5) / side - 0.5) * step / mapping.radius;
-    let mut sum = [0.0; 3];
+    let mut sum = [[0.0; 3]; N];
     for place in 0..count * count {
-        let color = color_at((up + right * beside(place % count) + down * beside(place / count)).normalize(), step / side);
-        sum.iter_mut().zip(color).for_each(|(sum, channel)| *sum += channel / (side * side) as f32);
+        let colors = colors_at((up + right * beside(place % count) + down * beside(place / count)).normalize(), step / side);
+        sum.as_flattened_mut().iter_mut().zip(colors.as_flattened()).for_each(|(sum, channel)| *sum += channel / (side * side) as f32);
     }
     sum
 }
@@ -350,7 +396,13 @@ fn bytes_map(p4k: &MappedP4k, path: &str, size: [u32; 2]) -> Result<Vec<u8>, Err
 
 fn one_byte_texels(image: &DdsFile) -> Option<&[u8]> {
     const DXGI_FORMAT_R8_UNORM: u32 = 61;
-    image.dxt10_header.as_ref().filter(|header| header.dxgi_format == DXGI_FORMAT_R8_UNORM)?;
+    // An older file has no format there, but the bits of a texel and those of red.
+    let old = image.header.pixel_format;
+    let one_byte = image.dxt10_header.as_ref()
+        .map_or((old.four_cc, old.rgb_bit_count, old.r_bit_mask) == ([0; 4], 8, 0xff), |header| header.dxgi_format == DXGI_FORMAT_R8_UNORM);
+    if !one_byte {
+        return None;
+    }
     image.mip_data.first().map(Vec::as_slice)
 }
 

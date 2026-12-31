@@ -16,9 +16,6 @@ pub(super) struct Mapping {
     /// Tiles from pole to pole.
     pub tiles: f64,
     pub offsets_in_2d: bool,
-    /// Take the arctangent of the shader for the longitude, and not the exact one. The shaders of all bodies do, but the
-    /// packages of the older bodies are made with the exact one. The two are up to 0.6 m apart on a body of 1000 km.
-    pub shader_longitude: bool,
 }
 
 /// The place of a point.
@@ -43,10 +40,7 @@ impl Mapping {
     /// `up` has the length 1.
     pub(super) fn spot(&self, up: DVec3) -> Spot {
         let [width, height] = self.cells;
-        let mut global = longitude_latitude_uv(up);
-        if self.shader_longitude {
-            global[0] = 0.5 + game_atan2(-up.y, -up.x) / TAU;
-        }
+        let global = longitude_latitude_uv(up);
         // Seen from the pole on the side of the point.
         let above = 1.0 + up.z.abs();
         // With 2D offsets the shader makes the tiles of the pole mapping smaller.
@@ -96,7 +90,7 @@ impl Mapping {
 
 /// The place of a direction in the global maps, 0 to 1. `up` has the length 1.
 pub(in crate::planet) fn longitude_latitude_uv(up: DVec3) -> [f64; 2] {
-    [0.5 + (-up.y).atan2(-up.x) / TAU, 0.5 - game_asin(up.z) / PI]
+    [0.5 + game_atan2(-up.y, -up.x) / TAU, 0.5 - game_asin(up.z) / PI]
 }
 
 /// The directions on the ground in which the two numbers of the equator mapping grow: east and south.
@@ -123,7 +117,7 @@ fn game_asin(sine: f64) -> f64 {
     if sine < 0.0 { -angle } else { angle }
 }
 
-/// The arctangent of the shader. It is off by up to 0.0000006.
+/// The arctangent of the shader. It is off by up to 0.0000006, which is 0.6 m on a body of 1000 km.
 fn game_atan2(y: f64, x: f64) -> f64 {
     let (long, short) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
     // A pole has no longitude. Any will do there: the maps have the same value along their edge.
@@ -156,7 +150,7 @@ mod tests {
     }
 
     fn mapping(offsets_in_2d: bool) -> Mapping {
-        Mapping { radius: 1000.0, cells: [8, 4], tiles: 2.0, offsets_in_2d, shader_longitude: false }
+        Mapping { radius: 1000.0, cells: [8, 4], tiles: 2.0, offsets_in_2d }
     }
 
     /// The two mappings move over the ground as their size and their axes say.
@@ -205,8 +199,8 @@ mod tests {
         let largest = angles.map(|angle| (game_atan2(angle.sin(), angle.cos()) - angle).abs()).fold(0.0, f64::max);
         assert!((5e-7..6e-7).contains(&largest), "{largest}");
         assert!(game_atan2(0.0, 0.0).is_finite());
-        // Only the longitude of a body that asks for it moves.
-        let [exact, shader] = [false, true].map(|shader_longitude| Mapping { shader_longitude, ..mapping(true) }.spot(up(20.0, 65.0)).global);
-        assert!((1e-9..1e-7).contains(&(exact[0] - shader[0]).abs()) && exact[1] == shader[1], "{exact:?} {shader:?}");
+        // The place in the maps has it, and is not the exact one.
+        let (exact, shader) = (0.5 + (65.0 - 180.0) / 360.0, mapping(true).spot(up(20.0, 65.0)).global[0]);
+        assert!((1e-9..1e-7).contains(&(exact - shader).abs()), "{exact} {shader}");
     }
 }

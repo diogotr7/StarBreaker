@@ -4,7 +4,7 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips
 //! when it is absent.
 
-use starbreaker_3d::planet::{Body, BodyKind, ColorTable, Planet, PlanetTech, all_planets, far_colors, find_planet, planet_tree};
+use starbreaker_3d::planet::{Body, BodyKind, ColorTable, Planet, PlanetTech, all_planets, far_colors, find_planet, middle_colors, planet_tree};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
@@ -39,6 +39,14 @@ fn every_body_reads() {
     assert_eq!(ids(&planets, |planet| planet.tech == PlanetTech::V5), ["nyx1"]);
     assert_eq!(ids(&planets, |planet| planet.gas_giant), ["pyro5", "stanton2"]);
     assert_eq!(ids(&planets, |planet| planet.ocean.is_some()).len(), 13);
+    assert_eq!(
+        ids(&planets, |planet| planet.atmosphere.solar_irradiance),
+        ["pyro1", "pyro4", "pyro5", "pyro5d", "pyro5e", "pyro5f", "stanton2", "stanton3"],
+    );
+    assert_eq!(
+        ids(&planets, |planet| planet.atmosphere.new_multiscatter),
+        ["nyx1", "pyro1", "pyro2", "pyro3", "pyro4", "pyro5e", "stanton1", "stanton1b", "stanton3", "stanton4"],
+    );
     // The ground that you see is over the ground of the air, or as good as at it.
     assert_eq!(ids(&planets, |planet| planet.ocean_offset > 0.0), ["pyro5d"]);
     assert!(planets.iter().all(|planet| planet.ocean_offset <= 0.25));
@@ -80,15 +88,19 @@ fn the_far_colors_are_those_of_the_game() {
     let mut changed = Vec::new();
     for planet in all_planets(&p4k).into_iter().map(|entry| entry.planet.unwrap()) {
         let far = far_colors(&p4k, &planet).unwrap();
+        let middle = middle_colors(&p4k, &planet).unwrap();
         // The CRC-32 of each mip of the table in a GPU frame of the game (WOR-4645), all four channels.
         match planet.id.as_str() {
             "stanton4" => {
                 // Snow: 248, 254, 254 in the near table.
                 assert_eq!(far.mips[0].texels[10 * 128 + 39], [175, 175, 175, 165]);
                 assert_eq!(checksums(&far), [0x5dac_2e42, 0x4ca9_d644, 0xbcb3_f500, 0x3a97_912b, 0x02dd_5e99, 0x3193_3ca2, 0x791e_17a0]);
+                // The frame of WOR-4743.
+                assert_eq!(checksums(&middle), [0xe7d6_3c52, 0x8f7a_5783, 0x86dd_b3aa, 0xb81c_505d, 0x3af3_1f60, 0x61bd_a4bc, 0x49aa_ebd4]);
             }
             "stanton2b" => {
                 assert_eq!(checksums(&far), [0xcc83_d3ab, 0x866e_3c44, 0xba9a_0ccc, 0xa257_fdd4, 0x61a7_fbf8, 0xd559_bc99, 0xc689_c1c2]);
+                assert_eq!(checksums(&middle), checksums(&far));
             }
             _ => {}
         }

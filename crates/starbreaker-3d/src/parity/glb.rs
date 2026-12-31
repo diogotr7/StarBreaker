@@ -4,7 +4,7 @@
 //! name; weights split per morph target; material parameters from the
 //! animation's extras).
 
-use super::{Channel, ClipSummary, MeshSummary, Summary, insert_unique, normalize_name, position_hash};
+use super::{Channel, ClipSummary, MeshSummary, Summary, insert_unique, normalize_name};
 
 fn json_chunk(glb: &[u8]) -> Result<serde_json::Value, String> {
     if glb.len() < 20 || &glb[..4] != b"glTF" {
@@ -52,7 +52,10 @@ pub fn from_glb(glb: &[u8]) -> Result<Summary, String> {
             let reader = prim.reader(buffer);
             m.triangles += reader.read_indices().map_or(0, |i| i.into_u32().count() / 3);
             m.normals |= prim.get(&gltf::Semantic::Normals).is_some();
-            m.colors |= prim.get(&gltf::Semantic::Colors(0)).is_some();
+            // `_COLOR_0`: a vertex colour that is not paint (`gltf/vertex_color.rs`).
+            m.colors |= prim.attributes().any(|(semantic, _)| {
+                semantic == gltf::Semantic::Colors(0) || semantic == gltf::Semantic::Extras("COLOR_0".into())
+            });
             m.uv_sets = m.uv_sets.max((0..4).filter(|&k| prim.get(&gltf::Semantic::TexCoords(k)).is_some()).count());
             if let Some(material) = prim.material().index() {
                 materials.insert(material);
@@ -78,7 +81,7 @@ pub fn from_glb(glb: &[u8]) -> Result<Summary, String> {
             }
         }
         m.vertices = positions.len();
-        m.positions = position_hash(positions.into_iter());
+        m.positions = positions;
         m.material_slots = materials.len();
         let mut morphs: Vec<String> = json["meshes"][mesh.index()]["extras"]["targetNames"]
             .as_array()

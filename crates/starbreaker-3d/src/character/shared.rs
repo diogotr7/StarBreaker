@@ -249,12 +249,14 @@ impl CharacterRig {
         material_mode: crate::pipeline::MaterialMode,
         load_textures: &mut dyn FnMut(Option<&crate::mtl::MtlFile>, Option<&crate::mtl::TintPalette>) -> Option<crate::types::MaterialTextures>,
     ) -> Result<Vec<u8>, CharacterError> {
+        use crate::pipeline::blend_assembly::glb_decal_lift;
         use crate::gltf::{self, ExportOptionsMetadata, GlbInput, GlbLoaders, GlbMetadata, GlbOptions};
         if self.rest.bones.is_empty() {
             return Err(CharacterError::GlbEmit("skeleton has zero bones".into()));
         }
         let mut children = self.part_payloads(&self.name, Covered::Removed, |_| String::new())?;
         for child in &mut children {
+            glb_decal_lift::lift_character_part(&mut child.mesh, &child.materials, child.nmc.as_ref());
             child.nmc = None;
         }
         let input = GlbInput {

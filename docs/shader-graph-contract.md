@@ -197,8 +197,9 @@ then use the default.
 The names now. All but `ground_color_srgb` and `object_number` are from the table
 of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
 `TERRAIN_BLENDING` has `ground_color_srgb` and `ground_gloss`, and with the flag
-`LUT_TINTING` it has `object_number`. The colours are linear, but not
-`ground_color_srgb`.
+`LUT_TINTING` it has `object_number`. `Vegetation` without the flag
+`DISABLE_SEASON` has `object_number`, `season_offset` and `health` (see "The
+season of a plant"). The colours are linear, but not `ground_color_srgb`.
 
 | `name` | Type | Default | Value |
 |---|---|---|---|
@@ -212,7 +213,9 @@ of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
 | `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
 | `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
 | `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
-| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. |
+| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. In a graph of `Vegetation` it moves the season, and the default is 127.5: not moved. |
+| `season_offset` | float | 1.5 | How far a plant is ahead of the season at the camera, as `offset - 0.5` of its parameter `InputSeasonOffsetRange`. The game has 127 / 255 for the plants of microTech: almost not moved. The default is the shader of an object that no planet placed. |
+| `health` | float | 1 | 1: the healthy colours of a plant, 0: those of a dying one, and a mix between them. The game has 1 for the ground cover and 0 for all other objects. |
 
 The table has where each default comes from (`why`). The `cover_*` values are in
 a graph only if the caller names a cover material (`SubMaterial::cover`): see
@@ -717,8 +720,11 @@ record"). It is not a part of the graph file.
 A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
-slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
-decal textures are one-channel masks). A palette that authors no decal (an
+slot names `$TintPaletteDecal`. The graph reads it as `linear`: its red, green
+and blue are the masks of the three decal colours. The image of a one-channel
+file (R8, BC4) has 0 in green and blue, as the game's sampler gives, and has its
+own name (`<name>_red_TEX<mip>.png`): a material slot that names the same file
+gets the grey image. A palette that authors no decal (an
 empty `decal.source_path`) gives an active material a stencil with all
 channels 0, so only the material's own textures draw. An inactive material
 (`activation_state`) with such a palette draws nothing. A decal texture that
@@ -1386,6 +1392,24 @@ has no other writer. `source.translator_version` is `tidy-33` (WOR-4781: contrac
   byte as a float is the wear: that stays the input `Instance Wear`. The
   row is `GradientIndex`, or `TransmittanceGradientIndex` where the SSS mask
   is above 0.5. The hand-made shader has no LUT tint.
+- **The season of a plant.** For a plant of a planet the game draws
+  `Vegetation` with `%_RT_MASSIVE_INSTANCING_ATTR` (`placed_build` of the
+  table). Its vertex shader makes the season and the health of the plant
+  (`GetHealthAndSeason`) from the season at the camera, two parameters of the
+  material and two words of the instance: `matInfo.y` has the offset in bits 8
+  to 16 and the health in bits 16 to 24, and the low half of `matInfo.w` is the
+  number of the object. These words are values of the object (`read` of the
+  rule `field`: `unorm` or `half`). A pixel input that the vertex shader makes
+  from those bits, and from no mesh value, stays that calculation
+  (`vertex::Component::OfObject`), and the variant does it in place of the
+  input. The build for one object has health 1 and no colours of a dying plant,
+  so it cannot take the values. The defaults of the values give its picture.
+  A material with `%DEBUG_SEASON` has one season and one health for all its
+  plants (`DebugSeason`, `DebugHealth`), and the values change nothing.
+  The tilt of a plant that follows the ground (`%CONFORM_TO_TERRAIN` with
+  `%USE_KAJIYA_KAY`) is 0 here: the export writes the mesh at rest. A
+  material whose flags have no such build in the cache keeps the build for one
+  object (WOR-4833).
 - **Texel fetch.** A texel fetch at level 0 of an image of known size (an
   engine texture: one image for all materials) is a read at the centre of
   the texel, `(2i + 1) / (2 * size)`, where a filter gives the texel alone
@@ -1499,36 +1523,35 @@ has no other writer. `source.translator_version` is `tidy-33` (WOR-4781: contrac
   the archive's `ReplaceMeRelease.dds` with the sRGB encoding from its own
   header. Gloss reads the replacement's alpha. A slot with no texture name
   follows the empty-slot rule.
-- **Empty slots read the engine default (WOR-1109).** The texture
-  declaration names its engine slot (`Texture = $Opacity`). For an empty
-  slot the exporter reads the slot's default texture, by the public
-  CryEngine rule (`binding::slot_default`; Lumberyard
-  `mfCheckTextureSlotName`, `LoadMaterialTexturesSemantics`, `def` column),
-  from `Data.p4k`: its one texel value as the shader samples it, and its
-  real size for `size()`. This replaces a table's `absent` value; it is
-  not reported as assumed. Slots that only Star Engine has (`$TexSlotN`,
-  `$Custom5`) have no public rule. For these slots the declaration's `TexUsage` picks the
-  default (`binding::declaration_default`), by Star Engine's own switch,
-  read from the game executable and held whole in `binding::USAGE_DEFAULTS`
-  (WOR-1240, WOR-1287): `Normal` takes `White_ddn`, `Height`
-  `flatHeight_displ` (WOR-1242; it was the `$Height` default `White` under
-  WOR-1216), `Blend` `Grey`, `Stencil` `BlackAlpha`, `EdgeWear`
-  `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail` `GreyAlpha`,
-  `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D` `white_3D`, and
-  every other use (`Albedo`, `Specular`, `Gloss`, `Mask`, `Other`, or a name
-  the engine does not know) `White`. A default that is a 2-D image, not one
-  value (`EdgeWear_mask`, `thinfilm`), is bound as that engine texture. A
-  cube map with one value on all its faces and mips (`gray_cm`) is that
-  constant, because no direction changes the read (WOR-2577). Another cube map
-  has no 2-D image to bind: the slot keeps the table's `absent` value, or
-  refuses with "the engine default … of `$…` is a cube map with more than one
-  value". A default file that does not read refuses the same way. `$BlendDetail`
-  (Illum, declared `TexUsage = Detail`) takes `GreyAlpha` by the same switch
-  (WOR-1290, WOR-1295; it took the `$Detail` default `Grey` under WOR-1191). A declaration with no `TexUsage`
-  keeps use 0, the switch's default case, and takes `White`
-  (`binding::NO_USAGE_DEFAULT`, WOR-1239, owner's decision). Any other slot
-  keeps the table's `absent` value, or refuses with "the public engine rule
-  has no default for the engine slot `$…`".
+- **Empty slots read the engine default (WOR-1109).** When a material has no
+  entry for a texture, the exporter reads the engine's default texture from
+  `Data.p4k`: its one texel value as the shader samples it, and its real
+  size for `size()`. This replaces a table's `absent` value; it is not
+  reported as assumed. The `TexUsage` of the shader's texture declaration
+  picks the default (`binding::declaration_default`), by Star Engine's own
+  switch, read from the game executable and held whole in
+  `binding::USAGE_DEFAULTS` (WOR-1240, WOR-1287): `Normal` takes `White_ddn`,
+  `Height` `flatHeight_displ`, `Blend` `Grey`, `Stencil` `BlackAlpha`,
+  `EdgeWear` `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail`
+  `GreyAlpha`, `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D`
+  `white_3D`, and every other use (`Albedo`, `Specular`, `Gloss`, `Mask`,
+  `Other`, a name the engine does not know, or no `TexUsage`, WOR-1239)
+  `White`. The name of the engine slot does not count. Until WOR-4784 the
+  slots that the public CryEngine names (`$Diffuse`, `$Height`, `$Detail`)
+  had the defaults of the Lumberyard source, such as the grey
+  `ReplaceMeRelease` for `$Diffuse`; a capture of the running game shows the
+  switch there too (WOR-3877).
+- **An entry with no usable file.** An entry whose file is empty or not in the
+  game data reads the same default, except in `$Diffuse`: that slot reads
+  `ReplaceMeRelease` (`binding::failed_load_default`). A capture shows this
+  for a layer of `Organic` (WOR-4759); for a material slot it is not proven.
+- **Defaults that are not one value.** A default that is a 2-D image
+  (`EdgeWear_mask`, `thinfilm`) is bound as that engine texture. A cube map
+  with one value on all its faces and mips (`gray_cm`) is that constant,
+  because no direction changes the read (WOR-2577). Another cube map has no
+  2-D image to bind: the slot keeps the table's `absent` value, or refuses
+  with "the engine default … of `$…` is a cube map with more than one value".
+  A default file that does not read refuses the same way.
 - **Blended decals.** A compiled shader with the runtime flag of the table's
   `alpha_blend_flag`, or a material with the generation flag of the table's
   `decal_flag` (a technique that always blends: Eye
@@ -2257,6 +2280,19 @@ and the instance says which element.
   The shader reads them from the buffer `SurfaceParamsBuffer` with the index of the
   surface group. The translator does not keep that index (`[*]`); it is always
   the group of the object, so one set of numbers is enough.
+
+### Rocks that can carry ore
+
+With `%MINABLE_TINT_PALETTES` the shader `Organic` reads the palette number of
+the object (`tintPaletteIndex`) as the kind of ore, not as a tint palette: 0 and
+34 are no ore, 2 to 33 are the ore palettes (`IsMinableTintPaletteIndex`).
+
+- **The colour of ore is not supported.** The table gives the number 0
+  (`view_constants`), so each graph is the rock with no ore, also for an object
+  that has a tint palette. A caller that places a rock with ore must say so
+  itself: the graph does not show it.
+- Source of the 0: in two captured frames all 1351 rocks that keep the number
+  have 0 (WOR-4745). For `%CONFORM_TO_TERRAIN` the shader sets 0 itself.
 
 ## The translator's tidy pass
 

@@ -15,6 +15,7 @@
 mod color;
 mod relief;
 mod rock;
+mod scatter;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use rayon::prelude::*;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
+pub(in crate::planet) use scatter::ScatterSite;
 pub use settings::GroundV5Settings;
 
 use self::relief::{CellKey, Corner, Shape};
@@ -215,7 +217,8 @@ impl GroundV5 {
 
     /// The mean colour of the ground around a point, for points that are `step` metres apart.
     pub(super) fn mean_color(&self, up: DVec3, step: f64) -> [f32; 3] {
-        mean_color(&self.mapping, self.tile_texels(), up, step, |up, step| self.color_at(up, &self.at(up, step), step))
+        let [color] = mean_color(&self.mapping, self.tile_texels(), up, step, |up, step| [self.color_at(up, &self.at(up, step), step)]);
+        color
     }
 
     /// [`Self::height`] and [`Self::mean_color`]. For a fine step both are of the same point.

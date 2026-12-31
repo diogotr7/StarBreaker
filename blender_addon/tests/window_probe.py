@@ -21,7 +21,6 @@ from contextlib import contextmanager
 import glob
 import os
 from pathlib import Path
-import pwd
 import shutil
 import signal
 import subprocess
@@ -56,6 +55,8 @@ def blender_program() -> str:
 @contextmanager
 def private_display(screen: str):
     """The environment of a client of a new Xvfb. The server picks a free number itself."""
+    import pwd  # Unix only, as this launcher is; Windows imports this file for ``require_no_gpu``
+
     # ``~`` can be the folder of an agent run, so ask for the home of the account.
     extracted = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".cache/xvfb/root/usr"
     env = dict(os.environ, **SOFTWARE_GL)

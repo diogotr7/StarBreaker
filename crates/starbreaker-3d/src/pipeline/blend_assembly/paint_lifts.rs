@@ -28,11 +28,12 @@ use super::paint_splits::PaintSplits;
 use super::paint_table::HULL;
 use super::{
     decal_group, decal_host_split, decal_paint, identify_decal_material_flags,
-    identify_meshes_with_decals, is_plain_mesh_decal, lamp_lift, writes_node_objects, DecalLiftKind, DecalMaterialSource, LinkedMeshInstance,
+    identify_meshes_with_decals, is_plain_mesh_decal, lamp_lift, writes_node_objects, AssetSpace, DecalLiftKind, DecalMaterialSource, LinkedMeshInstance,
     LinkedMeshRef, MeshDataEntry, MeshWithDecals, VertexGroup, DECAL_OFFSET_GROUP_NAME,
 };
 use crate::decomposed::DecomposedInput;
 use crate::mtl::{MtlFile, SubMaterial};
+use crate::nmc::NodeMeshCombo;
 use crate::types::Mesh;
 
 /// On an object: for each paint the number of its group, 0 for the one of the own paint, or [`NO_LIFT`].
@@ -318,14 +319,24 @@ pub(super) fn decal_sources(materials: &MtlFile) -> Vec<DecalMaterialSource> {
 
 /// The decal group of a mesh asset with these materials.
 pub(super) fn decal_vertex_groups(entry: &MeshDataEntry, materials: &Option<MtlFile>, decals: &MeshWithDecals) -> Option<Vec<VertexGroup>> {
-    let mesh = &entry.mesh;
-    let node_objects = writes_node_objects(entry.space, entry.nmc.as_ref());
+    Some(vec![mesh_decal_group(&entry.mesh, entry.nmc.as_ref(), entry.space, materials, decals)?])
+}
+
+/// [`decal_vertex_groups`] of a mesh that is no asset of a package (`glb_decal_lift`).
+pub(super) fn mesh_decal_group(
+    mesh: &Mesh,
+    nmc: Option<&NodeMeshCombo>,
+    space: AssetSpace,
+    materials: &Option<MtlFile>,
+    decals: &MeshWithDecals,
+) -> Option<VertexGroup> {
+    let node_objects = writes_node_objects(space, nmc);
     let nodes = if node_objects { decal_host_split::face_nodes(mesh) } else { vec![0; mesh.indices.len() / 3] };
-    let places = entry.nmc.as_ref().filter(|_| node_objects).map(decal_paint::node_places);
+    let places = nmc.filter(|_| node_objects).map(decal_paint::node_places);
     let lamps = lamp_lift::lifted_lamps(mesh, materials, &nodes, places.as_deref());
     let kind = materials.as_ref().map(|mtl| move |index: usize| DecalLiftKind {
         plain: mtl.materials.get(index).is_some_and(|sub| is_plain_mesh_decal(&sub.shader, &sub.string_gen_mask)),
         sheet: mtl.materials.get(index).is_some_and(SubMaterial::is_decal),
     });
-    Some(vec![decal_group(mesh, decals, kind, &nodes, &lamps)?])
+    decal_group(mesh, decals, kind, &nodes, &lamps)
 }

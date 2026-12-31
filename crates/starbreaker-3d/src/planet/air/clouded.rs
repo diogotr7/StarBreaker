@@ -308,7 +308,7 @@ impl Air {
                 let (rayleigh, mie) = (self.rayleigh.scatter * air.x * weight, self.mie.scatter * air.y * weight);
 
                 let lights = [
-                    (sun_height, DVec3::ONE, rayleigh * phases[0] + mie * phases[1]),
+                    (sun_height, self.sun_color, rayleigh * phases[0] + mie * phases[1]),
                     (-sun_height, self.night, rayleigh / (4.0 * PI)),
                 ];
                 for (height, color, scattered) in lights {
@@ -334,7 +334,7 @@ impl Air {
             if sun_height > 0.0 {
                 let density = clouds.random_density(chance.next());
                 let shadow = clouds.shadow(1.0, sun_height, density, inside, &mut chance);
-                light += through * self.ground * sun_height * self.sun_through(1.0, sun_height) * shadow;
+                light += through * self.ground * sun_height * self.sun_light(1.0, sun_height) * shadow;
             }
         }
         [light, part]

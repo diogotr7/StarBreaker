@@ -14,7 +14,8 @@ use super::settings::MIDDLE_LAYERS;
 /// Metres from the lowest to the highest value of an image of the middle layer, before its own scale. It is in no file that was
 /// searched: it comes from a captured GPU frame of the one v5 body (WOR-4842). A game patch can change it.
 const MIDDLE_RELIEF: f64 = 20.0;
-/// Cells of the middle grid along one side of the cube around a body, as a power of two.
+/// Cells of the middle grid along one side of the cube around a body, as a power of two. It comes from a captured GPU frame of the
+/// one v5 body (WOR-4842): its cells are 61.035 m, which is 2 x 1000 km / 2^15. It is not proven for a body with another radius.
 const GRID_LEVELS: i32 = 15;
 /// The slopes from which the game takes the images for slopes and for steep ground.
 const SLOPE: f64 = 0.10;

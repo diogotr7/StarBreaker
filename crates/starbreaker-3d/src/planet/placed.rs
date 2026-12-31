@@ -39,6 +39,26 @@ pub struct ObjectModel {
     pub cover: Option<String>,
 }
 
+/// What a plant shows of the season, as its shader reads it. A material that does not change with the season reads neither.
+///
+/// The game writes the two as bytes, the same for all objects that it places in one way: read from the program (5.0.205.33738),
+/// and all 97,676 objects of the frames on microTech have one of these two (WOR-4807). Neither is ahead of the season: the
+/// offset is 0.5, cut to a byte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Season {
+    /// How far a plant is ahead of the season at its place, of the range that its material has for it: 0.5 is not at all.
+    pub offset: f32,
+    /// 1: the colours of a healthy plant. 0: those of a dying one.
+    pub health: f32,
+}
+
+impl Season {
+    /// An object of the ground cover.
+    pub const GROUND_COVER: Self = Self { offset: 127.0 / 255.0, health: 1.0 };
+    /// A tree, a rock or a large plant.
+    pub const SINGLE: Self = Self { offset: 127.0 / 255.0, health: 0.0 };
+}
+
 /// One object at its place.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlacedObject {
@@ -51,10 +71,54 @@ pub struct PlacedObject {
     pub rotation: Quat,
     /// A factor on the size of the model.
     pub size: f32,
-    /// Humidity and temperature at the point that spawned it, of 65535: its place in [`PlacedObjects::soils`].
-    pub climate: [u16; 2],
-    /// Its own number, 1 to 255. A material with several colours takes one by it, so two objects of a model can differ.
-    pub number: u8,
+    pub values: ObjectValues,
+}
+
+/// What the material of an object reads from the object, by the planet tech of its body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ObjectValues {
+    V4 {
+        /// Humidity and temperature at the point that spawned it, of 65535: its place in [`PlacedObjects::soils`].
+        climate: [u16; 2],
+        /// Its own number, 1 to 255. A material with several colours takes one by it, so two objects of a model can differ.
+        number: u8,
+        /// From the rule that placed it, not from its model: the game places some models by both.
+        season: Season,
+    },
+    V5 {
+        /// 0 to 1. `None`: a rock.
+        health: Option<f32>,
+        /// How far the season of the place is from that of the calendar, in years.
+        season: f32,
+        /// The height of the ground at its point, in metres over the radius of the body.
+        ground_height: f32,
+    },
+}
+
+impl PlacedObject {
+    /// [`ObjectValues::V4`]: its climate.
+    pub fn climate(&self) -> Option<[u16; 2]> {
+        match self.values {
+            ObjectValues::V4 { climate, .. } => Some(climate),
+            ObjectValues::V5 { .. } => None,
+        }
+    }
+
+    /// [`ObjectValues::V4`]: its season.
+    pub fn season(&self) -> Option<Season> {
+        match self.values {
+            ObjectValues::V4 { season, .. } => Some(season),
+            ObjectValues::V5 { .. } => None,
+        }
+    }
+
+    /// [`ObjectValues::V4`]: its own number.
+    pub fn number(&self) -> Option<u8> {
+        match self.values {
+            ObjectValues::V4 { number, .. } => Some(number),
+            ObjectValues::V5 { .. } => None,
+        }
+    }
 }
 
 /// What the material of an object takes from the ground at its point. The colours are linear.
@@ -87,6 +151,6 @@ pub struct CoverLook {
 pub struct PlacedObjects {
     pub models: Vec<ObjectModel>,
     pub objects: Vec<PlacedObject>,
-    /// The look of the objects by their climate.
+    /// The look of the objects by their climate. Those of a v5 body have none.
     pub soils: HashMap<[u16; 2], SoilLook>,
 }
