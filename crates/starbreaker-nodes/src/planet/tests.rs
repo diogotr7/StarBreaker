@@ -22,6 +22,13 @@ impl Picture {
         Self { size: [1, 1], texels: vec![texel] }
     }
 
+    /// The texel at a place, or the nearest one of the border.
+    fn texel(&self, [u, v]: [f64; 2]) -> [f64; 3] {
+        let nearest = |at: f64, size: usize| ((at * size as f64).max(0.0) as usize).min(size - 1);
+        let (column, line) = (nearest(u, self.size[0]), nearest(1.0 - v, self.size[1]));
+        self.texels[line * self.size[0] + column]
+    }
+
     /// Linear filtering between the centres of the texels, with `v` up.
     fn sample(&self, [u, v]: [f64; 2], repeats: bool) -> [f64; 3] {
         let [(left, right, across), (bottom, top, up)] = [0, 1].map(|axis| {
@@ -57,7 +64,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) near_color: [f64; 4],
     pub(crate) close_colors: [[f64; 3]; 2],
     pub(crate) height: f64,
-    /// The attributes of the instance, by name.
+    /// The attributes of the instance, by name. For a tree that reads them also the attributes of the mesh, and by its label the
+    /// value that a driver gives to a node.
     pub(crate) instance: &'a [(&'a str, [f64; 3])],
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
@@ -140,17 +148,19 @@ impl<'a> Reader<'a> {
                     (Some(GROUND_COLOR), "Color") => [red, green, blue],
                     (Some(GROUND_COLOR_CLOSE), "Color") => self.close_colors[0],
                     (Some(GROUND_COLOR_MIDDLE), "Color") => self.close_colors[1],
-                    layer => panic!("{layer:?}"),
+                    (layer, _) => self.instance.iter().find(|(name, _)| Some(*name) == layer).unwrap_or_else(|| panic!("{layer:?}")).1,
                 }
             }
             "ShaderNodeAttribute" if has_setting(data, "attribute_type", "INSTANCER") => {
                 let there = self.instance.iter().find(|(name, _)| Some(*name) == text_setting(data, "attribute_name"));
                 match &*data.outputs().nth(output).unwrap().name {
-                    "Vector" => there.map_or([0.0; 3], |(_, value)| *value),
+                    "Vector" | "Factor" => there.map_or([0.0; 3], |(_, value)| *value),
                     "Alpha" => [f64::from(there.is_some()); 3],
                     name => panic!("{name}"),
                 }
             }
+            "ShaderNodeValue" => self.instance.iter().find(|(label, _)| *label == data.label).unwrap_or_else(|| panic!("no value for {}", data.label)).1,
+            "ShaderNodeAttribute" if let Some((_, value)) = self.instance.iter().find(|(name, _)| Some(*name) == text_setting(data, "attribute_name")) => *value,
             "ShaderNodeAttribute" => {
                 assert_eq!((text_setting(data, "attribute_name"), &*data.outputs().nth(output).unwrap().name), (Some(GROUND_HEIGHT), "Factor"));
                 [self.height; 3]
@@ -179,6 +189,7 @@ impl<'a> Reader<'a> {
                     name => panic!("{name}"),
                 }
             }
+            "ShaderNodeTexWhiteNoise" => self.instance.iter().find(|(name, _)| *name == data.label).unwrap_or_else(|| panic!("no random numbers")).1,
             "ShaderNodeTangent" => MESH_AXES[0],
             "ShaderNodeNormalMap" => MESH_AXES[1],
             "NodeGroupInput" => self.group_inputs[output],
@@ -190,7 +201,7 @@ impl<'a> Reader<'a> {
             "ShaderNodeVectorTransform" => {
                 // The object has the axes and the place of the scene, so a point stays as a direction does.
                 assert!(has_setting(data, "vector_type", "VECTOR") || has_setting(data, "vector_type", "POINT"));
-                assert!(has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
+                assert!([("WORLD", "OBJECT"), ("OBJECT", "WORLD")].iter().any(|(from, to)| has_setting(data, "convert_from", from) && has_setting(data, "convert_to", to)));
                 a()
             }
             "ShaderNodeVectorMath" if is("NORMALIZE") => {
@@ -202,6 +213,10 @@ impl<'a> Reader<'a> {
             "ShaderNodeVectorMath" if is("SUBTRACT") => each(a(), b(), |a, b| a - b),
             "ShaderNodeVectorMath" if is("MULTIPLY") => each(a(), b(), |a, b| a * b),
             "ShaderNodeVectorMath" if is("DIVIDE") => each(a(), b(), |a, b| if b == 0.0 { 0.0 } else { a / b }),
+            "ShaderNodeVectorMath" if is("MINIMUM") => each(a(), b(), f64::min),
+            "ShaderNodeVectorMath" if is("MAXIMUM") => each(a(), b(), f64::max),
+            "ShaderNodeVectorMath" if is("FLOOR") => a().map(f64::floor),
+            "ShaderNodeVectorMath" if is("FRACTION") => a().map(|a| a - a.floor()),
             "ShaderNodeVectorMath" if is("POWER") => each(a(), b(), f64::powf),
             "ShaderNodeVectorMath" if is("MULTIPLY_ADD") => each(each(a(), b(), |a, b| a * b), c(), |a, b| a + b),
             "ShaderNodeVectorMath" if is("DOT_PRODUCT") || is("LENGTH") => {
@@ -228,6 +243,8 @@ impl<'a> Reader<'a> {
                     () if is("DIVIDE") => if b == 0.0 { 0.0 } else { a / b },
                     () if is("SQRT") => a.max(0.0).sqrt(),
                     () if is("POWER") => a.powf(b),
+                    // Blender's logarithm of 0 is 0.
+                    () if is("LOGARITHM") => if a > 0.0 { a.log(b) } else { 0.0 },
                     () if is("EXPONENT") => a.exp(),
                     () if is("FLOOR") => a.floor(),
                     () if is("ROUND") => (a + 0.5).floor(),
@@ -235,6 +252,8 @@ impl<'a> Reader<'a> {
                     () if is("SIGN") => if a == 0.0 { 0.0 } else { a.signum() },
                     () if is("MINIMUM") => a.min(b),
                     () if is("MAXIMUM") => a.max(b),
+                    () if is("LESS_THAN") => f64::from(a < b),
+                    () if is("MODULO") => if b == 0.0 { 0.0 } else { a % b },
                     () if is("GREATER_THAN") => f64::from(a > b),
                     () => panic!("node {}", data.name()),
                 }; 3]
@@ -242,12 +261,14 @@ impl<'a> Reader<'a> {
             "ShaderNodeSeparateXYZ" | "ShaderNodeSeparateColor" => [a()[output]; 3],
             "ShaderNodeCombineXYZ" => [a()[0], b()[0], c()[0]],
             "ShaderNodeTexImage" => {
-                assert!(has_setting(data, "interpolation", "Linear") && has_setting(data, "projection", "FLAT"));
+                assert!(has_setting(data, "projection", "FLAT"));
+                let filters = has_setting(data, "interpolation", "Linear");
+                assert!(filters || has_setting(data, "interpolation", "Closest"));
                 let repeats = has_setting(data, "extension", "REPEAT");
                 assert!(repeats || has_setting(data, "extension", "EXTEND"));
                 let (_, picture) = self.pictures.iter().find(|(label, _)| *label == data.label).unwrap();
                 let [u, v, _] = a();
-                picture.sample([u, v], repeats)
+                if filters { picture.sample([u, v], repeats) } else { picture.texel([u, v]) }
             }
             idname => panic!("{idname}"),
         }
@@ -436,13 +457,13 @@ fn the_ground_has_the_sun_through_the_air_and_the_sky() {
     }
 }
 
-const FADES: GroundFades = GroundFades { middle: [0.5, 0.75], far: [0.5, 3.0] };
+const COLORS: AreaColors = AreaColors { fades: GroundFades { middle: [0.5, 0.75], far: [0.5, 3.0] }, textures: None };
 
 #[test]
 fn an_area_has_its_colours_by_the_distance_from_the_camera() {
     let surface = PlanetSurface { ground: Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] }, sea: None, reflectance: [0.03; 3], air: AIR };
     let mut library = Library::default();
-    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, FADES, BODY);
+    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, &COLORS, BODY);
     // Close is red, middle is green and far is blue. Half-way to the middle one, a tenth or a twentieth of the way to the far one is done.
     for (view_distance, wanted) in [(0.0, [1.0, 0.0, 0.0]), (0.5, [1.0, 0.0, 0.0]), (0.625, [0.475, 0.475, 0.05]), (0.75, [0.0, 0.9, 0.1]), (1.75, [0.0, 0.5, 0.5]), (9.0, [0.0, 0.0, 1.0])] {
         let reader = Reader { near_color: [0.0, 0.0, 1.0, 1.0], close_colors: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], view_distance, ..Reader::of_body(&tree, [f64::NAN; 3], &[]) };
@@ -461,7 +482,7 @@ fn an_area_goes_over_from_its_own_colour_to_that_of_the_body() {
         ground: Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] }, sea: Some(sea), reflectance: [0.03; 3], air: AIR,
     };
     let mut library = Library::default();
-    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, FADES, BODY);
+    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, &COLORS, BODY);
     assert!(library.images().all(|image| image.path != "//height.exr"), "the mesh has the height");
     let (climate, table) = (Picture::one([0.5, 0.5, 0.0]), Picture::one([0.2, 0.4, 0.8]));
     let pictures = [("Climate Map", &climate), ("Colour Table Mip 0", &table), ("Colour Table Mip 1", &table)];

@@ -27,6 +27,7 @@ pub enum VertexLayer {
     /// sRGB, and an alpha that is linear. A material gets linear colours.
     Color(Vec<[u8; 4]>),
     Number(Vec<f32>),
+    Vector(Vec<[f32; 3]>),
 }
 
 /// One attribute of a mesh, as the file has it.
@@ -45,6 +46,7 @@ impl MeshData {
             let (data_type, count, data) = match layer {
                 VertexLayer::Color(colors) => (ATTR_TYPE_BYTE_COLOR, colors.len(), colors.as_flattened().to_vec()),
                 VertexLayer::Number(numbers) => (ATTR_TYPE_FLOAT, numbers.len(), float_bytes(numbers)),
+                VertexLayer::Vector(vectors) => (ATTR_TYPE_FLOAT3, vectors.len(), float_bytes(vectors.as_flattened())),
             };
             Attribute { name, data_type, domain: ATTR_DOMAIN_POINT, count, data }
         });
@@ -146,12 +148,12 @@ mod tests {
     }
 
     #[test]
-    fn a_vertex_keeps_its_colour_and_its_number() {
+    fn a_vertex_keeps_its_colour_its_number_and_its_vector() {
         let mesh = MeshData {
             vertices: vec![[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
             corners: vec![0, 1, 2, 0, 2, 3],
             offsets: vec![0, 3, 6],
-            layers: vec![("Tint", VertexLayer::Color(vec![[1, 2, 3, 4]; 4])), ("Depth", VertexLayer::Number(vec![0.0, 1.0, 2.0, 3.0]))],
+            layers: vec![("Tint", VertexLayer::Color(vec![[1, 2, 3, 4]; 4])), ("Depth", VertexLayer::Number(vec![0.0, 1.0, 2.0, 3.0])), ("Place", VertexLayer::Vector(vec![[1.0, 2.0, 3.0]; 4]))],
         };
         let mut out = BLEND_MAGIC.to_vec();
         mesh.write(&mut PtrAlloc::new(0x1000), &mut out, 0x500, "ground", 0x10);
@@ -159,7 +161,7 @@ mod tests {
         let arrays = &stored.mesh.arrays;
         let corners: Vec<i32> = arrays.corner_verts.iter().map(|vertex| *vertex as i32).collect();
         assert_eq!((&arrays.positions, corners, arrays.edges.len()), (&mesh.vertices, mesh.corners, 5));
-        assert_eq!(stored.mesh.vert_names, ["Tint", "Depth"]);
-        assert_eq!(arrays.vert_layers, [Layer::ByteColor(vec![[1, 2, 3, 4]; 4]), Layer::Float(vec![0.0, 1.0, 2.0, 3.0])]);
+        assert_eq!(stored.mesh.vert_names, ["Tint", "Depth", "Place"]);
+        assert_eq!(arrays.vert_layers, [Layer::ByteColor(vec![[1, 2, 3, 4]; 4]), Layer::Float(vec![0.0, 1.0, 2.0, 3.0]), Layer::Float3(vec![[1.0, 2.0, 3.0]; 4])]);
     }
 }

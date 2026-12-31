@@ -9,6 +9,7 @@ use starbreaker_3d::planet::{
     Area, Ground, ObjectChoice, Planet, Sky, all_planets, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star,
     plan_area, plan_objects,
 };
+use starbreaker_blend::blender_bmesh::Layer;
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{BlendFile, i32_at, ptr_at};
@@ -283,12 +284,47 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let [body, ground] = [id.to_owned(), format!("{id} Area")].map(|name| StoredMesh::read(&blend, &name).unwrap().mesh);
         assert_eq!(ground.arrays.positions.len() as u64, cost.points);
         let colors = ["Ground Colour", "Ground Colour Close", "Ground Colour Middle"];
-        assert_eq!(ground.vert_names, colors.into_iter().chain(has_sea.then_some("Ground Height")).collect::<Vec<_>>());
+        assert_eq!(ground.vert_names, colors.into_iter().chain(["Ground Colour Bare", "Ground Gloss", "Ground Climate"]).chain(has_sea.then_some("Ground Height")).collect::<Vec<_>>());
         // `MidLUTDist` of the terrain material: 55 for microTech and 80 for Daymar.
         let fade = if id == "stanton4" { [55.0, 82.5] } else { [80.0, 120.0] };
         assert_eq!(record["colors"], serde_json::json!({
             "close": colors[1], "middle": colors[2], "far": colors[0], "close_to_middle": fade, "to_far": [50.0, 300.0],
         }));
+        // The images of the textures: the types of the table that are there are those that the points have, and no others.
+        let textures = &record["textures"];
+        let image = |path: &serde_json::Value| image::load_from_memory(file(path.as_str().unwrap())).unwrap();
+        let table = image(&textures["table"]["image"]).into_luma8();
+        assert_eq!(table.dimensions(), (128, 128));
+        let count = textures["types"].as_array().unwrap().len();
+        let climates = ground.vert_names.iter().position(|name| name == "Ground Climate").map(|layer| &ground.arrays.vert_layers[layer]);
+        let Some(Layer::Float3(climates)) = climates else { panic!("no climates") };
+        let mut types: Vec<u64> = climates[..41 * 41].iter()
+            .map(|[humidity, temperature, bedrock]| {
+                let entry = |value: &f32| ((value * 128.0) as u32).min(127);
+                if *bedrock >= 0.0 { textures["bedrock"].as_u64().unwrap() } else { table.get_pixel(entry(humidity), entry(temperature)).0[0].into() }
+            })
+            .collect();
+        types.sort_unstable();
+        types.dedup();
+        assert_eq!(types, (0..count as u64).collect::<Vec<_>>(), "{id}");
+        let picture = image(&textures["image"]);
+        assert_eq!(picture.width() % 1024 + picture.height() % 1536, 0);
+        assert!(textures["types"].as_array().unwrap().iter().all(|kind| kind["source"].as_str().unwrap().ends_with("_diff.dds")), "{textures}");
+        assert!(textures["types"].as_array().unwrap().iter().all(|kind| kind["bumps"].as_str().unwrap().ends_with("_ddna.dds")), "{textures}");
+        // The bumps are at the same places. A texture repeats, so its normals lean to no side in the mean, and its smallest level is that mean.
+        let bumps = image(&textures["bumps"]).into_rgb8();
+        assert_eq!(bumps.dimensions(), (picture.width(), picture.height()));
+        for kind in textures["types"].as_array().unwrap() {
+            let last = kind["places"].as_array().unwrap().last().unwrap();
+            let [x, y] = [0, 1].map(|axis| last[axis].as_u64().unwrap() as u32);
+            let [along_u, along_v, gloss] = bumps.get_pixel(x, y).0;
+            assert!(along_u.abs_diff(128) < 13 && along_v.abs_diff(128) < 13 && gloss > 0, "{kind}: {along_u} {along_v} {gloss}");
+        }
+        // The smoothness of the points: the middle table takes some of it away and gives none.
+        let gloss = ground.vert_names.iter().position(|name| name == "Ground Gloss").map(|layer| &ground.arrays.vert_layers[layer]);
+        let Some(Layer::ByteColor(gloss)) = gloss else { panic!("no smoothness") };
+        assert!(gloss[..41 * 41].iter().all(|[near, with_middle, ..]| *near > 0 && with_middle <= near), "{id}");
+
         // The middle of the grid of 41 x 41 points is the origin.
         assert!(ground.arrays.positions[20 * 41 + 20].iter().all(|axis| axis.abs() < 1e-6));
 

@@ -40,8 +40,8 @@ struct RawSubMeshDescriptor {
     num_vertices: u32,
     radius: f32,
     center: [f32; 3],
-    _unknown0: u32,
-    _unknown1: u32,
+    uv_density: f32,
+    surface_area: f32,
 }
 
 /// Quantized vertex: SNorm i16×3 + pad + BGRA + UV half×2 (16 bytes).
@@ -146,8 +146,10 @@ pub struct SubMeshDescriptor {
     pub num_vertices: u32,
     pub radius: f32,
     pub center: [f32; 3],
-    pub unknown0: u32,
-    pub unknown1: u32,
+    /// Area of the first UV set on one square metre of the surface. The texture streamer reads it (WOR-4923).
+    pub uv_density: f32,
+    /// Square metres.
+    pub surface_area: f32,
 }
 
 #[derive(Debug)]
@@ -263,8 +265,8 @@ impl SubMeshDescriptor {
             num_vertices: raw.num_vertices,
             radius: raw.radius,
             center: raw.center,
-            unknown0: raw._unknown0,
-            unknown1: raw._unknown1,
+            uv_density: raw.uv_density,
+            surface_area: raw.surface_area,
         }
     }
 }
@@ -303,7 +305,7 @@ impl SkinMesh {
             );
             for (index, submesh) in submeshes.iter().enumerate() {
                 log::debug!(
-                    "  submesh[{index}] node_parent={} first_index={} num_indices={} first_vertex={} num_vertices={} center={:?} radius={} unknown0=0x{:#010X} unknown1=0x{:#010X}",
+                    "  submesh[{index}] node_parent={} first_index={} num_indices={} first_vertex={} num_vertices={} center={:?} radius={} uv_density={} surface_area={}",
                     submesh.node_parent_index,
                     submesh.first_index,
                     submesh.num_indices,
@@ -311,8 +313,8 @@ impl SkinMesh {
                     submesh.num_vertices,
                     submesh.center,
                     submesh.radius,
-                    submesh.unknown0,
-                    submesh.unknown1,
+                    submesh.uv_density,
+                    submesh.surface_area,
                 );
             }
         }

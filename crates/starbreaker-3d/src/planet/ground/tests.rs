@@ -326,9 +326,9 @@ fn a_wide_step_keeps_its_share_of_bedrock() {
 #[test]
 fn the_colour_depends_on_the_distance() {
     let mut ground = plain_ground();
-    ground.near_colors = Map::table([(1, vec![[0.2, 0.2, 0.2, 0.0]])]);
+    ground.near_colors = Map::table([(1, vec![[0.2, 0.2, 0.2, 0.25]])]);
     ground.middle_colors = Map::table([(1, vec![[0.4, 0.2, 0.0, 0.1]])]);
-    ground.bedrock_colors = Map::table([(1, vec![[0.3, 0.3, 0.3, 0.0]])]);
+    ground.bedrock_colors = Map::table([(1, vec![[0.3, 0.3, 0.3, 0.5]])]);
     // Under the grey in the middle an overlay is a factor: 0.107 of 0.214 makes half of the light.
     let half = Overlay::of(&[[crate::pipeline::palette::srgb_to_linear(0.5) / 2.0; 3]]);
     ground.textures = GroundTextures::new(vec![0], vec![half], plain_texture());
@@ -338,11 +338,18 @@ fn the_colour_depends_on_the_distance() {
     same(colors.far, [0.28, 0.2, 0.12]);
     same(colors.middle, [0.14, 0.1, 0.06]);
     same(colors.close, [0.1; 3]);
+    // The texture of the material lies over a colour without its mean. The ground is flat, so it is soil.
+    same(colors.bare, [0.2; 3]);
+    same(colors.soil, [0.5, 0.5, -0.01 - 0.2 / 0.8 * 0.3]);
+    // The middle table has no smoothness, and its share is 0.4.
+    same(colors.gloss, [0.25, 0.15, 0.0]);
     ground.bedrock_slope = -1.0;
     let colors = ground.color_at(direction(0.3, 0.5), 0.0);
-    for color in [colors.close, colors.middle, colors.far] {
+    for color in [colors.close, colors.middle, colors.far, colors.bare] {
         same(color, [0.3; 3]);
     }
+    assert!(colors.soil[2] > 0.0, "{colors:?}");
+    same(colors.gloss, [0.5, 0.5, 0.0]);
 }
 
 /// An object stands on the same ground, in steps of 32-bit numbers: 1/32 m on a body of 295 km.

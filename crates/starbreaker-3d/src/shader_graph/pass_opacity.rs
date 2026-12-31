@@ -34,7 +34,13 @@ pub(crate) fn binding_table(sub: &SubMaterial) -> Option<&'static Table> {
 
 /// Whether a second material can cover `sub` ([`SubMaterial::cover`], the rule `cover` of the table of its family).
 pub(crate) fn takes_cover(sub: &SubMaterial) -> bool {
-    binding_table(sub).and_then(|table| table.cover.as_ref()).is_some_and(|rule| rule.applies(&sub.string_gen_mask))
+    takes_cover_with(&sub.shader, &sub.string_gen_mask)
+}
+
+/// [`takes_cover`] for a material of this shader family with these flags (`%NAME%NAME`).
+pub(crate) fn takes_cover_with(family: &str, string_gen_mask: &str) -> bool {
+    let table = table_of(binding_tables(), family, string_gen_mask).map(|place| &binding_tables()[place]);
+    table.and_then(|table| table.cover.as_ref()).is_some_and(|rule| rule.applies(string_gen_mask))
 }
 
 /// The opacity that the pass of `sub` blends with ([`Table::pass`]): the

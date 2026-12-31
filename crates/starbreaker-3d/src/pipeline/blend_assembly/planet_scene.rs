@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, Camera, Ground, GroundAir, GroundFades, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::placed_objects::{PlacedScene, LEAF_DEPTH};
@@ -86,8 +86,8 @@ pub(crate) struct AreaScene<'a> {
     pub ground: &'a MeshData,
     /// The sphere of the body without that part, around its centre.
     pub rest: &'a MeshData,
-    /// In Blender units.
-    pub color_fades: GroundFades,
+    /// Lengths are in Blender units, and the paths of the images are relative to the export root.
+    pub colors: AreaColors<'a>,
     /// For a camera near the ground. The path of its image is relative to the export root.
     pub air: AirInside<'a>,
 }
@@ -250,7 +250,9 @@ impl PlanetScene<'_> {
             // The water needs the sight in the axes of the body, so the area has the turn of the body.
             let place = Place { rotation: self.body_rotation, ..Place::default() };
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
-            let tree = library.area_tree(ptrs, &surface, area.color_fades, objects[0]);
+            let paths = area.colors.textures.map(|textures| [textures.image, textures.bumps, textures.table].map(|path| self.from_package(path)));
+            let textures = area.colors.textures.zip(paths.as_ref()).map(|(textures, [image, bumps, table])| GroundTextures { image, bumps, table, ..textures });
+            let tree = library.area_tree(ptrs, &surface, &AreaColors { textures, ..area.colors }, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
             // The ground gives the light of the haze. Cycles would take each of its millions of faces for a lamp, which
             // is most of the memory and of the time of a render.
@@ -354,7 +356,7 @@ mod tests {
     use crate::planet::{DetailRule, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::{AirPart, ModelLevels, SeaPart, Water};
+    use starbreaker_nodes::{AirPart, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -499,12 +501,20 @@ mod tests {
         let air = AirInside {
             light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, color_fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, air };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None }, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.
         assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 1);
         has_images(&on_ground, &["climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        // The images of the ground textures are in the package of the area.
+        let textures = GroundTextures {
+            image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,
+            origin: [0.0, 0.0, 295.5], repeats: 1000.0,
+        };
+        let textured = AreaScene { colors: AreaColors { textures: Some(textures), ..area.colors }, ..area };
+        let textured = BlendFile::parse(&PlanetScene { area: Some(textured), ..scene.clone() }.write().unwrap()).unwrap();
+        has_images(&textured, &["bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
         assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);

@@ -52,7 +52,7 @@ mod pictures;
 pub(crate) mod relief_decal;
 pub mod stencil;
 mod texmod;
-pub(crate) use pass_opacity::takes_cover;
+pub(crate) use pass_opacity::{takes_cover, takes_cover_with};
 pub use texmod::texture_matrix;
 pub(crate) use texmod::texture_matrix_in_time;
 pub(crate) use values::glow_factor;

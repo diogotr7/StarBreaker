@@ -17,7 +17,7 @@
 //! A tech v5 body has another rule ([`GroundV5`]). [`BodyGround`] is the ground of either kind.
 //!
 //! What is not in the rule: rivers, the ground that was shaped by hand (`geometryModifiers`) and the holes under
-//! cities and caves (`areas`), the pattern of the ground textures nearer than 300 m, and the far colour table, which the game
+//! cities and caves (`areas`), the ground textures nearer than 300 m, which the material puts on (`texture_atlas`), and the far colour table, which the game
 //! mixes in from 1 to 3 km on.
 
 mod area;
@@ -29,6 +29,7 @@ mod processor;
 mod rings;
 #[cfg(test)]
 pub(super) mod tests;
+mod texture_atlas;
 mod textures;
 mod tiles;
 mod v5;
@@ -45,6 +46,7 @@ pub use v5::{GroundV5, GroundV5Settings};
 pub(super) use v5::{GroundImage, ScatterSite};
 pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
+pub(super) use texture_atlas::AreaTextures;
 pub(super) use textures::TEXTURE_FADE;
 
 use self::map::{Map, mix};
@@ -105,6 +107,13 @@ pub struct GroundColors {
     pub middle: [f32; 3],
     /// The near and the middle table.
     pub far: [f32; 3],
+    /// The near table alone.
+    pub bare: [f32; 3],
+    /// What the texture depends on, not a colour: the humidity and the temperature of the soil, 0 to 1, and how far the ground is over the edge of
+    /// bedrock. It is bedrock from 0 on.
+    pub soil: [f32; 3],
+    /// Not a colour: the smoothness of the near table, the same with the middle table mixed in, which has none, and 0.
+    pub gloss: [f32; 3],
 }
 
 /// The ground of a tech v4 body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.
@@ -241,11 +250,11 @@ impl Ground {
     /// they are gone in the mean of the slope. So a wide step takes the mean of the colours and not the colour of the mean.
     pub(super) fn mean_color(&self, up: DVec3, step: f64) -> GroundColors {
         let texels = self.tiles.iter().map(|tile| tile.normal.rows()).max().unwrap_or(1);
-        let [close, middle, far] = mean_color(&self.mapping, texels, up, step, |up, step| {
-            let GroundColors { close, middle, far } = self.color_at(up, step);
-            [close, middle, far]
+        let [close, middle, far, bare, soil, gloss] = mean_color(&self.mapping, texels, up, step, |up, step| {
+            let GroundColors { close, middle, far, bare, soil, gloss } = self.color_at(up, step);
+            [close, middle, far, bare, soil, gloss]
         });
-        GroundColors { close, middle, far }
+        GroundColors { close, middle, far, bare, soil, gloss }
     }
 
     fn height_at(&self, up: DVec3, step: f64) -> f64 {
@@ -261,22 +270,24 @@ impl Ground {
         let half_cell = |axis: usize| 0.5 / self.mapping.cells[axis] as f64;
         let global = self.global(&self.climate, [spot.global[0] + half_cell(0), spot.global[1] + half_cell(1)], step);
         let local = self.tile_value(&spot, step, |tile| &tile.climate);
-        let climate = std::array::from_fn(|axis| (global[axis] + (local[axis] - 0.5) * self.influence[axis]).clamp(0.0, 1.0));
-        let bedrock = is_bedrock(self.slope(up, &spot, step), self.bedrock_slope, local[0]);
+        let climate: [f64; 2] = std::array::from_fn(|axis| (global[axis] + (local[axis] - 0.5) * self.influence[axis]).clamp(0.0, 1.0));
+        let bedrock = over_bedrock_edge(self.slope(up, &spot, step), self.bedrock_slope, local[0]);
         let read = |table: &Map<4>| {
             let [red, green, blue, rest] = table.read(climate, TABLE_LEVEL);
             ([red, green, blue], rest)
         };
-        let (texture, near, far) = if bedrock {
-            let (color, _) = read(&self.bedrock_colors);
-            (self.textures.bedrock(), color, color)
+        let (texture, near, far, gloss) = if bedrock >= 0.0 {
+            let (color, gloss) = read(&self.bedrock_colors);
+            (self.textures.bedrock(), color, color, [gloss; 2])
         } else {
-            let ((near, _), (middle, cover)) = (read(&self.near_colors), read(&self.middle_colors));
+            let ((near, gloss), (middle, cover)) = (read(&self.near_colors), read(&self.middle_colors));
             let share = self.breakup.share(cover, self.breakup.at(&spot.pole, step));
-            (self.textures.soil(climate), near, mix(near, middle, share))
+            (self.textures.soil(climate), near, mix(near, middle, share), [gloss, gloss * (1.0 - share)])
         };
-        let [close, middle, far] = [texture.over(near), texture.over(far), far].map(|color| color.map(|channel| channel as f32));
-        GroundColors { close, middle, far }
+        let soil = [climate[0], climate[1], bedrock];
+        let gloss = [gloss[0], gloss[1], 0.0];
+        let [close, middle, far, bare, soil, gloss] = [texture.over(near), texture.over(far), far, near, soil, gloss].map(|numbers| numbers.map(|number| number as f32));
+        GroundColors { close, middle, far, bare, soil, gloss }
     }
 
     fn global<const N: usize>(&self, map: &Map<N>, uv: [f64; 2], step: f64) -> [f64; N] {
@@ -374,13 +385,17 @@ fn cells_value<const N: usize, T>(mapping: &Mapping, cells: &[(u8, u8)], tiles: 
     sum
 }
 
-/// Whether the ground has the colour of bedrock (`ApplyMediumNormals`). `humidity` is that of the tile. The shader
+/// How far the ground is over the edge of bedrock: it has the colour of bedrock from 0 on (`ApplyMediumNormals`). `humidity` is that of the tile. The shader
 /// also adds a small normal map and a noise to the slope, which an area cannot show.
-fn is_bedrock(slope: f64, start: f64, humidity: f64) -> bool {
+fn over_bedrock_edge(slope: f64, start: f64, humidity: f64) -> f64 {
     // The game has the 0.001 too: a group of objects can move `start` up to 1.
-    let steep = (slope - start).clamp(0.0, 1.0) / (1.0 - start).max(0.001);
+    let steep = (slope - start) / (1.0 - start).max(0.001);
     let wet = (1.0 + BEDROCK_HUMIDITY * (humidity - 1.0)).clamp(0.0, 1.0);
-    steep * wet >= BEDROCK_MASK
+    steep * wet - BEDROCK_MASK
+}
+
+fn is_bedrock(slope: f64, start: f64, humidity: f64) -> bool {
+    over_bedrock_edge(slope, start, humidity) >= 0.0
 }
 
 /// The texels of an image with one channel of 8 bits.

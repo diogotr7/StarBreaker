@@ -81,7 +81,7 @@ fn export(
     let sea = SeaImages::export(p4k, planet, &mut files)?;
     let radius = f64::from(planet.radius);
     let level = sea.as_ref().map(|sea| sea.sea.level);
-    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
+    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level, &mut files)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
     let air = Air::new(&planet.atmosphere, planet.air_radius())
         .and_then(|air| match &planet.volume_clouds {
@@ -126,7 +126,7 @@ fn export(
         radius,
         body_rotation: body.rotation,
         area: area.as_ref().zip(inside).map(|((_, area), air)| AreaScene {
-            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, color_fades: area.color_fades(), air,
+            body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, colors: area.colors(), air,
         }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),

@@ -53,7 +53,7 @@ impl BodyGround {
             Self::V4(ground) => (ground.height(up.to_array(), step), ground.mean_color(up, step)),
             Self::V5(ground) => {
                 let (height, color) = ground.point(up, step);
-                (height, GroundColors { close: color, middle: color, far: color })
+                (height, GroundColors { close: color, middle: color, far: color, bare: color, ..GroundColors::default() })
             }
         }
     }

@@ -14,6 +14,7 @@ use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, OpKind, Shad
 use crate::builder::{group_node_name, Builder, Constant, Setting};
 use crate::controls::{MaterialControls, NODE_NAME as CONTROLS_NODE};
 use crate::emit::{label, sample_node, stage_groups, uv_layer};
+use crate::far_texture::{uv_repeats, Levels, Repeats};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::palette::{palette_node, palette_output, Palette};
@@ -51,6 +52,8 @@ pub struct MaterialInputs<'a> {
     pub textures: &'a FxHashMap<&'a str, Option<String>>,
     /// The value of the scene's wear slider.
     pub instance_wear: f64,
+    /// Far from the camera it reads smaller textures (`far_texture.rs`). The caller has called [`Library::add_smaller_textures`].
+    pub shrinks_textures: bool,
     /// A thin sheet over another surface: it casts no shadow.
     pub casts_no_shadow: bool,
     /// The engine does not draw the back faces.
@@ -108,7 +111,7 @@ fn is_instance_glow(input: &GraphInput) -> bool {
 
 impl MaterialInputs<'_> {
     /// The constant for a parameter or packed field. `None`: the material has no value of its type.
-    fn constant(&self, input: &GraphInput) -> Option<Constant> {
+    pub(crate) fn constant(&self, input: &GraphInput) -> Option<Constant> {
         if is_instance_wear(input) {
             return Some(Constant::Float(self.instance_wear));
         }
@@ -168,6 +171,19 @@ impl Library {
 
         let controls = material.face.map(|face| self.controls_group(ptrs, face.all));
 
+        // Texture read -> how often it repeats on the UV set, and its mip group.
+        let mut smaller: FxHashMap<&str, (Repeats, usize)> = FxHashMap::default();
+        if material.shrinks_textures {
+            let mut repeats = uv_repeats(graph, &material);
+            smaller.extend(plan.samples.iter().filter_map(|sample| {
+                let texture = inputs[sample.op.texture.as_deref()?];
+                let group = self.find_mips(material.textures[&*texture.name].as_deref()?, texture)?;
+                Some((&*sample.op.id, (repeats.remove(&*sample.op.id)?, group)))
+            }));
+        }
+        let level_group = (!smaller.is_empty()).then(|| self.texture_level_group(ptrs));
+        let mut levels = Levels::default();
+
         let mut tree = NodeTree::default();
         let builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let mut body = MaterialBody {
@@ -188,11 +204,14 @@ impl Library {
         }
         for sample in &plan.samples {
             let texture = body.inputs[sample.op.texture.as_deref().expect("a texture read names its texture")];
-            let node = sample_node(&mut body.builder, self, sample.op, texture, material.textures[&*texture.name].as_deref());
+            let node = match smaller.get(&*sample.op.id) {
+                Some((_, group)) => body.group_node(self, *group),
+                None => sample_node(&mut body.builder, self, sample.op, texture, material.textures[&*texture.name].as_deref()),
+            };
             body.builder.tree.node_mut(node).label = label(sample.op.label.as_ref().unwrap_or(&texture.name));
             body.samples.insert(&sample.op.id, node);
             // The mip group of an image has no mark: another image would not make its levels again.
-            if sample.op.op == OpKind::Sample {
+            if sample.op.op == OpKind::Sample && !smaller.contains_key(&*sample.op.id) {
                 body.mark_texture_slot(self, node, texture);
             }
         }
@@ -206,6 +225,12 @@ impl Library {
             body.connect(self, sample.uv, (node, 0));
             if let Some(level) = sample.level {
                 body.connect(self, level, (node, 1));
+            }
+            if let (Some((repeats, _)), Some(group)) = (smaller.get(&*sample.op.id), level_group) {
+                let level = levels.of(&mut body.builder, repeats, |builder| {
+                    (builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[group], [0.0; 2]), 0)
+                });
+                body.builder.link(level, (node, 1));
             }
         }
         let lighting = body.group_node(self, lighting);

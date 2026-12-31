@@ -2720,6 +2720,13 @@ pictures of a bare tree have few of its twigs. Two pictures can show at the same
 Known difference: where the normal in a picture points away from the viewer, Cycles leaves out the light of the sky from behind the side of the
 box. These points are too dark. The light of the sun is right there.
 
+### UV density
+
+A mesh with a first UV set and a submesh whose submaterial takes a cover (`cover` in the table of its shader family) has the point attribute
+`starbreaker_uv_density` (`FLOAT`): the area of the first UV set on one square metre of the submesh, in the mesh's own units. It is
+0 where a submesh has no area. A material works out from it which size of its textures the camera needs
+([Smaller textures far away](#smaller-textures-far-away)). A reused mesh asset without it is written again.
+
 ### UV metric (shader-graph contract version 12)
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the
@@ -3965,6 +3972,29 @@ moves, turns its lens or has an animation. The points have no distance in them. 
 
 A package from before has no table and no switch, and opens as before.
 
+#### Smaller textures far away
+
+The game reads smaller sizes of a texture far from the camera. Blender reads the full image at any distance. Snow, sand and soil lie on a rock by
+the slope of its small bumps, so each far pixel was a mix of snow and rock: grey, where the rock of the game is white (WOR-4925).
+
+- **Which materials.** Each material of the package with the models that takes a cover (`cover` in the table of its shader family), with or without one.
+  All others, and all materials of other packages, read the full image.
+- **Which textures.** Each one that the first UV set moves over an area. Its node is the group `SB Mip <image>` with an image node for each size, not an Image
+  Texture node. The smaller sizes are packed PNG files in the `scene.blend` of the models (`starbreaker-nodes/src/mip_chain.rs`). A
+  texture whose file cannot be read this way stays full, and the export says so.
+- **Rule** (`starbreaker-nodes/src/far_texture.rs`). `level = log2(size × pixel × √density × repeats)`, not below 0: one texel is as large as one pixel.
+  `size` is the width of the exported image, `pixel` the length of one pixel of the picture on the surface in the metres of the model, `density` the
+  [UV density](#uv-density) and `repeats` how often the material repeats the texture. The game's graphics card does this: the shader reads with no
+  bias and with 16 times anisotropic filtering, which takes the short side of the pixel. The game loads one size more than that (WOR-4923), so
+  what it loads does not limit the picture.
+- **Repeats** come from the graph and the values of the material. Where the graph multiplies them by a value of the object, as the layers of a rock by
+  its `size`, the level follows that value of each object. A texture whose repeats change with the object in another way stays full, and the export says so.
+- The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
+  the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
+- **Distance.** That of each point. The game takes one distance for the object.
+- An image that the export made smaller (`_TEX2`) starts with that size.
+- A scene with no camera, and a panorama, read the full images.
+
 ### Sun, world and camera
 
 - The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The
@@ -3999,7 +4029,8 @@ The command first prints the points, the memory that Blender needs and the size 
 - the body has no place of that name.
 
 **Package.** `Packages/<body>_<latitude>_<longitude>_<width>km/`, for example `stanton4_36.21_-146.98_10km`, next to the package of the body.
-The images in `Data/` are the same files. The colours of the ground are in the mesh and need no image.
+The images in `Data/` are the same files. The colours of the ground are in the mesh and need no image. The folder also has the three images
+of the ground textures, see "Ground textures".
 
 **Scene**
 
@@ -4022,7 +4053,7 @@ pattern of some metres, and rock that stands out of the soil by the relief of it
 point has the mean of up to 4 × 4 colours. The game changes the colour with the distance from the camera (WOR-4847), so a point has three colours, and the
 material mixes them with the view distance:
 
-- `Ground Colour Close`: the near table under the ground texture. The texture itself is not in the package, only what it does to the mean colour. Moss makes the ground
+- `Ground Colour Close`: the near table under the ground texture, with only what the texture does to the mean colour. Moss makes the ground
   green, most other textures change it by less than 10 of 255.
 - `Ground Colour Middle`: the same with the middle table mixed in, which has the colours of plants and stones. It comes in from `MidLUTDist` of the terrain material on
   (55 m on microTech), and is there in full at 1.5 times that.
@@ -4031,6 +4062,26 @@ material mixes them with the view distance:
 The shares of the middle table and of the texture are means: the game has noise and a pattern there that are finer than the points. A package from before WOR-4847 has
 `Ground Colour` only, with the near table, and stays valid: its material reads that layer.
 
+**Ground textures** (WOR-4946, WOR-4947, bodies of tech `V4`). Nearer than 300 m the ground shows the textures of the game: moss, needles, stones, with their bumps and gloss. The rule was
+measured in WOR-4945:
+
+- All textures lie in one flat mapping from the pole: with `n` as the direction from the centre of the body, the place is `(0.5 + 0.5 * n.xy / (1 + |n.z|)) * repeats`, and
+  the whole numbers do not count. A texture repeats every 2.7 m at the equator and 5.3 m at the poles. As the game does, the material does not hide the repeats.
+- The climate of a point (`Ground Climate`) is a place in the table of the types. The material takes one entry and mixes none. In the last tenth of an entry a random part of the
+  render samples takes the next one. Bedrock has a type of its own.
+- The texture is an overlay on `Ground Colour Bare`, or from `close_to_middle` on on `Ground Colour`, and fades out from 50 to 300 m. `Ground Colour Close` and `Ground Colour Middle`
+  have the mean of the texture already, so the material uses them only for a type that is not in the package: a ring can have one that the area has not.
+- The gloss of the ground is that of `Ground Gloss`: red, and from `close_to_middle` on green. The texture is a detail on it: with `a = (1 - gloss)²`, the bumps have the strength
+  `s = sqrt(part) * a_ground / 0.25`, and the result is `a = sqrt((1 - part) * a_ground² + (s * a_texture)²)`. `part` is 1 to 50 m and 0 from 300 m on. So past 300 m the ground has the gloss
+  of its table and no bumps. Before WOR-4947 it had no gloss at any distance.
+- The normal of the texture lies on the normal of the ground, with its two axes along `u` and `v` of the mapping above. Ice of a sea has no bumps.
+- The material reads the level of the texture whose texel is as large as a pixel of the picture of the active camera.
+
+`ground_textures.png` has the types that the points of the area have, and no others, each at 1024 x 1024 with its smaller levels. That is the size that the game has in
+memory. `ground_bumps.png` has the normal and the gloss of the same textures at the same places: red is the normal along `u` and green that along `v`, as `128 + 127 * n`, and blue is the gloss.
+The height images are not in the package: the game moves the ground by them, by about 1 cm and only nearer than 25 m, and the mesh has a point every few metres. A package from before
+WOR-4946 has none of this and stays valid: its material shows the mean colours. One from before WOR-4947 has the colours and no `bumps`.
+
 A body of tech `V5` has no such tables: its colour comes from its global maps of the soil and of the rock, with the bands of the bare rock, snow and beaches, as the game
 has it from 512 m on. The images of the ground that the game adds nearer are not in it. So its three layers have the same colour.
 
@@ -4038,6 +4089,9 @@ has it from 512 m on. The images of the ground that the game adds nearer are not
 | --- | --- |
 | `Ground Colour` | Byte colour, sRGB. Alpha is the share of the colours of the area over that of the body from space: 1 in the area, 0 at the end of the rings. |
 | `Ground Colour Close`, `Ground Colour Middle` | The same for ground closer to the camera. |
+| `Ground Colour Bare` | With ground textures only. The near table alone, under the texture. |
+| `Ground Gloss` | With ground textures only. Byte colour, sRGB, not a colour: red is the gloss of the near table, green the same with the middle table mixed in, which has none. |
+| `Ground Climate` | With ground textures only. Three numbers: the humidity and the temperature, 0 to 1, and how far the ground is over the edge of bedrock. It is bedrock from 0 on. |
 | `Ground Height` | Bodies with a sea only. The height in the values of the height map, to compare with `surface.sea.level`. |
 
 **Light and camera.** The system file has the body at one hour of its day, and most places are then in the dark. The package turns the body around
@@ -4060,6 +4114,7 @@ area from the south, 25° down, or steeper where a hill is in the way. Both are 
 | `sun_direction` | To the sun, in the axes of the scene. |
 | `layers` | Names of the layers of the points. |
 | `colors` | Not in a package from before WOR-4847. `close`, `middle` and `far` are the names of the three colour layers. `close_to_middle` and `to_far` are the distances from the camera between which the material goes from `close` to `middle`, and from both to `far`. |
+| `textures` | Only with ground textures. `image` is the file with the colours of all of them, `bumps` that with their normals and gloss, `size` and `levels` are those of each. `types` has for each texture its `source` and `bumps` in the game data and `places`, the first texel of each level from the top left. `table` is the grey image with the number of the type for each climate (`size` entries on a side, humidity to the right, temperature down; `none` is a type that is not in the package), and `bedrock` the number of the one on bedrock, or null. `repeats`: see the mapping above. `fade` is the distance from the camera, in metres, between which they fade out. `layers` has the names of the layers of the colour (`under`) and of the gloss (`gloss`) under them, and of the climate. |
 
 In this package `camera` has metres from the origin of the scene, in its axes. `position`, `rotation` and `sun.direction` are as in the system
 file, with no `day_turn`.

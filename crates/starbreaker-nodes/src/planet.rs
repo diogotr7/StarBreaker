@@ -13,6 +13,7 @@
 //! The ground of an area ([`Library::area_tree`]) is a mesh with relief around the area, not around the centre of the
 //! body. Its vertices have the colours of the ground at three distances from the camera ([`GROUND_COLOR`], [`GroundFades`]) and, for
 //! a sea, its height ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
+//! Near the camera its textures can lie over the colour ([`crate::planet_ground_texture`]).
 //! The camera can be inside the air there ([`GroundAir::inside`]): then the air in front of the ground is a part of its
 //! material, because nothing else is between the two. In Cycles the shell of the air gives the ground its sky and dims its sun then, as
 //! for all that stands on it ([`crate::planet_sky_light`]), so the material has an output for Cycles without the two.
@@ -29,6 +30,8 @@ use crate::builder::{Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet_air::GroundAir;
+use crate::planet_ground_bumps::{GroundFinish, GROUND_GLOSS};
+use crate::planet_ground_texture::{GroundTextures, UnderTexture, GROUND_COLOR_BARE};
 use crate::planet_sea::{Sea, SeaLook, SeaPlace};
 use crate::planet_water::Water;
 use crate::surface::TextureFile;
@@ -65,6 +68,15 @@ pub struct GroundFades {
     pub far: [f64; 2],
 }
 
+/// What gives the colour of an area near the camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AreaColors<'a> {
+    pub fades: GroundFades,
+    /// With them the mesh also has the layers [`GROUND_COLOR_BARE`](crate::GROUND_COLOR_BARE), [`GROUND_GLOSS`](crate::GROUND_GLOSS) and
+    /// [`GROUND_CLIMATE`](crate::GROUND_CLIMATE).
+    pub textures: Option<GroundTextures<'a>>,
+}
+
 /// The images that give the colour of a body. The paths are relative to the `.blend` file (`//...`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ground<'a> {
@@ -84,6 +96,8 @@ pub enum Ground<'a> {
 
 /// What the ground is, with no light yet.
 struct GroundLook<'a> {
+    /// In the axes of the scene.
+    normal: SocketRef,
     smoothness: Operand,
     reflectance: Operand,
     water: Option<(SeaPlace, Water)>,
@@ -102,12 +116,12 @@ impl Library {
     }
 
     /// The tree of an area of the body at the address `body`: an object with the same axes, in any place, whose mesh
-    /// has the three layers of the colour and, with a sea, [`GROUND_HEIGHT`].
-    pub fn area_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, fades: GroundFades, body: u64) -> NodeTree {
-        self.ground_tree(ptrs, surface, Some((body, fades)))
+    /// has the layers of the colour and, with a sea, [`GROUND_HEIGHT`].
+    pub fn area_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, colors: &AreaColors, body: u64) -> NodeTree {
+        self.ground_tree(ptrs, surface, Some((body, colors)))
     }
 
-    fn ground_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, area: Option<(u64, GroundFades)>) -> NodeTree {
+    fn ground_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, area: Option<(u64, &AreaColors)>) -> NodeTree {
         let area_of = area.map(|(body, _)| body);
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
@@ -118,8 +132,10 @@ impl Library {
             Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
             Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
         };
-        if let Some((_, fades)) = area {
-            let (color, part) = builder.area_color(fades);
+        let mut finish = None;
+        if let Some((_, colors)) = area {
+            let (color, part);
+            (color, part, finish) = self.area_color(&mut builder, colors);
             albedo = builder.mixed(albedo.into(), color.into(), part, "Near And Far Colour");
         }
         let sea = surface.sea.map(|sea| {
@@ -131,10 +147,23 @@ impl Library {
             _ => None,
         };
         let mut albedo = ice.as_ref().map_or(albedo, |ice| ice.albedo);
-        let (mut reflectance, smoothness) = match &ice {
+        let (mut reflectance, mut smoothness) = match &ice {
             Some(ice) => (Operand::from(ice.reflectance), Operand::from(ice.smoothness)),
             None => (surface.reflectance.into(), 0.0.into()),
         };
+        let geometry = builder.add("ShaderNodeNewGeometry");
+        let mut normal = builder.output(geometry, "Normal");
+        if let Some(finish) = finish {
+            (normal, smoothness) = match (sea, smoothness) {
+                // The ice is flat and has its own smoothness, which is 0 on land.
+                (Some((place, SeaLook::Ice(_))), of_ice) => {
+                    let land = builder.number("SUBTRACT", &[1.0.into(), place.is_sea.into()], "Is Land");
+                    let smoothness = builder.number("MULTIPLY_ADD", &[finish.smoothness.into(), land.into(), of_ice], "Smoothness Of Land And Sea");
+                    (builder.mixed(finish.normal.into(), normal.into(), place.is_sea, "Normal Of Land And Sea"), smoothness.into())
+                }
+                _ => (finish.normal, finish.smoothness.into()),
+            };
+        }
         // What the air in front does not let through is taken from all that the ground gives back.
         let in_front = surface.air.inside.as_ref().map(|inside| {
             let position = builder.position_from(body);
@@ -151,7 +180,7 @@ impl Library {
             Some((place, SeaLook::Water(water))) => Some((place, water)),
             _ => None,
         };
-        let look = GroundLook { smoothness, reflectance, water, body, air: &surface.air, haze: in_front.as_ref().map(|seen| seen.light) };
+        let look = GroundLook { normal, smoothness, reflectance, water, body, air: &surface.air, haze: in_front.as_ref().map(|seen| seen.light) };
         let sun = match &in_front {
             Some(seen) if water.is_some() => builder.vector("MULTIPLY", &[light.sun.into(), seen.through.into()], "Sun Through Both"),
             _ => light.sun,
@@ -171,10 +200,8 @@ impl Library {
     /// to the water and from there to the viewer. `albedo` has that part already.
     fn lit_ground(&mut self, builder: &mut Builder, look: &GroundLook, albedo: SocketRef, sky: Operand, sun: SocketRef) -> SocketRef {
         let lighting = self.fixed_node(builder, SURFACE_GROUP, "");
-        let geometry = builder.add("ShaderNodeNewGeometry");
-        let normal = builder.output(geometry, "Normal");
         for (name, value) in [
-            ("Albedo", albedo.into()), ("Normal", normal.into()), ("Emission", sky), ("Smoothness", look.smoothness), ("Reflectance", look.reflectance),
+            ("Albedo", albedo.into()), ("Normal", look.normal.into()), ("Emission", sky), ("Smoothness", look.smoothness), ("Reflectance", look.reflectance),
             ("Alpha", 1.0.into()),
         ] {
             let index = builder.tree.node_ref(lighting).inputs().position(|socket| socket.name == name);
@@ -190,6 +217,42 @@ impl Library {
         builder.link(ground, (sum, 0));
         builder.link(haze, (sum, 1));
         (sum, 0)
+    }
+
+    /// The colour of the ground of an area at its distance from the camera, and the part of it over the colour from space. With textures also
+    /// the normal and the smoothness.
+    fn area_color(&mut self, builder: &mut Builder, AreaColors { fades, textures }: &AreaColors) -> (SocketRef, SocketRef, Option<GroundFinish>) {
+        let [close, middle, far] = [GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_COLOR].map(|layer| builder.color_layer(layer));
+        let camera = builder.add("ShaderNodeCameraData");
+        let distance = builder.output(camera, "View Distance");
+        let [to_middle, to_far] = [(fades.middle, "To Middle Colour"), (fades.far, "To Far Colour")].map(|([start, end], label)| {
+            let scale = 1.0 / (end - start);
+            let way = builder.number("MULTIPLY_ADD", &[distance.into(), scale.into(), (-start * scale).into()], "");
+            let way = builder.number("MAXIMUM", &[way.into(), 0.0.into()], "");
+            builder.number("MINIMUM", &[way.into(), 1.0.into()], label)
+        });
+        let [close, middle, far_color] = [close, middle, far].map(|node| builder.output(node, "Color"));
+        let near = builder.mixed(close.into(), middle.into(), to_middle, "Colour With Ground Texture");
+        let mut color = builder.mixed(near.into(), far_color.into(), to_far, "Colour At Distance");
+        let part = builder.output(far, "Alpha");
+        let mut finish = None;
+        if let Some(textures) = textures {
+            let bare = builder.color_layer(GROUND_COLOR_BARE);
+            let bare = builder.output(bare, "Color");
+            // The far colour is the near table with the middle one, and no texture.
+            let base = builder.mixed(bare.into(), far_color.into(), to_middle, "Colour Under Ground Texture");
+            let gloss = builder.color_layer(GROUND_GLOSS);
+            let gloss = builder.output(gloss, "Color");
+            let [near, with_middle, _] = builder.split("ShaderNodeSeparateColor", gloss);
+            let more = builder.number("SUBTRACT", &[with_middle.into(), near.into()], "");
+            let smoothness = builder.number("MULTIPLY_ADD", &[more.into(), to_middle.into(), near.into()], "Smoothness Under Ground Texture");
+            let textured;
+            (color, textured) = self.textured_ground(builder, textures, &UnderTexture { plain: color, base, gone: to_far, distance, smoothness });
+            // The body from space has none.
+            let smoothness = builder.number("MULTIPLY", &[textured.smoothness.into(), part.into()], "Smoothness Of The Area");
+            finish = Some(GroundFinish { smoothness, ..textured });
+        }
+        (color, part, finish)
     }
 
     fn rock_color(&mut self, builder: &mut Builder, uv: SocketRef, climate: &str, colors: [&str; 2]) -> SocketRef {
@@ -225,24 +288,10 @@ impl Library {
 }
 
 impl Builder<'_> {
-    /// The colour of the ground of an area at its distance from the camera, and the part of it over the colour from space.
-    fn area_color(&mut self, fades: GroundFades) -> (SocketRef, SocketRef) {
-        let [close, middle, far] = [GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_COLOR].map(|layer| {
-            let node = self.labelled("ShaderNodeVertexColor", layer);
-            self.set(node, "layer_name", Setting::Text(layer));
-            node
-        });
-        let camera = self.add("ShaderNodeCameraData");
-        let distance = self.output(camera, "View Distance");
-        let [to_middle, to_far] = [(fades.middle, "To Middle Colour"), (fades.far, "To Far Colour")].map(|([start, end], label)| {
-            let scale = 1.0 / (end - start);
-            let way = self.number("MULTIPLY_ADD", &[distance.into(), scale.into(), (-start * scale).into()], "");
-            let way = self.number("MAXIMUM", &[way.into(), 0.0.into()], "");
-            self.number("MINIMUM", &[way.into(), 1.0.into()], label)
-        });
-        let [close, middle, far_color] = [close, middle, far].map(|node| self.output(node, "Color"));
-        let near = self.mixed(close.into(), middle.into(), to_middle, "Colour With Ground Texture");
-        (self.mixed(near.into(), far_color.into(), to_far, "Colour At Distance"), self.output(far, "Alpha"))
+    fn color_layer(&mut self, layer: &str) -> usize {
+        let node = self.labelled("ShaderNodeVertexColor", layer);
+        self.set(node, "layer_name", Setting::Text(layer));
+        node
     }
 
     /// The place of the direction `up` on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.
@@ -267,7 +316,7 @@ impl Builder<'_> {
     }
 
     /// The point from the centre of that object, in its axes and units.
-    fn position_from(&mut self, body: u64) -> SocketRef {
+    pub(crate) fn position_from(&mut self, body: u64) -> SocketRef {
         let coordinates = self.add("ShaderNodeTexCoord");
         self.tree.node_mut(coordinates).id_ptr = body;
         self.output(coordinates, "Object")

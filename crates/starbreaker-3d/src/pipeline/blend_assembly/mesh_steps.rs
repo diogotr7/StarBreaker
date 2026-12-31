@@ -12,6 +12,9 @@
 //!   (`starbreaker_uv_metric`, contract v12) for a mesh with a submaterial of
 //!   a family whose table has a `pixel_derivatives` rule (`HairPBR`): the material makes the exact
 //!   screen derivatives of the UV set from it.
+//! - [`reads_uv_density`], [`vertex_uv_density`]: how much of the UV set is on one
+//!   square metre (`starbreaker_uv_density`), for a mesh with a submaterial that takes a cover: the material
+//!   works out from it which size of its textures the camera needs (`starbreaker_nodes`, `far_texture.rs`).
 //! - [`reads_unpacked_color`]: the values that a plant packs in the bits of its
 //!   vertex colour (contract v15), for a mesh with a submaterial that the family
 //!   table's `packed_color` rule names. A shader cannot unpack them between
@@ -33,13 +36,16 @@ use starbreaker_blend::{
     build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
-use starbreaker_nodes::{BOX_AXIS_ATTRIBUTES, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
+use starbreaker_nodes::{
+    BOX_AXIS_ATTRIBUTES, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE, UV_DENSITY_ATTRIBUTE,
+};
 use starbreaker_shadergraph::binding::MeshSteps;
 use starbreaker_shadergraph::unpack_color;
 
 use crate::mtl::MtlFile;
 use crate::picture_box::box_attributes;
 use crate::shader_graph::pass_opacity::{binding_table, binding_tables};
+use crate::shader_graph::takes_cover;
 use crate::types::Mesh;
 
 /// The attribute names, in the order of [`vertex_steps`]'s six vectors.
@@ -131,6 +137,38 @@ pub(crate) fn vertex_uv_metric(mesh: &Mesh) -> Option<Vec<[f32; 3]>> {
     Some(sums.iter().zip(&weights).map(|(m, &w)| if w > 0.0 { scale(*m, 1.0 / w) } else { [0.0; 3] }).collect())
 }
 
+/// True when the mesh has a first UV set and a submesh whose submaterial takes a cover ([`takes_cover`]).
+pub(crate) fn reads_uv_density(mesh: &Mesh, materials: &Option<MtlFile>) -> bool {
+    let (Some(_), Some(mtl)) = (&mesh.uvs, materials) else {
+        return false;
+    };
+    mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(takes_cover)
+}
+
+/// For each vertex the area of the first UV set on one square metre of its submesh: nearly the number that the game has in the
+/// record of the submesh ([`crate::ivo::skin::SubMeshDescriptor::uv_density`]). 0 where a submesh has no area. `None`: no UV set.
+pub(crate) fn vertex_uv_density(mesh: &Mesh) -> Option<Vec<f32>> {
+    let uv = mesh.uvs.as_ref()?;
+    let mut densities = vec![0.0; mesh.positions.len()];
+    for submesh in &mesh.submeshes {
+        let first = submesh.first_index as usize;
+        let indices = mesh.indices.get(first..first + submesh.num_indices as usize)?;
+        let (mut on_uv, mut on_surface) = (0.0f64, 0.0f64);
+        for corners in indices.chunks_exact(3) {
+            let [a, b, c] = [corners[0] as usize, corners[1] as usize, corners[2] as usize];
+            let normal = cross(sub(mesh.positions[b], mesh.positions[a]), sub(mesh.positions[c], mesh.positions[a]));
+            let [ab, ac] = [b, c].map(|corner| [uv[corner][0] - uv[a][0], uv[corner][1] - uv[a][1]]);
+            // Both are two times the area of the triangle.
+            on_surface += f64::from(dot(normal, normal).sqrt());
+            on_uv += f64::from((ab[0] * ac[1] - ab[1] * ac[0]).abs());
+        }
+        if on_surface > 0.0 {
+            indices.iter().for_each(|index| densities[*index as usize] = (on_uv / on_surface) as f32);
+        }
+    }
+    Some(densities)
+}
+
 /// True when an uncompressed `.blend` has each attribute in `names`.
 pub(crate) fn has_attributes(blend_bytes: &[u8], names: &[&str]) -> bool {
     names.iter().all(|name| {
@@ -145,8 +183,8 @@ fn has_pictures(mesh: &Mesh, materials: &Option<MtlFile>) -> bool {
 }
 
 /// The attributes that the graphs of the mesh's submaterials read: the
-/// mesh steps, the UV metric, the unpacked vertex colour, the box of pictures,
-/// or none.
+/// mesh steps, the UV metric, the UV density, the unpacked vertex colour, the box
+/// of pictures, or none.
 pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<&'static str> {
     let mut names = Vec::new();
     if reads_mesh_steps(mesh, materials) {
@@ -154,6 +192,9 @@ pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec
     }
     if reads_uv_metric(mesh, materials) {
         names.push(UV_METRIC_ATTRIBUTE);
+    }
+    if reads_uv_density(mesh, materials) {
+        names.push(UV_DENSITY_ATTRIBUTE);
     }
     if reads_unpacked_color(mesh, materials) {
         names.extend([UNPACKED_COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE]);
@@ -321,6 +362,11 @@ impl MeshStepLayers {
         if reads_uv_metric(mesh, materials) {
             if let Some(metric) = vertex_uv_metric(mesh) {
                 values.push(vectors(UV_METRIC_ATTRIBUTE, metric));
+            }
+        }
+        if reads_uv_density(mesh, materials) {
+            if let Some(densities) = vertex_uv_density(mesh) {
+                values.push((UV_DENSITY_ATTRIBUTE, ATTR_TYPE_FLOAT, densities.iter().flat_map(|density| density.to_le_bytes()).collect()));
             }
         }
         if let Some(colors) = mesh.colors.as_ref().filter(|_| reads_unpacked_color(mesh, materials)) {

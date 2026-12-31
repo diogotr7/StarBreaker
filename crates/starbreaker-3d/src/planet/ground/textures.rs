@@ -3,7 +3,8 @@
 //!
 //! Close by, a ground texture lies over the colour as an overlay. The texture repeats every few metres, which is too small
 //! for the points of an area. But most textures also change the mean colour, and moss does so by much: it takes more than half
-//! of the blue away. [`Overlay`] has that mean for each colour under the texture.
+//! of the blue away. [`Overlay`] has that mean for each colour under the texture. The images themselves are for a camera near the ground:
+//! [`TextureTypes`] says which one a point has, and `texture_atlas` puts them into the package.
 //!
 //! From some distance on, the middle colour table shows in patches whose edges come from a noise image. Between two points
 //! of an area there are many patches, so [`Breakup::share`] is the mean of the noise and not one texel of it.
@@ -69,7 +70,63 @@ impl Overlay {
     }
 }
 
-/// The ground textures of a body.
+/// The texture of each climate of a body, with no images.
+pub(in crate::planet) struct TextureTypes {
+    /// The place in `files` for each climate: the humidity goes to the right and the temperature down.
+    pub table: Vec<u8>,
+    /// The P4k paths of the textures.
+    pub files: Vec<String>,
+    /// The place in `files` of the one on bedrock.
+    pub bedrock: u8,
+}
+
+impl TextureTypes {
+    pub(in crate::planet) fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
+        let lacks = |reason: String| planet_error(&planet.container, reason);
+        let table = &planet.ground.texture_table;
+        if table.is_empty() || table.iter().any(|row| row.len() != table.len()) {
+            return Err(lacks("groundTexIDLUT is not a square".to_owned()));
+        }
+        let table: Vec<u8> = table.iter().flatten().map(|value| value & TEXTURE_BITS).collect();
+        let mut used = table.clone();
+        used.push(BEDROCK_TEXTURE);
+        used.sort_unstable();
+        used.dedup();
+        let files = used.iter()
+            .map(|number| {
+                let name = planet.ground.textures.get(usize::from(*number))
+                    .ok_or_else(|| lacks(format!("groundTexIDLUT has {number}, but there are {} ground textures", planet.ground.textures.len())))?;
+                image_path(p4k, &planet.container, "groundLayers", &format!("{TEXTURES}/{name}"))
+            })
+            .collect::<Result<_, Error>>()?;
+        let place = |number: u8| used.partition_point(|used| *used < number) as u8;
+        Ok(Self { table: table.into_iter().map(place).collect(), files, bedrock: place(BEDROCK_TEXTURE) })
+    }
+
+    /// Entries on a side of the table.
+    pub(in crate::planet) fn size(&self) -> usize {
+        self.table.len().isqrt()
+    }
+
+    /// The place in `files` for a point of the ground: [`GroundColors::soil`](super::GroundColors::soil).
+    pub(in crate::planet) fn of_point(&self, [humidity, temperature, bedrock]: [f32; 3]) -> u8 {
+        if bedrock >= 0.0 { self.bedrock } else { self.table[entry(self.size(), [humidity, temperature].map(f64::from))] }
+    }
+}
+
+/// The entry of a climate in a table with `size` entries on a side. The game takes one entry and mixes none.
+fn entry(size: usize, climate: [f64; 2]) -> usize {
+    let [column, row] = climate.map(|value| ((value * size as f64) as usize).min(size - 1));
+    row * size + column
+}
+
+/// How often a ground texture repeats on the whole pole mapping, from 0 to 1 (`Planet_CalculateUVCoords`). `radius` is in metres. The two numbers are
+/// constants of the shader, and no body sets them (WOR-4945).
+pub(in crate::planet) fn texture_repeats(radius: f64) -> f64 {
+    (radius / 32.0).floor() * 24.0
+}
+
+/// The mean colours of the ground textures of a body.
 pub(super) struct GroundTextures {
     /// Entries on a side of `table`.
     size: usize,
@@ -85,32 +142,15 @@ impl GroundTextures {
     }
 
     pub(super) fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
-        let lacks = |reason: String| planet_error(&planet.container, reason);
-        let table = &planet.ground.texture_table;
-        if table.is_empty() || table.iter().any(|row| row.len() != table.len()) {
-            return Err(lacks("groundTexIDLUT is not a square".to_owned()));
-        }
-        let table: Vec<u8> = table.iter().flatten().map(|value| value & TEXTURE_BITS).collect();
-        let mut used = table.clone();
-        used.push(BEDROCK_TEXTURE);
-        used.sort_unstable();
-        used.dedup();
-        let overlays = used.par_iter()
-            .map(|number| {
-                let name = planet.ground.textures.get(usize::from(*number))
-                    .ok_or_else(|| lacks(format!("groundTexIDLUT has {number}, but there are {} ground textures", planet.ground.textures.len())))?;
-                read_overlay(p4k, &image_path(p4k, &planet.container, "groundLayers", &format!("{TEXTURES}/{name}"))?)
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        let place = |number: u8| used.partition_point(|used| *used < number);
-        let bedrock = overlays[place(BEDROCK_TEXTURE)];
-        Ok(Self::new(table.into_iter().map(|number| place(number) as u8).collect(), overlays, bedrock))
+        let TextureTypes { table, files, bedrock } = TextureTypes::load(p4k, planet)?;
+        let overlays = files.par_iter().map(|file| read_overlay(p4k, file)).collect::<Result<Vec<_>, Error>>()?;
+        let bedrock = overlays[usize::from(bedrock)];
+        Ok(Self::new(table, overlays, bedrock))
     }
 
-    /// The texture of the soil at a climate. The game takes one entry and mixes none.
+    /// The texture of the soil at a climate.
     pub(super) fn soil(&self, climate: [f64; 2]) -> &Overlay {
-        let [column, row] = climate.map(|value| ((value * self.size as f64) as usize).min(self.size - 1));
-        &self.overlays[usize::from(self.table[row * self.size + column])]
+        &self.overlays[usize::from(self.table[entry(self.size, climate)])]
     }
 
     pub(super) fn bedrock(&self) -> &Overlay {
