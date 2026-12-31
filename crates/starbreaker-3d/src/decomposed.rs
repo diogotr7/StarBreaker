@@ -4749,7 +4749,7 @@ fn register_livery_usage(
     }
 }
 
-fn material_source_path(
+pub(crate) fn material_source_path(
     p4k: &MappedP4k,
     materials: &MtlFile,
     material_path: &str,

@@ -513,7 +513,8 @@ pub fn socpaks_to_glb(
             false,
         ) {
             Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
-                let mesh = flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path);
+                let mut mesh = flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path);
+                blend_assembly::glb_decal_lift::lift_interior(&mut mesh, &mtl);
                 Some((mesh, mtl, nmc))
             }
             Err(e) => {

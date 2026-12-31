@@ -675,6 +675,8 @@ goes down as a whole. No sheet is raised.
 longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
 WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
+A bundled `.glb` has no modifier: its decal vertices are written at their lifted place, by the same rule
+(WOR-4819, `glb_decal_lift.rs`).
 
 An object of a character (body, clothes, items) gets at most 0.5 % of the thinnest side of its mesh, times the
 scale of the object, and at most 0.5 mm (WOR-4073). The add-on puts the same limit on each item that it links, so
