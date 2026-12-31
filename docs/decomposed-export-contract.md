@@ -3965,6 +3965,7 @@ Without it, the package is the one of the chapter above. A body whose ground or 
 
 - `rocks` also has the kind that is no rock and does not grow: icebergs, piles of snow and junk. They are an object of their own in the scene.
 - Each object stands where the game has it, with its size and turn. There is no random scatter and no setting for the density.
+- The game stops drawing small plants and stones far from the camera. The package keeps them at every distance.
 - `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
   is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
 - **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says how
@@ -3990,7 +3991,7 @@ and the object has the turn from the axes of the body to `area.axes`.
 - Plants and minerals that players harvest, creatures, and decals.
 
 **Not compared with the game:** coasts, the areas that keep objects away (around outposts), ice, and models with a random lean. They follow the
-game's program. The objects of one forest on microTech were compared one by one (WOR-4746).
+game's program. The objects of one forest and of one steep snow slope on microTech were compared one by one (WOR-4746, WOR-4831).
 
 ### Refused bodies
 
