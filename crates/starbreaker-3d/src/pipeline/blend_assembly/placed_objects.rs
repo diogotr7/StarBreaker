@@ -4,8 +4,8 @@
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
 //! model and is not in the scene: only the modifier reads it.
 //!
-//! A point also has the values that the material of its model takes from the ground there, and its own number, or on a
-//! body of planet tech V5 its health, its season and the height of its ground ([`point_values`]).
+//! A point also has the values that the material of its model takes from the ground there, its own number and its season, or
+//! on a body of planet tech V5 its health, the season of its place and the height of its ground ([`point_values`]).
 
 use std::collections::HashMap;
 
@@ -18,7 +18,7 @@ use super::planet_clouds::write_collection;
 use super::planet_scene::{object, Place, PlanetScene};
 use super::*;
 use crate::pipeline::ModelLibrary;
-use crate::planet::{CoverLook, ObjectKind, ObjectValues, PlacedObject, PlacedObjects, SoilLook};
+use crate::planet::{CoverLook, ObjectKind, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 
 /// The Cycles setting for the number of see-through surfaces on one ray. With the 8 of a new scene thick grass is black
 /// (WOR-4696). A chosen value, not game data.
@@ -40,8 +40,9 @@ pub(crate) struct PlacedScene<'a> {
 impl PlanetScene<'_> {
     /// Adds one object for each kind to `objects`, and their datablocks to `blocks`. Gives the blocks of the linked
     /// models, which come after all other datablocks.
+    /// `air_shell` is the address of the shell of the air, for a camera inside it.
     pub(super) fn write_placed(
-        &self, scene: &PlacedScene, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
+        &self, scene: &PlacedScene, air_shell: Option<u64>, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
     ) -> Result<Vec<u8>, Error> {
         let PlacedScene { placed, library, origin, place } = *scene;
         let count = library.models.len();
@@ -77,7 +78,7 @@ impl PlanetScene<'_> {
             child
         }).collect();
         write_collection(ptrs, blocks, models, &format!("{} Models", self.body), &[], &children);
-        let group = placed_objects_group(ptrs, models);
+        let group = placed_objects_group(ptrs, models, air_shell);
 
         for kind in ObjectKind::ALL {
             let of_kind: Vec<&PlacedObject> = placed.objects.iter().filter(|object| object.kind == kind).collect();
@@ -126,6 +127,7 @@ fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place)
     // A model with no cover does not read the values of one.
     let no_cover = CoverLook { color: [0.0; 3], smoothness: 0.0, slope_limit: 0.0, falloff: 0.0, faces_up: false };
     let covers: Vec<CoverLook> = soils.iter().map(|soil| soil.cover.unwrap_or(no_cover)).collect();
+    let seasons: Vec<Season> = objects.iter().filter_map(|object| object.season()).collect();
     let color = |[red, green, blue, _]: [f32; 4]| [red, green, blue];
     let cover = |of: fn(&CoverLook) -> f32| covers.iter().map(of).collect::<Vec<_>>();
     vec![
@@ -141,5 +143,7 @@ fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place)
         numbers("cover_falloff", cover(|cover| cover.falloff)),
         numbers("cover_faces_up", cover(|cover| f32::from(u8::from(cover.faces_up)))),
         numbers("object_number", objects.iter().filter_map(|object| object.number()).map(f32::from).collect()),
+        numbers("season_offset", seasons.iter().map(|season| season.offset).collect()),
+        numbers("health", seasons.iter().map(|season| season.health).collect()),
     ]
 }

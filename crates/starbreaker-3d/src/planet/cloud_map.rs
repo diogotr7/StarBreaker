@@ -18,6 +18,7 @@ use std::f64::consts::{PI, TAU};
 
 use glam::DVec3;
 use rayon::prelude::*;
+use starbreaker_nodes::extinction_to_sun;
 
 use super::air::GAME_RADIUS;
 use super::clouds::{CloudEdge, CloudRule, Map};
@@ -70,7 +71,7 @@ pub(super) fn texel_length([width, height]: [usize; 2], radius: f64) -> f64 {
 }
 
 fn column(rule: &CloudRule, uv: [f64; 2], extinctions: DVec3) -> Column {
-    let extinction = extinctions.element_sum() / 3.0;
+    let [extinction, to_sun] = [extinctions.element_sum() / 3.0, extinction_to_sun(extinctions.to_array())];
     let (place, up) = (rule.place(uv), up_at(uv));
     let [bottom, top] = rule.layer;
     let step = (top - bottom) / STEPS as f64;
@@ -81,10 +82,10 @@ fn column(rule: &CloudRule, uv: [f64; 2], extinctions: DVec3) -> Column {
         if density < THINNEST {
             continue;
         }
-        let edge = edge(&rule.clouds.scattering.edge, density, occlusion, sum.density * extinction);
+        let edge = edge(&rule.clouds.scattering.edge, density, occlusion, sum.density * to_sun);
         let taken = through * -(-(extinction * density + edge) * step).exp_m1();
         through -= taken;
-        let forward = taken * (-sum.density * extinction).exp();
+        let forward = taken * (-sum.density * to_sun).exp();
         sum.forward += forward;
         sum.forward_through += forward * (-(extinctions * density + edge) * rule.local_length).exp();
         sum.density += density * step;

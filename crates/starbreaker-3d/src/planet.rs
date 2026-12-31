@@ -9,7 +9,7 @@
 //! with the P4k path of every file they came from.
 //! `ale` reads the chunk and its JSON, `material` follows the terrain `.mtl`
 //! to the global maps, `color_table` checks the colour tables.
-//! [`far_colors`] makes the colour table that the game uses from far away.
+//! [`far_colors`] makes the colour table that the game uses from far away, and [`middle_colors`] the one for nearer ground.
 //!
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
@@ -70,12 +70,12 @@ mod tree_tests;
 pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
-pub use far_colors::{ObjectPresets, far_colors};
-pub use ground::{Area, AreaCost, BodyGround, Ground, GroundSettings, GroundV5, GroundV5Settings, plan_area};
+pub use far_colors::{ObjectPresets, far_colors, middle_colors};
+pub use ground::{Area, AreaCost, BodyGround, Ground, GroundColors, GroundSettings, GroundV5, GroundV5Settings, plan_area};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
-pub use placed::{CoverLook, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, SoilLook};
+pub use placed::{CoverLook, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
@@ -343,7 +343,7 @@ fn read_text(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<(String, Vec<u8
 
 /// `v5` is the text of `source` for a tech v5 body, which has more settings of its ground.
 fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: Option<&[u8]>) -> Result<Planet, Error> {
-    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets } =
+    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets, ground_textures } =
         source.data;
     let sphere = general.sphere;
     if !(sphere.radius.is_finite() && sphere.radius > 0.0) {
@@ -430,6 +430,8 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             humidity_influence: general.layers.humidity_influence,
             temperature_influence: general.layers.temperature_influence,
             bedrock_slope: sphere.bedrock_slope,
+            textures: general.layers.ground.into_iter().map(|layer| layer.texture).collect(),
+            texture_table: ground_textures,
             v5,
         },
         near_colors: table("nearColorGlossLUT", near_colors)?,

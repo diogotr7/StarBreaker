@@ -65,6 +65,8 @@ pub(super) struct Data {
     pub splat_size: [u32; 2],
     #[serde(rename = "objectPresetLUT")]
     pub object_presets: Vec<Vec<u8>>,
+    #[serde(rename = "groundTexIDLUT")]
+    pub ground_textures: Vec<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +91,14 @@ pub(super) struct Layers {
     pub humidity_influence: f32,
     #[serde(rename = "localTemperatureInfluence")]
     pub temperature_influence: f32,
+    #[serde(rename = "groundLayers")]
+    pub ground: Vec<GroundLayer>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct GroundLayer {
+    #[serde(rename = "textureName")]
+    pub texture: String,
 }
 
 #[derive(Deserialize)]

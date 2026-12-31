@@ -3,7 +3,7 @@
 use glam::DVec3;
 use starbreaker_p4k::MappedP4k;
 
-use super::{Area, Ground, GroundV5};
+use super::{Area, Ground, GroundColors, GroundV5};
 use crate::Error;
 use crate::planet::{Planet, PlanetTech};
 
@@ -38,19 +38,23 @@ impl BodyGround {
         }
     }
 
-    /// The mean colour of the ground around a point, for points that are `step` metres apart.
-    pub(in crate::planet) fn mean_color(&self, up: DVec3, step: f64) -> [f32; 3] {
+    /// The mean colour of the ground around a point, for points that are `step` metres apart, as it is far from the camera.
+    pub(in crate::planet) fn far_color(&self, up: DVec3, step: f64) -> [f32; 3] {
         match self {
-            Self::V4(ground) => ground.mean_color(up, step),
+            Self::V4(ground) => ground.mean_color(up, step).far,
             Self::V5(ground) => ground.mean_color(up, step),
         }
     }
 
-    /// The height and the mean colour of a point. The rule of a v5 body works out both at once.
-    pub(in crate::planet) fn point(&self, up: DVec3, step: f64) -> (f64, [f32; 3]) {
+    /// The height and the mean colours of a point. The rule of a v5 body works out both at once, and has one colour for all
+    /// distances from the camera.
+    pub(in crate::planet) fn point(&self, up: DVec3, step: f64) -> (f64, GroundColors) {
         match self {
             Self::V4(ground) => (ground.height(up.to_array(), step), ground.mean_color(up, step)),
-            Self::V5(ground) => ground.point(up, step),
+            Self::V5(ground) => {
+                let (height, color) = ground.point(up, step);
+                (height, GroundColors { close: color, middle: color, far: color })
+            }
         }
     }
 }

@@ -8,7 +8,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::rock::Rock;
 use super::{GroundV5, whole_steps};
-use crate::planet::{BodyGround, Ground, ObjectRules, Planet, find_planet, plan_area};
+use crate::planet::{BodyGround, Ground, GroundColors, ObjectRules, Planet, find_planet, plan_area};
 
 /// Places of objects of two GPU frames.
 const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1.tsv");
@@ -139,8 +139,9 @@ fn an_area_of_nyx1_has_heights_colours_and_a_cost() {
 
     let up = DVec3::from(centre).normalize();
     for step in [0.0, 0.5, 30.0, 5000.0] {
-        let (height, color) = ground.point(up, step);
-        assert_eq!((height, color), (ground.height(centre, step), ground.mean_color(up, step)), "{step}");
+        let (height, GroundColors { close, middle, far: color }) = ground.point(up, step);
+        assert_eq!((height, color), (ground.height(centre, step), ground.far_color(up, step)), "{step}");
+        assert_eq!([close, middle], [color; 2], "one colour for all distances from the camera");
         assert!(color.iter().all(|channel| (0.0..=1.0).contains(channel)), "{color:?}");
         assert!((height - ground.height(centre, 0.0)).abs() < 200.0, "{step}: {height}");
     }

@@ -6,7 +6,7 @@
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use starbreaker_3d::planet::{Area, Ground, GroundView, Picture, Planet, direction, find_planet, named_places, plan_area};
+use starbreaker_3d::planet::{Area, Ground, GroundColors, GroundView, Picture, Planet, direction, find_planet, named_places, plan_area};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
@@ -138,9 +138,71 @@ fn an_area_of_daymar_has_heights_colours_and_a_cost() {
     println!("rms to the average of the ground: coarse step {:.2} m, picked points {:.2} m", (averaged / 529.0).sqrt(), (picked / 529.0).sqrt());
     assert!(averaged < picked, "{averaged} {picked}");
 
-    let colors = ground.colors(&coarse);
+    let colors: Vec<[f32; 3]> = ground.colors(&coarse).into_iter().map(|colors| colors.far).collect();
     assert_eq!(colors.len() as u64, coarse.points());
     assert!(colors.iter().flatten().all(|channel| (0.0..=1.0).contains(channel)) && colors.iter().any(|color| color != &colors[0]));
+}
+
+/// Linear to sRGB, of 255.
+fn srgb(linear: [f64; 3]) -> [f64; 3] {
+    linear.map(|channel| 255.0 * if channel <= 0.003_130_8 { channel * 12.92 } else { 1.055 * channel.powf(1.0 / 2.4) - 0.055 })
+}
+
+/// The mean difference of the channels.
+fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f64>() / 3.0
+}
+
+/// The colour that the material of an area shows at a distance from the camera: microTech has `MidLUTDist` 55.
+fn shown(colors: GroundColors, distance: f64) -> [f64; 3] {
+    let part = |from: f64, to: f64| ((distance - from) / (to - from)).clamp(0.0, 1.0);
+    let mix = |a: [f64; 3], b: [f64; 3], part: f64| -> [f64; 3] { std::array::from_fn(|channel| a[channel] + (b[channel] - a[channel]) * part) };
+    let [close, middle, far] = [colors.close, colors.middle, colors.far].map(|color| color.map(f64::from));
+    mix(mix(close, middle, part(55.0, 82.5)), far, part(50.0, 300.0))
+}
+
+/// The unlit ground of two GPU frames: sand, where the middle colour table and the textures count, and snow, where they do not.
+#[test]
+fn the_ground_of_microtech_has_the_colour_of_the_game_near_and_far() {
+    let Some(p4k) = p4k() else { return };
+    let ground = Ground::load(&p4k, &find_planet(&p4k, "stanton4").unwrap()).unwrap();
+    let cells: Vec<(&str, Vec<f64>)> = include_str!("fixtures/planet_ground_colors_microtech.tsv").lines()
+        .filter(|line| !line.starts_with('#')).skip(1)
+        .map(|line| line.split_once('\t').map(|(place, rest)| (place, rest.split('\t').map(|value| value.parse().unwrap()).collect())).unwrap())
+        .collect();
+    // The snow nearer than 20 m is wet in places, which makes it darker. The last number is the limit.
+    for (place, from, to, limit) in [("sand", 0.0, 50.0, 3.0), ("sand", 50.0, 90.0, 4.0), ("sand", 90.0, 300.0, 3.0), ("sand", 300.0, 1500.0, 3.0), ("snow", 20.0, 50.0, 2.0), ("snow", 50.0, 1500.0, 2.0)] {
+        let (mut game, mut ours, mut pixels) = ([0.0; 3], [0.0; 3], 0.0);
+        for (_, cell) in cells.iter().filter(|(name, cell)| *name == place && (from..to).contains(&cell[3])) {
+            let color = shown(ground.color([cell[0], cell[1], cell[2]], 0.0), cell[3]);
+            for channel in 0..3 {
+                game[channel] += cell[5 + channel] * cell[4];
+                ours[channel] += color[channel] * cell[4];
+            }
+            pixels += cell[4];
+        }
+        let [game, ours] = [game, ours].map(|sum| srgb(sum.map(|sum| sum / pixels)));
+        println!("{place} {from} to {to} m: game {game:.1?}, ours {ours:.1?}, {:.1} apart", apart(game, ours));
+        assert!(apart(game, ours) < limit, "{place} {from} to {to} m: {ours:?}, in the game {game:?}");
+    }
+}
+
+/// The forest of WOR-4745, which has no unlit frame. The numbers are the rule of the shader in numpy (WOR-4839).
+#[test]
+fn the_moss_of_a_forest_is_green() {
+    let Some(p4k) = p4k() else { return };
+    let planet = find_planet(&p4k, "stanton4").unwrap();
+    let ground = Ground::load(&p4k, &planet).unwrap();
+    for (width, distance, wanted) in [(30.0, 0.0, [71.0, 68.0, 20.0]), (1000.0, 1000.0, [65.0, 61.0, 31.0])] {
+        let area = Area::new(&planet, direction(-4.4813, -120.7115), width, width / 20.0).unwrap();
+        let colors = ground.colors(&area);
+        let mut sum = [0.0; 3];
+        for color in &colors {
+            sum.iter_mut().zip(shown(*color, distance)).for_each(|(sum, channel)| *sum += channel / colors.len() as f64);
+        }
+        println!("{width} m of forest from {distance} m: {:.1?}", srgb(sum));
+        assert!(apart(srgb(sum), wanted) < 3.0, "{:?}", srgb(sum));
+    }
 }
 
 fn mean(picture: &Picture, pixels: impl Iterator<Item = (u32, u32)>) -> [f64; 3] {

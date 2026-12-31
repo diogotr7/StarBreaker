@@ -11,8 +11,8 @@
 //! `v` of the game is `1 - v` here.
 //!
 //! The ground of an area ([`Library::area_tree`]) is a mesh with relief around the area, not around the centre of the
-//! body. Its vertices have the colour of the ground from close by ([`GROUND_COLOR`]) and, for a sea, its height
-//! ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
+//! body. Its vertices have the colours of the ground at three distances from the camera ([`GROUND_COLOR`], [`GroundFades`]) and, for
+//! a sea, its height ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
 //! The camera can be inside the air there ([`GroundAir::inside`]): then the air in front of the ground is a part of its
 //! material, because nothing else is between the two.
 //!
@@ -35,8 +35,12 @@ const SURFACE_GROUP: &str = "SB To Principled Standard";
 /// The colour space of the colour images and of the air: the exporter has made their texels linear.
 pub(crate) const LINEAR: &str = "Linear Rec.709";
 
-/// The layer of an area with the colour of its ground. The alpha is the part of it, over the colour from space.
+/// The layer of an area with the colour of its ground far from the camera. The alpha is the part of all three colours, over the
+/// colour from space.
 pub const GROUND_COLOR: &str = "Ground Colour";
+/// The same close to the camera, and between the two: see [`GroundFades`]. Their alpha is not read.
+pub const GROUND_COLOR_CLOSE: &str = "Ground Colour Close";
+pub const GROUND_COLOR_MIDDLE: &str = "Ground Colour Middle";
 /// The layer of an area with the height of its ground, also under the sea, in the values of the height map.
 pub const GROUND_HEIGHT: &str = "Ground Height";
 
@@ -48,6 +52,15 @@ pub struct PlanetSurface<'a> {
     /// `Specular` of the terrain material.
     pub reflectance: [f64; 3],
     pub air: GroundAir<'a>,
+}
+
+/// The distances from the camera, in units of the scene, between which the colour of an area goes from one layer to another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundFades {
+    /// From [`GROUND_COLOR_CLOSE`] to [`GROUND_COLOR_MIDDLE`].
+    pub middle: [f64; 2],
+    /// From these two to [`GROUND_COLOR`].
+    pub far: [f64; 2],
 }
 
 /// The images that give the colour of a body. The paths are relative to the `.blend` file (`//...`).
@@ -75,12 +88,13 @@ impl Library {
     }
 
     /// The tree of an area of the body at the address `body`: an object with the same axes, in any place, whose mesh
-    /// has the layers [`GROUND_COLOR`] and, with a sea, [`GROUND_HEIGHT`].
-    pub fn area_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, body: u64) -> NodeTree {
-        self.ground_tree(ptrs, surface, Some(body))
+    /// has the three layers of the colour and, with a sea, [`GROUND_HEIGHT`].
+    pub fn area_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, fades: GroundFades, body: u64) -> NodeTree {
+        self.ground_tree(ptrs, surface, Some((body, fades)))
     }
 
-    fn ground_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, area_of: Option<u64>) -> NodeTree {
+    fn ground_tree(&mut self, ptrs: &mut PtrAlloc, surface: &PlanetSurface, area: Option<(u64, GroundFades)>) -> NodeTree {
+        let area_of = area.map(|(body, _)| body);
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let body = area_of.unwrap_or(0);
@@ -90,10 +104,8 @@ impl Library {
             Ground::Rock { climate, colors } => self.rock_color(&mut builder, uv, climate, colors),
             Ground::Gas { clouds, tint } => self.gas_color(&mut builder, uv, clouds, tint),
         };
-        if area_of.is_some() {
-            let near = builder.labelled("ShaderNodeVertexColor", GROUND_COLOR);
-            builder.set(near, "layer_name", Setting::Text(GROUND_COLOR));
-            let [color, part] = ["Color", "Alpha"].map(|name| builder.output(near, name));
+        if let Some((_, fades)) = area {
+            let (color, part) = builder.area_color(fades);
             albedo = builder.mixed(albedo.into(), color.into(), part, "Near And Far Colour");
         }
         let sea = surface.sea.map(|sea| {
@@ -189,6 +201,26 @@ impl Library {
 }
 
 impl Builder<'_> {
+    /// The colour of the ground of an area at its distance from the camera, and the part of it over the colour from space.
+    fn area_color(&mut self, fades: GroundFades) -> (SocketRef, SocketRef) {
+        let [close, middle, far] = [GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_COLOR].map(|layer| {
+            let node = self.labelled("ShaderNodeVertexColor", layer);
+            self.set(node, "layer_name", Setting::Text(layer));
+            node
+        });
+        let camera = self.add("ShaderNodeCameraData");
+        let distance = self.output(camera, "View Distance");
+        let [to_middle, to_far] = [(fades.middle, "To Middle Colour"), (fades.far, "To Far Colour")].map(|([start, end], label)| {
+            let scale = 1.0 / (end - start);
+            let way = self.number("MULTIPLY_ADD", &[distance.into(), scale.into(), (-start * scale).into()], "");
+            let way = self.number("MAXIMUM", &[way.into(), 0.0.into()], "");
+            self.number("MINIMUM", &[way.into(), 1.0.into()], label)
+        });
+        let [close, middle, far_color] = [close, middle, far].map(|node| self.output(node, "Color"));
+        let near = self.mixed(close.into(), middle.into(), to_middle, "Colour With Ground Texture");
+        (self.mixed(near.into(), far_color.into(), to_far, "Colour At Distance"), self.output(far, "Alpha"))
+    }
+
     /// The place of the direction `up` on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.
     pub(crate) fn map_uv_of(&mut self, up: SocketRef) -> SocketRef {
         let [x, y, latitude] = self.sphere_place(up);

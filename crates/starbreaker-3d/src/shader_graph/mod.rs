@@ -720,7 +720,7 @@ impl Shared {
         // So does the size of the object, if the table has a rule for it.
         let moving = |leaf: &str| binding.moving(leaf).is_some() || (leaf == OBJECT_SIZE && t.is_object_value(leaf));
         let (entry, domain) = (pixel.vertex_entry.as_deref(), t.domain_entry.as_deref());
-        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &t.still_textures, &pixel.compiled, &uniform, &moving);
+        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &t.still_textures, &pixel.compiled, &uniform, &moving, &|leaf| t.object_word_bits(leaf));
         let (inputs, sources) = match again {
             Ok(inputs) => {
                 let sources = t.pixel_sources(&inputs);
