@@ -10,7 +10,7 @@ does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no
 counts below, "the add-on" as the maker of a node or a material is that old code (tag
 `last-material-builder`); the rules are the same in the exporter.
 
-This document is the format. Version: **17**.
+This document is the format. Version: **18**.
 
 | Side | Code |
 |---|---|
