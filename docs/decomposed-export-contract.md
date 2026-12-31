@@ -3714,6 +3714,7 @@ microTech the mask of 2048 × 2048 is bound with 32 × 32. The exporter reads th
    half vector, so the Fresnel counts two times, as in the game.
 
 The sun is the light after its way through the air, as on the ground, and the air comes on top. The light of the sky does not light the water: the game has none there from orbit.
+In the package of an area it does, see [From inside the air](#air).
 The numbers are constants of the shader. The two colours and the depth are `WaterShorelineTintColor`, `Diffuse` and `ShorelineDistanceFalloff` of the ocean material.
 
 The material has a diffuse and a glossy node for this next to the ground. Three empties, `<body> Sun X`, `Sun Y` and `Sun Z`, turn with the lamp as the shell of
@@ -3728,10 +3729,10 @@ EEVEE.
 - The object `<body> Air` is a sphere with the radius `air.top_radius`. It is a child of the body, so it moves and
   scales with it. A Copy Rotation constraint turns its +Z to the sun lamp: turn the lamp, and the air follows.
 - Its material adds the light of the air to the picture behind it, and takes away what the air does not let through.
-  It gives no shadow. In the package of a whole body it shows only its outer side, to every kind of ray (WOR-4802): the ground and the sea get no light from
+  It gives no shadow, but in the package of an area it dims the sun ([From inside the air](#air)). In the package of a whole body it shows only its outer side, to every kind of ray (WOR-4802): the ground and the sea get no light from
   it, and what a ship in orbit reflects has the air in it.
 - The material of the body has the colour of the sun after its way through the air, and gives back the light of the
-  sky as emission.
+  sky as emission. In the package of an area that is so in EEVEE only.
 
 **The rule** is that of the game's `PlanetAtmospherics` shaders. `atmoParams` of the container has the heights and
 coefficients. The game makes each body a planet of 6360 km: the heights start at `air.ground_radius` and are scaled
@@ -3771,7 +3772,20 @@ sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact p
 sum to read. The nodes do the same sum themselves, in 12 steps from the camera to the point, with no noise. The group `SB Air In Front`
 gives the light of that air and what it lets through. The inner side of `<body> Air` shows the sky with it. The materials of `<body>` and `<body> Area` show the haze
 with it: they add the light, and take away what the air does not let through. A camera outside the air sees what the package of a whole body
-shows. Only what the camera sees directly has this air: a reflection has none, and it does not light the ground, which has the light of the sky already.
+shows. Only what the camera sees directly has this air: a reflection of the sky is the even light of the next paragraph.
+
+**The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
+the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
+the shell gets them for the place where it starts:
+
+- A ray for the light from all around finds the light of the sky, the lowest band of `light`, equal from all directions. What stands in the way blocks it, such as leaves.
+- A ray to the sun lamp loses what the air takes from the sun, the middle band of `light`. So this shell casts a shadow; that of a whole body does not.
+- A ray that starts outside the air gets no light on its way out and loses nothing there.
+
+Turn the lamp, and both follow. No other material needs a change: do not add the two to one. The materials of `<body>` and `<body> Area` have a second output for
+Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, and the objects have neither.
+
+The even light of the sky also comes to water, and to what a surface reflects. That was not compared with the game.
 
 `air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
 and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
@@ -3780,8 +3794,10 @@ and the light that is scattered many times. A column is a height of the sun over
 **Limits**
 
 - In the package of a whole body the camera must be outside the air. From the inside the shell shows nothing.
-- The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`). Change
-  them there too when you change the lamp.
+- The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`), and in the package of an area in the
+  node before `Sky On All` in that of the air. Change them there too when you change the lamp.
+- In the package of an area the light of the sky and the loss of the sun are those at the ground, at each height in the air: a ship high in the air has a little
+  too much sky and too little sun.
 - An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
   own material needs the group `SB Air In Front`. The [objects of an area](#objects-of-an-area) have it, a ship that you add does not.
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
@@ -3936,7 +3952,7 @@ The images in `Data/` are the same files. The colours of the ground are in the m
   two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
   This package always has the three empties `<body> Sun X`, `Y` and `Z`: the haze over the ground finds the way to the sun with them.
 - Each ring has steps two times as wide as the ring inside it. Where two rings meet, the wide faces are cut so that they use all the points of the fine side.
-- The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. The ground gives back the light of the sky, and without the setting
+- The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. It gives the light of the haze, and without the setting
   Cycles takes each face for a lamp: 10.6 GB of memory and 21 s for a render, in place of 3.1 GB and 7 s (6.2 million points).
 - Up to 22.5° from the centre the ground has its full height and its own colours. From there to 45° both go smoothly over to the flat sphere and its
   colours from space.
@@ -4043,6 +4059,7 @@ The group `SB Air In Front Of Object` reads them. A camera ray sees a second cop
 through, plus the light of the air. All other rays see the surface as it was. Without the attributes, as when you open the file of the models itself, there is no
 haze. A copy of a model that you place by hand has none either.
 
+- The light of the sky and the sunlight that the air has dimmed are not in these materials: the shell gives both, see [From inside the air](#air).
 - Each material with haze has the Cycles setting `emission_sampling` `NONE`, as the ground. So an object that gives light itself is no lamp for Cycles.
 - The light through a leaf is a shader beside that surface. It has a second copy for the camera too (`Light Behind Air`), dimmed by the same air.
 - Grass (a graph with the output `grass`) is lit by its normal alone, as in the game: its material has a Translucent BSDF of weight 0.001, without which

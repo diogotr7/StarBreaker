@@ -17,15 +17,16 @@
 //! EEVEE filters with smaller copies of the image where the address changes fast from pixel to pixel. For
 //! that reason an address jumps only where its read has no weight, and a band is higher than one line.
 //!
-//! The inner side of the shell lets every ray through, or shows the sky to a camera inside. The ground has the light of the sky already,
-//! so a ray that leaves it must find none in the shell. That is a rule of the material and not a flag of the object, which would also
-//! take the air out of what a ship in orbit reflects.
+//! The inner side of the shell lets every ray through: the ground has the light of the sky already, so a ray that leaves it must
+//! find none in the shell. That is a rule of the material and not a flag of the object, which would also take the air out of what a
+//! ship in orbit reflects. With a camera inside the air the inner side shows the sky, and in Cycles the shell then gives its light and
+//! that of the sun to everything in the air, the ground too ([`crate::planet_sky_light`]).
 //!
 //! +Z of the shell points to the sun. The scene file has a constraint for that.
 
 use std::f64::consts::PI;
 
-use starbreaker_blend::node_tree::{NodeTree, SocketRef, SocketValue};
+use starbreaker_blend::node_tree::{NodeTree, SocketRef};
 use starbreaker_blend::PtrAlloc;
 
 use crate::builder::{Builder, Constant, Operand, Setting};
@@ -174,8 +175,8 @@ pub(crate) struct GroundLight {
 }
 
 impl Library {
-    /// The material of the shell: the light of the air over what is behind it. The inner side shows the sky of `inside`, or
-    /// nothing without that.
+    /// The material of the shell: the light of the air over what is behind it. The inner side shows the sky of `inside` and lights
+    /// what is in the air, or does nothing without that. With `inside` the object must cast shadows: they dim the sun.
     pub fn air_tree(&mut self, ptrs: &mut PtrAlloc, shell: &AirShell, inside: Option<&AirInside>) -> NodeTree {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
@@ -191,19 +192,18 @@ impl Library {
                 let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into());
                 builder.shows_air(&seen)
             }
-            None => {
-                let clear = builder.add("ShaderNodeBsdfTransparent");
-                builder.tree.set_input((clear, 0), SocketValue::Color([1.0; 4])).expect("the colour of a shader");
-                (clear, 0)
-            }
+            None => (builder.clear(""), 0),
         };
         let geometry = builder.add("ShaderNodeNewGeometry");
         let is_back = builder.output(geometry, "Backfacing");
-        let mix = builder.labelled("ShaderNodeMixShader", "From Outside Or Inside");
-        builder.link(is_back, (mix, 0));
-        builder.link(outer, (mix, 1));
-        builder.link(inner, (mix, 2));
-        self.surface_output(ptrs, &mut tree, (mix, 0), false, false);
+        let mut both = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
+        if inside.is_some() {
+            both = builder.with_no_shadow(both);
+            let inner = self.lights_inside(&mut builder, shell, inner);
+            let in_cycles = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
+            self.cycles_output(&mut builder, in_cycles);
+        }
+        self.surface_output(ptrs, &mut tree, both, false, false);
         arrange(&mut tree);
         self.mark_used(&tree);
         tree
@@ -295,7 +295,7 @@ pub(crate) struct SightPlace {
 
 impl Builder<'_> {
     /// A shader with the light of the air over what is behind it.
-    fn shows_air(&mut self, seen: &AirSeen) -> SocketRef {
+    pub(crate) fn shows_air(&mut self, seen: &AirSeen) -> SocketRef {
         let emission = self.glow(seen.light);
         let transparent = self.add("ShaderNodeBsdfTransparent");
         self.link(seen.through, (transparent, 0));

@@ -61,7 +61,7 @@ impl Builder<'_> {
         (mix, MIX_RESULT)
     }
 
-    fn clear(&mut self, label: &str) -> usize {
+    pub(crate) fn clear(&mut self, label: &str) -> usize {
         let clear = self.labelled("ShaderNodeBsdfTransparent", label);
         self.value((clear, 0), CLEAR);
         clear
@@ -74,11 +74,7 @@ impl Builder<'_> {
 
     /// `clear` where `drawn` is 0, `shader` where it is 1.
     fn drawn(&mut self, drawn: SocketRef, clear: SocketRef, shader: SocketRef, label: &str) -> SocketRef {
-        let mix = self.labelled("ShaderNodeMixShader", label);
-        for (index, from) in [drawn, clear, shader].into_iter().enumerate() {
-            self.link(from, (mix, index));
-        }
-        (mix, 0)
+        self.mix_shader(drawn, clear, shader, label)
     }
 
     pub(crate) fn feed(&mut self, from: Fed, to: SocketRef) {

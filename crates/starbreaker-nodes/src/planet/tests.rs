@@ -63,6 +63,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
     /// The way from the camera, and if the ray comes from there.
     pub(crate) view_distance: f64,
+    /// The way from the start of the ray, for any ray.
+    pub(crate) ray_length: f64,
     /// The part of that way along the axis of the camera, and the place in the picture from its lower left corner.
     pub(crate) view_depth: f64,
     pub(crate) window: [f64; 2],
@@ -78,7 +80,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
             tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
-            view_distance: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
+            view_distance: f64::NAN, ray_length: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
         }
     }
 
@@ -166,6 +168,7 @@ impl<'a> Reader<'a> {
                 match &*data.outputs().nth(output).unwrap().name {
                     "Is Shadow Ray" => [f64::from(self.is_shadow_ray); 3],
                     "Is Camera Ray" => [f64::from(self.is_camera_ray); 3],
+                    "Ray Length" => [self.ray_length; 3],
                     name => panic!("{name}"),
                 }
             }
@@ -185,7 +188,9 @@ impl<'a> Reader<'a> {
                 values[output]
             }
             "ShaderNodeVectorTransform" => {
-                assert!(has_setting(data, "vector_type", "VECTOR") && has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
+                // The object has the axes and the place of the scene, so a point stays as a direction does.
+                assert!(has_setting(data, "vector_type", "VECTOR") || has_setting(data, "vector_type", "POINT"));
+                assert!(has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
                 a()
             }
             "ShaderNodeVectorMath" if is("NORMALIZE") => {

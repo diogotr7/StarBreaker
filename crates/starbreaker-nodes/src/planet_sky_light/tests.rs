@@ -1,0 +1,150 @@
+//! What a ray gets from the shell of the air, and what the ground still gives by itself.
+
+use std::f64::consts::PI;
+
+use starbreaker_blend::node_tree::{NodeTree, SocketRef};
+use starbreaker_blend::PtrAlloc;
+
+use crate::planet_air::side_of;
+use crate::planet::tests::{assert_near, Picture, Reader, AIR};
+use crate::planet_air_inside::tests::{picture, AIR_INSIDE, RADIUS};
+use crate::{has_setting, AirLayout, AirShell, Ground, GroundAir, Library, PlanetSurface, Sea, SeaLook, Water};
+
+const SUN: [f64; 3] = [PI, 2.0 * PI, 3.0 * PI];
+const TOP: f64 = RADIUS * AIR_INSIDE.top;
+
+/// The surface of the output that Cycles or EEVEE draws. Blender takes the output for the engine before the one for all.
+fn drawn(tree: &NodeTree, in_cycles: bool) -> SocketRef {
+    let outputs: Vec<usize> = (0..tree.nodes().len()).filter(|node| tree.node_ref(*node).idname() == "ShaderNodeOutputMaterial").collect();
+    let of = |target: &str| outputs.iter().find(|node| has_setting(tree.node_ref(**node), "target", target)).copied();
+    let output = of("CYCLES").filter(|_| in_cycles).or_else(|| of("ALL"));
+    tree.source((output.expect("an output"), 0)).expect("a surface")
+}
+
+/// The light of the shader, and what it lets through.
+fn shaded(reader: &Reader, (node, _): SocketRef) -> [[f64; 3]; 2] {
+    let shader = |input: usize| shaded(reader, reader.tree.source((node, input)).unwrap());
+    let both = |a: [[f64; 3]; 2], b: [[f64; 3]; 2], [first, second]: [f64; 2]| -> [[f64; 3]; 2] {
+        std::array::from_fn(|part| std::array::from_fn(|channel| a[part][channel] * first + b[part][channel] * second))
+    };
+    match reader.tree.node_ref(node).idname() {
+        "ShaderNodeAddShader" => both(shader(0), shader(1), [1.0, 1.0]),
+        "ShaderNodeMixShader" => match reader.input(node, 0)[0] {
+            // Cycles does not work out the side with no part, and the images of these tests have no answer for it.
+            0.0 => shader(1),
+            1.0 => shader(2),
+            part => both(shader(1), shader(2), [1.0 - part, part]),
+        },
+        "ShaderNodeEmission" => {
+            let strength = reader.input(node, 1)[0];
+            [reader.input(node, 0).map(|light| light * strength), [0.0; 3]]
+        }
+        "ShaderNodeBsdfTransparent" => [[0.0; 3], reader.tree.source((node, 0)).map_or([1.0; 3], |from| reader.output(from))],
+        idname => panic!("{idname}"),
+    }
+}
+
+/// The light image: what the air lets through of the sun is 0.5 to 1 with the height of the sun, the light of the sky a tenth of that.
+fn light() -> Picture {
+    let [width, lines] = AirLayout::LIGHT_SIZE;
+    let texel = |texel: usize| match (texel / width / AirLayout::LIGHT_BAND, 0.75 + 0.25 * AirLayout::sun_height(texel % width)) {
+        (0, _) => [0.9; 3],
+        (1, day) => [day, 0.5, 0.25],
+        (_, day) => [0.1 * day, 0.05, 0.2],
+    };
+    Picture { size: [width, lines], texels: (0..width * lines).map(texel).collect() }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ray {
+    Camera,
+    /// From a surface to a lamp.
+    Shadow,
+    /// From a surface, for the light that comes from all around.
+    Bounce,
+}
+
+/// What a ray gets that starts at `from` and leaves the air at `to`, in units of the scene. The sun is at +Z.
+fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3]; 2] {
+    let mut library = Library::default();
+    let shell = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: RADIUS, top: AIR_INSIDE.top, mie_g: 0.5, sun: SUN };
+    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE));
+    let way: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
+    let length = way.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
+    let (light, inside) = (light(), picture());
+    let mut pictures = vec![("Sun Through Air", &light), ("Sky Light", &light)];
+    pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &inside)));
+    let reader = Reader {
+        incoming: way.map(|axis| -axis / length), ray_length: length, view_distance: length, is_back: true, is_camera_ray: ray == Ray::Camera,
+        is_shadow_ray: ray == Ray::Shadow, library: Some(&library), ..Reader::of_body(&tree, to, &pictures)
+    };
+    shaded(&reader, drawn(&tree, in_cycles))
+}
+
+/// A plant, a rock or a ship on the ground gets the light that the ground has at its place.
+#[test]
+fn a_ray_from_a_place_in_the_air_gets_the_sky_and_the_sun_of_that_place() {
+    // The sun is about 19 degrees over the horizon here: a column of the image, so nothing is between two texels.
+    let sun_height = AirLayout::sun_height(100);
+    let place = [side_of(sun_height) * RADIUS, 0.0, sun_height * RADIUS];
+    let day = 0.75 + 0.25 * sun_height;
+    for to in [[TOP, 0.0, 0.0], [0.6 * TOP, 0.0, 0.8 * TOP], [0.8 * TOP, 0.6 * TOP, 0.0]] {
+        let [sky, through] = leaves(place, to, Ray::Bounce, true);
+        // Times the sun and over pi: 1, 2 and 3.
+        assert_near(sky, [0.1 * day, 0.1, 0.6]);
+        assert_near(through, [1.0; 3]);
+        assert_near(leaves(place, to, Ray::Shadow, true)[1], [day, 0.5, 0.25]);
+    }
+    // On another side of the body the sun is straight up.
+    assert_near(leaves([0.0, 0.0, RADIUS], [0.0, 0.0, TOP], Ray::Bounce, true)[0], [0.1, 0.1, 0.6]);
+}
+
+/// A ship over the air has the whole sun, and no sky around it.
+#[test]
+fn a_ray_from_outside_the_air_gets_nothing_on_its_way_out() {
+    let (from, to) = ([-1.5 * RADIUS, 0.0, 1.02 * RADIUS], [(TOP * TOP - (1.02 * RADIUS).powi(2)).sqrt(), 0.0, 1.02 * RADIUS]);
+    for ray in [Ray::Bounce, Ray::Shadow] {
+        let [light, through] = leaves(from, to, ray, true);
+        assert_near(light, [0.0; 3]);
+        assert_near(through, [1.0; 3]);
+    }
+}
+
+/// The camera sees the sky as it was. EEVEE has no rays that reach the shell, but its shell must not take light from the sun lamp.
+#[test]
+fn the_camera_and_eevee_see_the_sky_as_it_was() {
+    let (from, to) = ([1.001 * RADIUS, 0.0, 0.0], [TOP, 0.0, 0.0]);
+    let [light, through] = leaves(from, to, Ray::Camera, true);
+    assert!(light[2] > 0.0 && through[2] < 0.9, "{light:?} {through:?}");
+    assert_eq!(leaves(from, to, Ray::Camera, false), [light, through]);
+    assert_eq!(leaves(from, to, Ray::Shadow, false), [[0.0; 3], [1.0; 3]]);
+}
+
+/// In an area the ground gets the two lights from the shell in Cycles, as all other things. It must not have them a second time.
+#[test]
+fn the_ground_of_an_area_has_its_own_light_in_eevee_only() {
+    let water = Water { shore: [0.1; 3], deep: [0.2; 3], full_depth: 0.1 };
+    let sea = Sea { height: "//height.exr", height_size: [4, 2], level: 0.25, look: SeaLook::Water(water) };
+    let ground = Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] };
+    let tree = |inside| {
+        let surface = PlanetSurface { ground, sea: Some(sea), reflectance: [0.03; 3], air: GroundAir { inside, ..AIR } };
+        Library::default().planet_tree(&mut PtrAlloc::new(0x1000), &surface)
+    };
+    // The nodes that the surface of the output reads.
+    let reads = |tree: &NodeTree, in_cycles: bool| {
+        let (mut nodes, mut open) = (Vec::new(), vec![drawn(tree, in_cycles).0]);
+        while let Some(node) = open.pop() {
+            if !nodes.contains(&node) {
+                nodes.push(node);
+                open.extend((0..tree.node_ref(node).inputs().len()).filter_map(|input| Some(tree.source((node, input))?.0)));
+            }
+        }
+        let labels: Vec<String> = nodes.into_iter().map(|node| tree.node_ref(node).label.to_string()).collect();
+        ["Sun Through Air", "Sky On Ground", "Air In Front", "Ground And Water"].map(|label| labels.iter().any(|other| other == label))
+    };
+    let area = tree(Some(AIR_INSIDE));
+    assert_eq!([true, false].map(|in_cycles| reads(&area, in_cycles)), [[false, false, true, true], [true; 4]]);
+    // The package of a whole body has one output with all.
+    let body = tree(None);
+    assert_eq!([true, false].map(|in_cycles| reads(&body, in_cycles)), [[true, true, false, true]; 2]);
+}
