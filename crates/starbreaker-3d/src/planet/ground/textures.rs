@@ -29,7 +29,7 @@ const TEXTURE_BITS: u8 = 0x1f;
 /// The texture that the shader puts on bedrock.
 const BEDROCK_TEXTURE: u8 = 0;
 /// What the names of the textures are relative to.
-const TEXTURES: &str = "textures/planets/surface/ground";
+pub(super) const TEXTURES: &str = "textures/planets/surface/ground";
 /// The texels across of the levels of a texture that count, half each. An overlay is not linear, so the mean colour depends on
 /// the level that the game reads, and that on the distance: these are about the levels for 6 to 14 m. Chosen, for all distances:
 /// the mean over 0 to 50 m is then within 2 of 255 of a GPU frame of sand (WOR-4847).
@@ -120,10 +120,13 @@ fn entry(size: usize, climate: [f64; 2]) -> usize {
     row * size + column
 }
 
+/// `groundscale` of the shader: repeats of a ground texture for one unit of the game's images on the ground.
+pub(super) const GROUND_SCALE: f64 = 24.0;
+
 /// How often a ground texture repeats on the whole pole mapping, from 0 to 1 (`Planet_CalculateUVCoords`). `radius` is in metres. The two numbers are
 /// constants of the shader, and no body sets them (WOR-4945).
 pub(in crate::planet) fn texture_repeats(radius: f64) -> f64 {
-    (radius / 32.0).floor() * 24.0
+    (radius / 32.0).floor() * GROUND_SCALE
 }
 
 /// The mean colours of the ground textures of a body.

@@ -115,20 +115,20 @@ fn numbers(used: &[bool]) -> Vec<u8> {
 }
 
 /// The image with the normals and the smoothness of the texture `color`: the game names the two by one rule, `x_diff` and `x_ddna`.
-fn bump_path(p4k: &MappedP4k, color: &str) -> Result<String, Error> {
+pub(super) fn bump_path(p4k: &MappedP4k, color: &str) -> Result<String, Error> {
     let end = color.len().checked_sub("_diff.dds".len()).filter(|end| color.is_char_boundary(*end) && color[*end..].eq_ignore_ascii_case("_diff.dds"));
     let path = end.map(|end| format!("{}_ddna.dds", &color[..end])).filter(|path| p4k.entry_case_insensitive(path).is_some());
     path.ok_or_else(|| planet_error(color, "the ground texture has no image `_ddna.dds` beside its `_diff.dds`"))
 }
 
 /// A level of a colour texture as sRGB texels.
-fn color_texels(image: &DdsFile, level: usize) -> Result<Vec<u8>, String> {
+pub(super) fn color_texels(image: &DdsFile, level: usize) -> Result<Vec<u8>, String> {
     let rgba = image.decode_rgba(level).map_err(|error| error.to_string())?;
     Ok(rgba.as_chunks::<4>().0.iter().flat_map(|[red, green, blue, _]| [*red, *green, *blue]).collect())
 }
 
 /// A level of a bump image as the texels of [`pack_bumps`].
-fn bump_texels(image: &DdsFile, level: usize) -> Result<Vec<u8>, String> {
+pub(super) fn bump_texels(image: &DdsFile, level: usize) -> Result<Vec<u8>, String> {
     let normals = image.decode_signed_bc5_to_float_rg(level).map_err(|error| error.to_string())?.ok_or("the normals are not signed BC5")?;
     let gloss = image.decode_alpha_mip(level).map_err(|error| error.to_string())?;
     Ok(pack_bumps(&normals, &gloss))
@@ -142,7 +142,7 @@ fn pack_bumps(normals: &[f32], gloss: &[u8]) -> Vec<u8> {
 }
 
 /// The levels of an image from [`TEXTURE_SIZE`] on, with 3 bytes for each texel.
-fn read_levels(p4k: &MappedP4k, path: &str, texels: impl Fn(&DdsFile, usize) -> Result<Vec<u8>, String>) -> Result<Vec<Vec<u8>>, Error> {
+pub(super) fn read_levels(p4k: &MappedP4k, path: &str, texels: impl Fn(&DdsFile, usize) -> Result<Vec<u8>, String>) -> Result<Vec<Vec<u8>>, Error> {
     let image = read_dds(p4k, path)?;
     let first = (0..image.mip_count()).find(|level| image.dimensions(*level) == (TEXTURE_SIZE, TEXTURE_SIZE))
         .ok_or_else(|| planet_error(path, format!("the ground texture has no level of {TEXTURE_SIZE} x {TEXTURE_SIZE}")))?;
@@ -150,7 +150,7 @@ fn read_levels(p4k: &MappedP4k, path: &str, texels: impl Fn(&DdsFile, usize) -> 
 }
 
 /// One image with the levels that all textures have. The rest of it is black, and the material reads none of it.
-fn draw(textures: &[Vec<Vec<u8>>]) -> (TextureAtlas, Vec<u8>) {
+pub(super) fn draw(textures: &[Vec<Vec<u8>>]) -> (TextureAtlas, Vec<u8>) {
     let levels = textures.iter().map(Vec::len).min().unwrap_or(0) as u32;
     let size = textures.first().and_then(|levels| levels.first()).map_or(0, |level| (level.len() / 3).isqrt() as u32);
     let atlas = TextureAtlas { size, levels, textures: textures.len() as u32 };
@@ -168,7 +168,7 @@ fn draw(textures: &[Vec<Vec<u8>>]) -> (TextureAtlas, Vec<u8>) {
     (atlas, texels)
 }
 
-fn png(texels: &[u8], [width, height]: [u32; 2], color: ExtendedColorType) -> Option<Vec<u8>> {
+pub(super) fn png(texels: &[u8], [width, height]: [u32; 2], color: ExtendedColorType) -> Option<Vec<u8>> {
     let mut file = Vec::new();
     PngEncoder::new(&mut file).write_image(texels, width, height, color).ok()?;
     Some(file)

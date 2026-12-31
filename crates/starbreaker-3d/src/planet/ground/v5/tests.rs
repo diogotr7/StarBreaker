@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use glam::DVec3;
 use starbreaker_p4k::MappedP4k;
 
+use super::cells::cell_number;
+use super::relief::Page;
 use super::rock::Rock;
 use super::{GroundImage, GroundV5, whole_steps};
 use crate::planet::{BodyGround, Ground, GroundColors, ObjectRules, Planet, find_planet, plan_area};
@@ -73,7 +75,7 @@ fn the_ground_of_nyx1_has_the_colours_of_the_game() {
     for row in rows(COLORS) {
         let up = DVec3::new(row[0], row[1], row[2]).normalize();
         let point = ground.at(up, 0.0);
-        let color = ground.baked_color(up, &point.shape, &point.soil, point.normal, 0.0).to_array().map(|channel| to_srgb(channel as f32));
+        let color = ground.baked_color(up, &point.shape, &point.soil, point.normal, ground.cell_number(up), 0.0).to_array().map(|channel| to_srgb(channel as f32));
         let off = (0..3).map(|channel| (color[channel] - row[4 + channel]).abs()).fold(0.0, f64::max);
         all.push(off);
         if point.shape.beach > 0.001 { beaches.push(off) }
@@ -138,7 +140,9 @@ fn the_rule_is_that_of_the_other_program() {
         let rock = match point.rock { Rock::None => -1.0, Rock::Covered => 3.0, Rock::Shown { image: 1, .. } => 2.0, Rock::Shown { .. } => row[11].clamp(0.0, 1.0) };
         other_rock += usize::from(rock != row[11]);
         if row[13] == 0.0 {
-            let color = ground.baked_color(up, shape, &point.soil, point.normal, 0.0);
+            // The other program counts the small cells in one direction on all sides of the cube, which the game does not (WOR-4949).
+            let cell = cell_number(Page::of(up, ground.mapping.radius).cells(ground.small_cell()));
+            let color = ground.baked_color(up, shape, &point.soil, point.normal, cell, 0.0);
             colors.push((0..3).map(|channel| (color[channel] - row[14 + channel]).abs()).fold(0.0, f64::max));
         }
     }

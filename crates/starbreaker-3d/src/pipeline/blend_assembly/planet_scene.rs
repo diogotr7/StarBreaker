@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundCells, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::placed_objects::{PlacedScene, LEAF_DEPTH};
@@ -252,7 +252,9 @@ impl PlanetScene<'_> {
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
             let paths = area.colors.textures.map(|textures| [textures.image, textures.bumps, textures.table].map(|path| self.from_package(path)));
             let textures = area.colors.textures.zip(paths.as_ref()).map(|(textures, [image, bumps, table])| GroundTextures { image, bumps, table, ..textures });
-            let tree = library.area_tree(ptrs, &surface, &AreaColors { textures, ..area.colors }, objects[0]);
+            let paths = area.colors.cells.map(|cells| [cells.image, cells.bumps, cells.cells].map(|path| self.from_package(path)));
+            let cells = area.colors.cells.zip(paths.as_ref()).map(|(images, [image, bumps, cells])| GroundCells { image, bumps, cells, ..images });
+            let tree = library.area_tree(ptrs, &surface, &AreaColors { textures, cells, ..area.colors }, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
             // The ground gives the light of the haze. Cycles would take each of its millions of faces for a lamp, which
             // is most of the memory and of the time of a render.
@@ -501,7 +503,7 @@ mod tests {
         let air = AirInside {
             light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None }, air };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None, cells: None }, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.

@@ -40,12 +40,7 @@ impl Library {
     /// The texel of the bump image at `address`, on the ground. Red and green are the normal along `u` and `v` of the texture, and blue is its smoothness.
     pub(crate) fn ground_bumps(&mut self, builder: &mut Builder, image: &str, address: SocketRef, under: &UnderBumps) -> GroundFinish {
         let texel = self.one_texel(builder, &TextureFile::data(image.to_owned()), address, "Ground Bumps");
-        let [_, _, gloss] = builder.split("ShaderNodeSeparateColor", texel);
-        let lean = builder.vector("MULTIPLY_ADD", &[texel.into(), [LEAN, LEAN, 0.0].into(), [-NO_LEAN, -NO_LEAN, 0.0].into()], "Normal Along U And V");
-        let flat = builder.measure("DOT_PRODUCT", &[lean.into(), lean.into()], "");
-        let rise = builder.number("SUBTRACT", &[1.0.into(), flat.into()], "");
-        // Blender's square root of a number under 0 is 0.
-        let rise = builder.number("SQRT", &[rise.into()], "Normal Up");
+        let (lean, rise, gloss) = unpacked_bump(builder, texel);
 
         let ground = builder.roughness(under.smoothness, "Roughness Of The Ground");
         let strength = builder.number("SQRT", &[under.part.into()], "");
@@ -69,6 +64,17 @@ impl Library {
         let smoothness = builder.number("MAXIMUM", &[smoothness.into(), 0.0.into()], "Smoothness With Ground Texture");
         GroundFinish { normal, smoothness }
     }
+}
+
+/// The normal of a texel of a bump image: its part along `u` and `v` of the texture, and the part up. The third is the smoothness.
+pub(crate) fn unpacked_bump(builder: &mut Builder, texel: SocketRef) -> (SocketRef, SocketRef, SocketRef) {
+    let [_, _, gloss] = builder.split("ShaderNodeSeparateColor", texel);
+    let lean = builder.vector("MULTIPLY_ADD", &[texel.into(), [LEAN, LEAN, 0.0].into(), [-NO_LEAN, -NO_LEAN, 0.0].into()], "Normal Along U And V");
+    let flat = builder.measure("DOT_PRODUCT", &[lean.into(), lean.into()], "");
+    let rise = builder.number("SUBTRACT", &[1.0.into(), flat.into()], "");
+    // Blender's square root of a number under 0 is 0.
+    let rise = builder.number("SQRT", &[rise.into()], "Normal Up");
+    (lean, rise, gloss)
 }
 
 impl Builder<'_> {
@@ -113,7 +119,7 @@ impl Builder<'_> {
     }
 
     /// A direction in other axes. The object has no scale, so a normal is a direction like any other.
-    fn turned(&mut self, direction: SocketRef, [from, to]: [&str; 2], label: &str) -> SocketRef {
+    pub(crate) fn turned(&mut self, direction: SocketRef, [from, to]: [&str; 2], label: &str) -> SocketRef {
         let node = self.labelled("ShaderNodeVectorTransform", label);
         for (setting, value) in [("vector_type", "VECTOR"), ("convert_from", from), ("convert_to", to)] {
             self.set(node, setting, Setting::Text(value));

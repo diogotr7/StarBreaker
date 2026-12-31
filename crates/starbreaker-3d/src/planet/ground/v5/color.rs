@@ -2,7 +2,7 @@
 //!
 //! Two global maps have the colour of the soil and of the rock. The game bends the soil map along the flow of the ground and with
 //! noise, and mixes both by the kind of the ground. This is the colour of its far patches (`GetAlbedo_V5` from 512 m on): from close
-//! by the game puts an image of the ground on it, which an area does not have.
+//! by the game puts an image of the ground on the colours of [`GroundV5::under_images`].
 //!
 //! The game bakes the ground without its bare rock ([`GroundV5::baked_color`]) and lays the rock over it when it draws the picture.
 //!
@@ -13,14 +13,13 @@ use glam::{DVec2, DVec3};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 
 use super::GroundV5;
-use super::cells::cell_number;
-use super::relief::{Page, Shape, from_above, random};
+use super::relief::{Shape, from_above, random};
 use super::rock::{Rock, Soil};
 use super::scatter::ScatterSite;
 use super::settings::{RockSet, VARIANTS};
 
 /// `vSnowAlbedo`.
-const SNOW: f64 = 0.84;
+pub(super) const SNOW: f64 = 0.84;
 /// Degrees Celsius that a metre of height takes away.
 const COLDER: f64 = 0.003;
 /// `fSnowDitherTempRange` in degrees, and how far away the game takes the random number for it.
@@ -30,6 +29,16 @@ const SNOW_CELL: DVec2 = DVec2::new(37.0, 113.0);
 const BANDS: f64 = 0.0005;
 
 type Rgb = DVec3;
+
+/// The colours under the images of the ground at a point, linear RGB.
+pub(super) struct Under {
+    /// The ground without the rock in its images and without snow.
+    pub bare: Rgb,
+    /// The loose rock.
+    pub stone: Rgb,
+    /// The part of rock in the image of the ground.
+    rock: f64,
+}
 
 /// The kind of the ground at a point, for its colour.
 struct Look {
@@ -98,6 +107,15 @@ pub(super) fn loose_rock(set: &RockSet, soil: &Soil, slope: f64, random: f64) ->
     (1.0 - part(3.0 * (slope - 0.3))) * part(loose + dither)
 }
 
+/// `GetSoilVariant`: the place in the images of a soil, from the least rock to the most. The game takes the nearest image of the two around it.
+pub(super) fn soil_image(soil: &Soil, slope: f64, [first, second]: [f64; 2]) -> f64 {
+    let (local, middle) = (soil.local - 0.5, soil.middle - 0.5);
+    let worn = part(((slope + part(0.3 * middle)).max(0.001)).sqrt() * 4.0);
+    let worn = part(worn - local * 2.0 + middle * 3.0);
+    let variant = (worn * 3.0 + 0.05 * (first - 0.5)).clamp(0.0, 2.0).floor();
+    (2.0 * variant + part(second)).min((VARIANTS - 1) as f64)
+}
+
 /// The part of rock at `at` in a list of ground images: 0 is the first of them, 1 the second.
 fn content(list: &[f32; VARIANTS], at: f64) -> f64 {
     let lower = at.floor().clamp(0.0, (VARIANTS - 2) as f64);
@@ -133,7 +151,7 @@ impl GroundV5 {
     pub(super) fn color_of(&self, up: DVec3, shape: &Shape, soil: &Soil, normal: DVec3, rock: Rock, step: f64) -> Rgb {
         match rock {
             Rock::Shown { image, uv } => self.rock_color_of(up, shape, (image, uv), step),
-            Rock::None | Rock::Covered => self.baked_color(up, shape, soil, normal, step),
+            Rock::None | Rock::Covered => self.baked_color(up, shape, soil, normal, self.cell_number(up), step),
         }
     }
 
@@ -157,31 +175,35 @@ impl GroundV5 {
         [&self.soil_color, &self.rock_color].map(|map| DVec3::from(map.read_average(uv, step / self.global_texel(map.rows()))))
     }
 
-    /// The colour of the ground under the layer of bare rock, linear RGB.
-    pub(super) fn baked_color(&self, up: DVec3, shape: &Shape, soil: &Soil, normal: DVec3, step: f64) -> Rgb {
-        let uv = self.color_place(shape);
-        let [plain_soil, plain_rock] = self.plain_colors(uv, step);
-
-        let cell = cell_number(Page::of(up, self.mapping.radius).small_cells(self.small_cell()));
-        if self.has_snow(shape, soil, uv, cell, step) {
+    /// The colour of the ground under the layer of bare rock, linear RGB. `cell` is the number of the small cell of the point.
+    pub(super) fn baked_color(&self, up: DVec3, shape: &Shape, soil: &Soil, normal: DVec3, cell: DVec2, step: f64) -> Rgb {
+        if self.has_snow(shape, soil, cell, step) {
             return DVec3::splat(SNOW);
         }
+        let Under { bare, stone, rock } = self.under_images(up, shape, soil, normal, cell, step);
+        mix(bare, stone, rock)
+    }
+
+    /// The colours that the images of the ground change.
+    pub(super) fn under_images(&self, up: DVec3, shape: &Shape, soil: &Soil, normal: DVec3, cell: DVec2, step: f64) -> Under {
+        let uv = self.color_place(shape);
+        let [plain_soil, plain_rock] = self.plain_colors(uv, step);
         let look = self.look(shape, soil, 1.0 - normal.z, random(cell));
         let mut color = self.soil_color_of(up, shape, soil, uv, step);
         if shape.beach > 0.001 {
             color = beach(color, plain_rock, shape.beach, soil.local);
         }
         let set = &self.settings.rock_sets[self.rock_set(shape)];
-        let simple_rock = mix(plain_soil, plain_rock, set.gradient_middle.into());
-        mix(mix(simple_rock, color, look.organic), simple_rock, look.rock)
+        let stone = mix(plain_soil, plain_rock, set.gradient_middle.into());
+        Under { bare: mix(stone, color, look.organic), stone, rock: look.rock }
     }
 
     /// `GetSnow`: the temperature of the place is under a limit that depends on the soil.
-    fn has_snow(&self, shape: &Shape, soil: &Soil, uv: [f64; 2], cell: DVec2, step: f64) -> bool {
+    pub(super) fn has_snow(&self, shape: &Shape, soil: &Soil, cell: DVec2, step: f64) -> bool {
         if self.settings.snow_group.is_none() || (self.has_sea && shape.height <= 0.0) || soil.mask <= -0.1 {
             return false;
         }
-        let [_, warmth] = self.climate.read_average(uv, step / self.global_texel(self.climate.rows()));
+        let [_, warmth] = self.climate.read_average(self.color_place(shape), step / self.global_texel(self.climate.rows()));
         let [coldest, warmest] = self.settings.temperature_range.map(f64::from);
         let range = warmest - coldest;
         let height = (-shape.height.max(0.0) * COLDER / range).clamp(-1.0, 1.0);
@@ -194,13 +216,9 @@ impl GroundV5 {
     fn look(&self, shape: &Shape, soil: &Soil, slope: f64, [first, second]: [f64; 2]) -> Look {
         let set = &self.settings.rock_sets[self.rock_set(shape)];
         let loose = loose_rock(set, soil, slope, first);
+        let variant = soil_image(soil, slope, [first, second]);
         let from_rocks = if loose > 0.0 { content(&set.rock_content, loose * (VARIANTS - 1) as f64) } else { 0.0 };
 
-        let (local, middle) = (soil.local - 0.5, soil.middle - 0.5);
-        let worn = part(((slope + part(0.3 * middle)).max(0.001)).sqrt() * 4.0);
-        let worn = part(worn - local * 2.0 + middle * 3.0);
-        let variant = (worn * 3.0 + 0.05 * (first - 0.5)).clamp(0.0, 2.0).floor();
-        let variant = (2.0 * variant + part(second)).min((VARIANTS - 1) as f64);
         let soils = &self.settings.soils;
         let from_soil = content(&self.settings.soil_sets[soils[soil.number % soils.len()].set].rock_content, variant);
 
@@ -238,7 +256,7 @@ impl GroundV5 {
     }
 
     /// The colour of rock that shows (`ComputeTriplanarAlbedo`): bands by the height between the two colours of the maps.
-    fn rock_color_of(&self, up: DVec3, shape: &Shape, (image, place): (usize, [f64; 2]), step: f64) -> Rgb {
+    pub(super) fn rock_color_of(&self, up: DVec3, shape: &Shape, (image, place): (usize, [f64; 2]), step: f64) -> Rgb {
         let uv = self.color_place(shape);
         let [soil, rock] = self.plain_colors(uv, step);
         let index = self.rock_set(shape);
