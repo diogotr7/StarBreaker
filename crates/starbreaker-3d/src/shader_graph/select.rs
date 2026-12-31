@@ -170,9 +170,10 @@ use super::values::ParamDefaults;
 /// rest in the vertex stage, `still_uniforms` of the table, WOR-4054; 47: a pixel
 /// input that is a function of the view angle, `Component::Facing`,
 /// WOR-4065; 48: the textures that only move the mesh read 0 in the vertex
-/// stage, `still_textures` of the table, WOR-4424) gets a new number, so that
-/// old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 48;
+/// stage, `still_textures` of the table, WOR-4424; 49: a named slot
+/// (`$Diffuse`, `$Height`) takes the default of its `TexUsage` too, WOR-4784)
+/// gets a new number, so that old index entries are not used again.
+pub(crate) const SELECT_VERSION: u32 = 49;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 

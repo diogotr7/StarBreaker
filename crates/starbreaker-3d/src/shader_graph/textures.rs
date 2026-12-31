@@ -126,7 +126,7 @@ pub(crate) enum NotOneValue {
 /// What the engine binds to the empty slot of one shader texture.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EmptySlot {
-    /// The default texture of the slot (`starbreaker_shadergraph::binding::slot_default`).
+    /// The default texture of the slot (`starbreaker_shadergraph::binding::declaration_default`).
     Default(DefaultTexel),
     /// The slot's default texture is not one constant: its file, from the
     /// root of the game data, which the slot reads as an image (WOR-1287).

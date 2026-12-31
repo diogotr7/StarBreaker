@@ -2,11 +2,11 @@
 //! default texture of the slot ([`EmptySlot::Default`]) before the binding
 //! table's assumed value, a default that is an image ([`EmptySlot::Image`]), and a slot that
 //! the public engine rule does not cover. [`uniform_texel`] reads a file as
-//! the shader samples it. The last test checks each file of the engine slot
-//! and use tables in `Data.p4k` (found as the CLI finds it; skips when absent).
+//! the shader samples it. The last test checks each file of the engine
+//! default table in `Data.p4k` (found as the CLI finds it; skips when absent).
 
 use starbreaker_p4k::MappedP4k;
-use starbreaker_shadergraph::binding::{SLOT_DEFAULTS, Table, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default};
+use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default};
 
 use super::ShaderGraphs;
 use super::missing_data::MissingCause;
@@ -97,7 +97,7 @@ fn a_uniform_texel_reads_as_the_shader_samples_it() {
     assert_eq!(uniform_texel(&mixed, 4, false, false).unwrap_err(), "its texels are not one value");
 }
 
-/// Each file of the engine slot table is in the game data. The report shows
+/// Each file of the engine default table is in the game data. The report shows
 /// what each reads as, or why it is not one value (the slot then refuses).
 #[test]
 fn each_engine_default_file_is_in_the_game_data() {
@@ -107,26 +107,23 @@ fn each_engine_default_file_is_in_the_game_data() {
     };
     let p4k = MappedP4k::open(found.path).expect("open p4k");
     let graphs = ShaderGraphs::open(&p4k, None).expect("the shader cache opens");
-    for default in SLOT_DEFAULTS.iter().chain(USAGE_DEFAULTS).chain([&USAGE_FALL_THROUGH]) {
+    for default in USAGE_DEFAULTS.iter().chain([&USAGE_FALL_THROUGH]) {
         let entry = p4k.entry_case_insensitive(&default.file.replace('/', "\\"));
-        assert!(entry.is_some(), "${}: {} is not in the game data", default.slot, default.file);
+        assert!(entry.is_some(), "${}: {} is not in the game data", default.usage, default.file);
         match graphs.shared.default_texel(&p4k, default.file) {
-            Ok(t) => eprintln!("${}: {} {:?} {:?}", default.slot, t.file, t.size, t.channels),
-            Err(why) => eprintln!("${}: {why:?}", default.slot),
+            Ok(t) => eprintln!("${}: {} {:?} {:?}", default.usage, t.file, t.size, t.channels),
+            Err(why) => eprintln!("${}: {why:?}", default.usage),
         }
     }
-    // Each default of the slot table is one value, as the binding tables use
-    // it. A use default may be an image (the TexUsage switch gives EdgeWear
-    // and Iridescence one, WOR-1287): the slot binds that image.
-    for default in SLOT_DEFAULTS {
-        let t = graphs.shared.default_texel(&p4k, default.file).unwrap_or_else(|e| panic!("${}: {e:?}", default.slot));
-        assert!(t.channels.iter().all(|c| c.is_finite()), "${}", default.slot);
-    }
+    // The image of a failed load is one value.
+    graphs.shared.default_texel(&p4k, NO_TEXTURE).expect("the failed-load image is one value");
+    // A use default may be an image (the TexUsage switch gives EdgeWear and
+    // Iridescence one, WOR-1287): the slot binds that image.
     for default in USAGE_DEFAULTS.iter().chain([&USAGE_FALL_THROUGH]) {
         match graphs.shared.default_texel(&p4k, default.file) {
-            Ok(t) => assert!(t.channels.iter().all(|c| c.is_finite()), "${}", default.slot),
+            Ok(t) => assert!(t.channels.iter().all(|c| c.is_finite()), "${}", default.usage),
             Err(NotOneValue::Image(_) | NotOneValue::CubeMap) => {}
-            Err(NotOneValue::Refused(why)) => panic!("${}: {why}", default.slot),
+            Err(NotOneValue::Refused(why)) => panic!("${}: {why}", default.usage),
         }
     }
     // The Env default is a cube map with one grey on all faces (WOR-2577).
@@ -151,9 +148,7 @@ fn each_engine_default_file_is_in_the_game_data() {
         for (name, _) in table.material_textures.iter().filter(|(_, r)| r.absent.is_some() && !r.attached) {
             let usage = decls.usages.get(name).map(String::as_str);
             let Some(slot) = decls.slots.get(name) else { continue };
-            if let Some(default) = declaration_default(slot, usage) {
-                stale.push(format!("{} {name} (${slot}, {usage:?}: {})", table.family, default.file));
-            }
+            stale.push(format!("{} {name} (${slot}, {usage:?}: {})", table.family, declaration_default(usage).file));
         }
     }
     assert!(stale.is_empty(), "assumed values that the engine default replaces: {stale:?}");
