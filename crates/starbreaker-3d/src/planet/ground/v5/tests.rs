@@ -79,7 +79,7 @@ fn the_rule_is_that_of_the_other_program() {
         for index in (0..9).filter(|index| names[*index] != "size" || shape.beach == 0.0) {
             off[index].push((found[index] - wanted[index]).abs());
         }
-        let rock = match point.rock { Rock::None => -1.0, Rock::Covered => 3.0, Rock::Shown { image: 1, .. } => 2.0, Rock::Shown { .. } => row[11].min(1.0) };
+        let rock = match point.rock { Rock::None => -1.0, Rock::Covered => 3.0, Rock::Shown { image: 1, .. } => 2.0, Rock::Shown { .. } => row[11].clamp(0.0, 1.0) };
         other_rock += usize::from(rock != row[11]);
         if shape.beach == 0.0 && row[13] == 0.0 && !matches!(point.rock, Rock::Shown { .. }) {
             let color = ground.color_at(up, &point, 0.0);
