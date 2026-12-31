@@ -9,6 +9,7 @@ use starbreaker_3d::planet::{
     Area, Ground, ObjectChoice, Planet, Sky, all_planets, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star,
     plan_area, plan_objects,
 };
+use starbreaker_blend::blender_bmesh::Layer;
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{BlendFile, i32_at, ptr_at};

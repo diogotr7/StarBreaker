@@ -145,6 +145,51 @@ fn png(texels: &[u8], [width, height]: [u32; 2], color: ExtendedColorType) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planet::ground::textures::Overlay;
+    use crate::planet::ground::{Ground, TABLE_LEVEL};
+    use crate::planet::images::colors;
+
+    /// The textured ground has the mean colour of `Ground Colour Close`, which a type without a texture still shows. For each type of the body, with the
+    /// colour under it at the climates that have it, and at each level that a camera near the ground sees.
+    #[test]
+    fn a_texture_has_the_mean_colour_of_the_ground_without_it() {
+        let Some(path) = std::env::var_os("STARBREAKER_TEST_P4K").map(std::path::PathBuf::from).or_else(|| starbreaker_common::discover::find_p4k().ok().map(|p| p.path)) else {
+            eprintln!("Data.p4k not found, skipping");
+            return;
+        };
+        let p4k = MappedP4k::open(path).unwrap();
+        let planet = crate::planet::find_planet(&p4k, "stanton4").unwrap();
+        let ground = Ground::load(&p4k, &planet).unwrap();
+        let types = TextureTypes::load(&p4k, &planet).unwrap();
+        let size = types.size();
+        let srgb = |color: [f64; 3]| color.map(|channel| 255.0 * f64::from(starbreaker_gfx::uimesh_look::linear_to_srgb(channel as f32)));
+        for (place, file) in types.files.iter().enumerate() {
+            let climates = types.table.iter().enumerate().filter(|(_, kind)| usize::from(**kind) == place)
+                .map(|(entry, _)| [entry % size, entry / size].map(|at| (at as f64 + 0.5) / size as f64));
+            let (mut sum, mut count) = ([0.0; 3], 0.0);
+            for climate in climates {
+                let [red, green, blue, _] = ground.near_colors.read(climate, TABLE_LEVEL);
+                sum.iter_mut().zip([red, green, blue]).for_each(|(sum, channel)| *sum += channel);
+                count += 1.0;
+            }
+            if count == 0.0 {
+                continue; // only on bedrock
+            }
+            let under = sum.map(|sum| sum / count);
+            let climate = types.table.iter().position(|kind| usize::from(*kind) == place).unwrap();
+            let before = srgb(ground.textures.soil([climate % size, climate / size].map(|at| (at as f64 + 0.5) / size as f64)).over(under));
+            let levels = read_levels(&p4k, file).unwrap();
+            let apart: Vec<f64> = levels[..6].iter()
+                .map(|level| {
+                    let rgba: Vec<[u8; 4]> = level.as_chunks::<3>().0.iter().map(|[red, green, blue]| [*red, *green, *blue, 255]).collect();
+                    let now = srgb(Overlay::of(colors(&rgba, true).as_chunks::<3>().0).over(under));
+                    now.iter().zip(before).map(|(now, before)| now - before).max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap()
+                })
+                .collect();
+            println!("{file}: before {before:.0?}, the levels are {apart:.1?} apart");
+            assert!(apart.iter().all(|apart| apart.abs() < 3.0), "{file}: {apart:?}");
+        }
+    }
 
     fn types() -> TextureTypes {
         TextureTypes { table: vec![1, 2, 2, 3], files: ["rock", "moss", "sand", "snow"].map(str::to_owned).into(), bedrock: 0 }
