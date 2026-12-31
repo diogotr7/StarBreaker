@@ -31,7 +31,7 @@ const THINNING: f64 = 1.29 * 3.0 / std::f64::consts::TAU;
 
 /// A base cell: its side of the cube, and its column and row counted from the middle of the side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Cell {
+pub(in super::super) struct Cell {
     pub side: usize,
     pub place: [i32; 2],
 }

@@ -312,6 +312,19 @@ struct RockSource {
     chance_part: f64,
     #[serde(rename = "bAlignToProjectionDirection")]
     along_rock_images: bool,
+    // Most rocks do not have the next two fields.
+    #[serde(rename = "bImmuneToBurying", default)]
+    never_buried: bool,
+    /// It can stand in the place of a larger object.
+    #[serde(rename = "bIgnoresParentBlocking", default)]
+    beside_larger: bool,
+}
+
+impl RockSource {
+    /// Metres that it sinks in the deepest soil. The snow takes every rock down.
+    fn sink(&self) -> f64 {
+        if self.never_buried { 0.0 } else { self.size[1] }
+    }
 }
 
 /// The slope as the rule has it: 1 minus the upward part of the normal.
@@ -369,7 +382,11 @@ impl Rows {
                 if rock.along_rock_images {
                     return Err(planet_error(path, "bAlignToProjectionDirection is not supported: no rock of a known body has it"));
                 }
-                let [size, sink] = rock.size;
+                // The rule takes the flag of the ground cover for it: the two are the same in the tables of the game on Nyx I.
+                if rock.beside_larger && !rock.figure.cover {
+                    return Err(planet_error(path, "bIgnoresParentBlocking is not supported for a large rock: no rock of a known body has it"));
+                }
+                let size = rock.size[0];
                 let row = RockRow {
                     kind: index,
                     cover: rock.figure.cover,
@@ -378,7 +395,7 @@ impl Rows {
                     stones: [rock.least_stones, rock.most_stones],
                     most_soil: rock.most_soil,
                     slope: slopes(rock.slope),
-                    sink,
+                    sink: rock.sink(),
                     growth: rock.growth,
                     chance_part: rock.chance_part,
                     figure: rows.figure(&rock.figure),
@@ -441,5 +458,24 @@ impl SpeciesSource {
             history: [self.large_history, self.middle_history, self.small_history].map(|bands| bands.map(|part| (part * 255.0).trunc() / 255.0)),
             history_modes: [self.first_mode, self.second_mode, self.third_mode],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rock_that_no_soil_buries_does_not_sink() {
+        let sink = |flags: &str| {
+            let json = format!(
+                r#"{{"geomPath": "a.cgf", "matPath": "", "bGroundCover": false, "bGravityAligned": true, "fSlopeAlignmentAmount": 0,
+                "vRandomRotationMin": [0, 0, 0], "vRandomRotationMax": [0, 0, 0], "vRandomRotationQuantization": [0, 0, 0], "vRandomScale": [1, 1],
+                "fRandomZOffsetMin": 0, "fRandomZOffsetMax": 0, "size": [4, 1.5], "vSlopeRangeDeg": [0, 90], "fAggregateSize": 0, "fAggregateSizeMax": 1,
+                "fMaxSoilDepth": 1, "fBedrockPointOfMaxInfluence": 1, "fBedrockScaleRatio": 0, "bAlignToProjectionDirection": false{flags}}}"#
+            );
+            serde_json::from_str::<RockSource>(&json).unwrap().sink()
+        };
+        assert_eq!([sink(""), sink(r#", "bImmuneToBurying": false"#), sink(r#", "bImmuneToBurying": true"#)], [1.5, 1.5, 0.0]);
     }
 }

@@ -3870,6 +3870,10 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   tint by it, so two plants of a model can have different colours. `starbreaker_season_offset` (127 / 255) and
   `starbreaker_health` (1 for the ground cover, 0 for all other objects) move the season of a plant and mix in the colours of a
   dying one, as the game writes them on microTech (WOR-4833).
+- On a body of tech `V5` a point has other values, because the game places its objects by another rule: `starbreaker_health`
+  (0 to 1, 1 is healthy; a rock has none and gets 0), `starbreaker_place_season` (how far the season of the place is from that of the
+  calendar, in years), `starbreaker_ground_height` (the height of the ground at the point, in metres over the radius of the
+  body) and `starbreaker_up_direction` as above (WOR-4896). The colours of the ground are not there yet.
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
 - What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
   one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is
@@ -3897,8 +3901,8 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
 
 `starbreaker planet export <body> <output> --at <place> --width <km> [--detail <m>]` writes a package with the real height and
 colour of one square area of the ground (WOR-4737). It has the ground only: no buildings, and rocks, trees and plants only with
-`--objects`. A package with no area is as above: nothing in it changes. A body of tech `V5` gives the same package after its own rule, and
-`--objects` is an error for it.
+`--objects`. A package with no area is as above: nothing in it changes. A body of tech `V5` gives the same package after its own rules, for the
+ground and for the objects.
 
 - `--at` is the name of a place on the star map, such as `"New Babbage"`, or `latitude,longitude` in degrees, such as
   `36.21,-146.98`. North and east are positive. The longitude 0 is at +X of the body and 90 at +Y.
@@ -4050,8 +4054,9 @@ haze. A copy of a model that you place by hand has none either.
 - Objects along rivers, and on cliffs and river banks: they need the rivers in the ground.
 - Plants and minerals that players harvest, creatures, and decals.
 
-**Not compared with the game:** coasts, the areas that keep objects away (around outposts), ice, and models with a random lean. They follow the
-game's program. The objects of one forest and of one steep snow slope on microTech were compared one by one (WOR-4746, WOR-4831).
+**Not compared with the game:** coasts, the areas that keep objects away (around outposts) and ice, on bodies of tech `V4` also models with a random lean, and on those of tech `V5` also rocks in snow. They follow the
+game's program. The objects of one forest and of one steep snow slope on microTech were compared one by one (WOR-4746, WOR-4831),
+and so were those of one place on Nyx I (WOR-4841, WOR-4844).
 
 ### Refused bodies
 

@@ -4,8 +4,8 @@
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
 //! model and is not in the scene: only the modifier reads it.
 //!
-//! A point also has the values that the material of its model takes from the ground there, its own number
-//! and its season ([`point_values`]).
+//! A point also has the values that the material of its model takes from the ground there, its own number and its season, or
+//! on a body of planet tech V5 its health, the season of its place and the height of its ground ([`point_values`]).
 
 use std::collections::HashMap;
 
@@ -18,7 +18,7 @@ use super::planet_clouds::write_collection;
 use super::planet_scene::{object, Place, PlanetScene};
 use super::*;
 use crate::pipeline::ModelLibrary;
-use crate::planet::{CoverLook, ObjectKind, PlacedObject, PlacedObjects, SoilLook};
+use crate::planet::{CoverLook, ObjectKind, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 
 /// The Cycles setting for the number of see-through surfaces on one ray. With the 8 of a new scene thick grass is black
 /// (WOR-4696). A chosen value, not game data.
@@ -53,8 +53,11 @@ impl PlanetScene<'_> {
             // Blender would take another model with no error.
             return Err(Error::Other(format!("a placed object has model {} of {count}", object.model)));
         }
-        if let Some(object) = placed.objects.iter().find(|object| !placed.soils.contains_key(&object.climate)) {
-            return Err(Error::Other(format!("the ground with the climate {:?} has no look", object.climate)));
+        if let Some(climate) = placed.objects.iter().filter_map(PlacedObject::climate).find(|climate| !placed.soils.contains_key(climate)) {
+            return Err(Error::Other(format!("the ground with the climate {climate:?} has no look")));
+        }
+        if placed.objects.iter().any(|object| object.climate().is_some() != placed.objects[0].climate().is_some()) {
+            return Err(Error::Other("the placed objects are of bodies of two planet techs".into()));
         }
 
         let [library_ptr, models] = std::array::from_fn(|_| ptrs.alloc());
@@ -100,32 +103,47 @@ impl PlanetScene<'_> {
 }
 
 /// The values of the objects that their materials read, by the names of the shader graph contract ("Values of the object").
-/// `place` has the rotation of the axes of the body in the scene.
+/// `place` has the rotation of the axes of the body in the scene. All objects are of one body.
 fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place) -> Vec<PointValue> {
-    let soils: Vec<&SoilLook> = objects.iter().map(|object| &placed.soils[&object.climate]).collect();
+    let numbers = |name, values: Vec<f32>| PointValue { name, values: PointValues::Numbers(values) };
+    let vectors = |name, values: Vec<[f32; 3]>| PointValue { name, values: PointValues::Vectors(values) };
+    let [x, y, z] = place.rotation;
+    let turn = DQuat::from_euler(EulerRot::ZYX, z, y, x);
+    let up_direction = vectors("up_direction", objects.iter().map(|object| (turn * object.position.normalize()).as_vec3().to_array()).collect());
+
+    let scattered: Vec<[f32; 3]> = objects.iter()
+        .filter_map(|object| match object.values {
+            // The material of a rock does not read a health.
+            ObjectValues::V5 { health, season, ground_height } => Some([health.unwrap_or(0.0), season, ground_height]),
+            ObjectValues::V4 { .. } => None,
+        })
+        .collect();
+    if !scattered.is_empty() {
+        let part = |index: usize| scattered.iter().map(|values| values[index]).collect();
+        return vec![up_direction, numbers("health", part(0)), numbers("place_season", part(1)), numbers("ground_height", part(2))];
+    }
+
+    let soils: Vec<&SoilLook> = objects.iter().filter_map(|object| object.climate()).map(|climate| &placed.soils[&climate]).collect();
     // A model with no cover does not read the values of one.
     let no_cover = CoverLook { color: [0.0; 3], smoothness: 0.0, slope_limit: 0.0, falloff: 0.0, faces_up: false };
     let covers: Vec<CoverLook> = soils.iter().map(|soil| soil.cover.unwrap_or(no_cover)).collect();
-    let numbers = |name, values: Vec<f32>| PointValue { name, values: PointValues::Numbers(values) };
-    let vectors = |name, values: Vec<[f32; 3]>| PointValue { name, values: PointValues::Vectors(values) };
+    let seasons: Vec<Season> = objects.iter().filter_map(|object| object.season()).collect();
     let color = |[red, green, blue, _]: [f32; 4]| [red, green, blue];
     let cover = |of: fn(&CoverLook) -> f32| covers.iter().map(of).collect::<Vec<_>>();
-    let [x, y, z] = place.rotation;
-    let turn = DQuat::from_euler(EulerRot::ZYX, z, y, x);
     vec![
         vectors("ground_color", soils.iter().map(|soil| color(soil.ground)).collect()),
         vectors("ground_color_srgb", soils.iter().map(|soil| color(soil.ground).map(linear_to_srgb)).collect()),
         numbers("ground_gloss", soils.iter().map(|soil| soil.ground[3]).collect()),
         vectors("bedrock_color", soils.iter().map(|soil| color(soil.bedrock)).collect()),
         numbers("bedrock_gloss", soils.iter().map(|soil| soil.bedrock[3]).collect()),
-        vectors("up_direction", objects.iter().map(|object| (turn * object.position.normalize()).as_vec3().to_array()).collect()),
+        up_direction,
         vectors("cover_color", covers.iter().map(|cover| cover.color).collect()),
         numbers("cover_smoothness", cover(|cover| cover.smoothness)),
         numbers("cover_slope_limit", cover(|cover| cover.slope_limit)),
         numbers("cover_falloff", cover(|cover| cover.falloff)),
         numbers("cover_faces_up", cover(|cover| f32::from(u8::from(cover.faces_up)))),
-        numbers("object_number", objects.iter().map(|object| f32::from(object.number)).collect()),
-        numbers("season_offset", objects.iter().map(|object| object.season.offset).collect()),
-        numbers("health", objects.iter().map(|object| object.season.health).collect()),
+        numbers("object_number", objects.iter().filter_map(|object| object.number()).map(f32::from).collect()),
+        numbers("season_offset", seasons.iter().map(|season| season.offset).collect()),
+        numbers("health", seasons.iter().map(|season| season.health).collect()),
     ]
 }
