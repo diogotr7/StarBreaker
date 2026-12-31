@@ -15,10 +15,11 @@ fn the_unpacked_colour_is_read_from_the_two_attributes_of_the_mesh() {
         "inputs": [
             {"name": "unpacked_color", "class": "mesh_attribute", "type": "vector", "attribute": "unpacked_color"},
             {"name": "unpacked_color_alpha", "class": "mesh_attribute", "type": "float", "attribute": "unpacked_color_alpha"},
+            {"name": "normal", "class": "mesh_attribute", "type": "vector", "attribute": "normal"},
         ],
         "regions": [],
         "ops": [{"id": "sum", "op": "scale", "args": [{"input": "unpacked_color"}, {"input": "unpacked_color_alpha"}]}],
-        "outputs": {"lighting_type": "standard", "albedo": {"op": "sum"}},
+        "outputs": {"lighting_type": "standard", "albedo": {"op": "sum"}, "smoothness": 0.5, "normal": {"input": "normal"}, "reflectance": 0.125},
     });
     let graph = parse_graph(&graph.to_string()).unwrap();
     assert_eq!(starbreaker_nodes::refusal(&graph), None);
@@ -33,7 +34,11 @@ fn the_unpacked_colour_is_read_from_the_two_attributes_of_the_mesh() {
     let links: Vec<_> = tree.links().map(|((from, output), _)| {
         format!("{} {}", label(from), tree.nodes()[from].outputs().nth(output).unwrap().name)
     }).collect();
-    assert!(links.iter().any(|l| l == "Unpacked Colour Vector") && links.iter().any(|l| l == "Unpacked Colour Alpha Fac"), "{links:?}");
-    let text = format!("{:?}", tree.nodes());
-    assert!(text.contains(UNPACKED_COLOR_ATTRIBUTE) && text.contains(UNPACKED_COLOR_ALPHA_ATTRIBUTE));
+    assert!(links.iter().any(|l| l == "Unpacked Colour Vector") && links.iter().any(|l| l == "Unpacked Colour Alpha Factor"), "{links:?}");
+    let mut bytes = Vec::new();
+    tree.write_embedded(&mut bytes, 1, 2).expect("the tree has no error");
+    for attribute in [UNPACKED_COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE] {
+        let name = format!("{attribute}\0");
+        assert!(bytes.windows(name.len()).any(|part| part == name.as_bytes()), "no node reads {attribute}");
+    }
 }

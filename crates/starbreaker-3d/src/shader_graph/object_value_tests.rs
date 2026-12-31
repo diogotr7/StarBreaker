@@ -26,10 +26,13 @@ use starbreaker_shadergraph::{MeshAttribute, Module};
 use super::{ShaderGraphs, TRANSLATOR_STACK, load_material_file};
 use crate::mtl::SubMaterial;
 
-/// A rock whose vertex stage has a tessellation shader, and one without.
-const SUBJECTS: [(&str, &str); 2] = [
-    ("objects/planets/flora/moss/moss_blobs_02/moss_blobs_02_green.mtl", "rock_a"),
-    ("objects/planets/flora/bush/sunset_berry_01/sunset_berry_01_green.mtl", "bark"),
+/// A bark and a rock whose vertex stage has a tessellation shader, and a bark
+/// without. The bool: the material takes a cover. `BiomeAccumulationAmount`
+/// raises the cover, and with 0 it stays below the surface.
+const SUBJECTS: [(&str, &str, bool); 3] = [
+    ("objects/planets/flora/tree/picea_mariana_01/picea_mariana_01.mtl", "bark01", true),
+    ("objects/planets/flora/moss/moss_blobs_02/moss_blobs_02_green.mtl", "rock_a", false),
+    ("objects/planets/flora/bush/sunset_berry_01/sunset_berry_01_green.mtl", "bark", true),
 ];
 const COVERS: &str = "Data\\Materials\\planets\\layers\\surfacegroups\\";
 const TRIALS: u64 = 48;
@@ -133,7 +136,7 @@ impl Inputs for Pixel<'_> {
     }
 }
 
-/// The colour of `variant` in each trial, after the comparison with `module`.
+/// The packed albedo of `variant` in each trial, after the comparison with `module`.
 fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel<'a>, what: &str) -> Vec<[f32; 3]> {
     // Channels that no surface value reads are 0 in the variant (`drawn`):
     // the opacity of the albedo, and the last two of the specular target.
@@ -161,7 +164,7 @@ fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel
                 }
             }
         }
-        colours.push([ours[0], ours[1], ours[2]]);
+        colours.push([0, 1, 2].map(|c| ours[targets.albedo[c] as usize]));
     }
     assert!(wrong.is_empty(), "{what}: {} values differ:\n{}", wrong.len(), wrong.join("\n"));
     colours
@@ -179,7 +182,7 @@ fn the_graph_has_the_colour_of_the_shader_body() {
     let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
     let cover = p4k.entries().iter().map(|e| &e.name).find(|n| n.starts_with(COVERS) && n.ends_with(".mtl")).expect("a cover material");
     let cover = load_material_file(&p4k, cover).unwrap().materials.into_iter().next().unwrap();
-    for (path, name) in SUBJECTS {
+    for (path, name, takes_cover) in SUBJECTS {
         let file = load_material_file(&p4k, path).unwrap();
         let bare = file.materials.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{path} has no {name}"));
         let covered = SubMaterial { cover: Some(Arc::new(cover.clone())), ..bare.clone() };
@@ -204,7 +207,7 @@ fn the_graph_has_the_colour_of_the_shader_body() {
         };
         let plain = run(bare, place(1.0));
         let snow = run(&covered, place(1.0));
-        assert_ne!(plain, snow, "{path} {name}: the cover changes the colour");
+        assert_eq!(plain != snow, takes_cover, "{path} {name}: the cover changes the colour");
         assert_ne!(snow, run(&covered, place(0.5)), "{path} {name}: the values of the object change the colour");
     }
 }
