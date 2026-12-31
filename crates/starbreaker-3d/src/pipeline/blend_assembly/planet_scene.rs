@@ -358,7 +358,7 @@ mod tests {
     use crate::planet::{DetailRule, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::{AirPart, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
+    use starbreaker_nodes::{AirPart, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -517,6 +517,15 @@ mod tests {
         let textured = AreaScene { colors: AreaColors { textures: Some(textures), ..area.colors }, ..area };
         let textured = BlendFile::parse(&PlanetScene { area: Some(textured), ..scene.clone() }.write().unwrap()).unwrap();
         has_images(&textured, &["bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
+        // So are those of the small cells of a tech v5 body.
+        let faces = [CubeFace { axis: 2, negative: false, mirrored: false, first: [0; 2], size: [2; 2], row: 0 }];
+        let cells = GroundCells {
+            image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, cells: "Data/x/cells.png", size: [2; 2], faces: &faces,
+            cells_per_radius: 1000.0, turned: 0, rock: 1, snow: 1, origin: [0.0, 0.0, 295.5], radius: 295.0, repeats: 1000.0, side_repeats: 300.0, hue: 0.1, saturation: 0.1, snow_color: 0.5,
+        };
+        let on_cells = AreaScene { colors: AreaColors { cells: Some(cells), ..area.colors }, ..area };
+        let on_cells = BlendFile::parse(&PlanetScene { area: Some(on_cells), ..scene.clone() }.write().unwrap()).unwrap();
+        has_images(&on_cells, &["bumps.png", "cells.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
         assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);

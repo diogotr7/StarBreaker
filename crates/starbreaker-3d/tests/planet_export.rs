@@ -349,6 +349,42 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
 }
 
 #[test]
+fn an_area_of_a_tech_v5_body_has_the_images_of_its_cells() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let planet = find_planet(&p4k, "nyx1").unwrap();
+    let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, "31.113,135.527").unwrap(), 200.0, Some(5.0)).unwrap();
+    let export = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
+    let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+    let path = area_scene_path(&planet, &area);
+    let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+    let textures = &scene["planet"]["area"]["textures"];
+    let image = |path: &serde_json::Value| image::load_from_memory(file(path.as_str().unwrap())).unwrap().into_rgb8();
+    let [picture, bumps, cells] = [&textures["image"], &textures["bumps"], &textures["cells"]["image"]].map(image);
+    assert_eq!(picture.dimensions(), bumps.dimensions());
+    assert_eq!(textures["cells"]["size"], serde_json::json!([cells.width(), cells.height()]));
+    // The cells have the images of the package and no others, or none outside the area.
+    let mut numbers: Vec<u8> = cells.pixels().flat_map(|texel| [texel[0], texel[2]]).filter(|image| *image != 255).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), textures["types"].as_array().unwrap().len());
+    assert_eq!(numbers.last().map(|last| usize::from(*last) + 1), Some(numbers.len()));
+
+    let blend = BlendFile::parse(file(&path.replace("scene.json", "scene.blend"))).unwrap();
+    let ground = StoredMesh::read(&blend, "nyx1 Area").unwrap().mesh;
+    assert_eq!(ground.vert_names, ["Ground Colour", "Ground Colour Close", "Ground Colour Middle", "Ground Colour Bare", "Ground Colour Stone", "Ground Colour Rock", "Ground Height"]);
+    let layer = |name: &str| {
+        let Layer::ByteColor(colors) = &ground.arrays.vert_layers[ground.vert_names.iter().position(|other| other == name).unwrap()] else { panic!("{name} is no colour") };
+        &colors[..41 * 41]
+    };
+    // Bare rock shows at some points and not at others. Where there is no other ground around a point, it is the colour that one sees from far away.
+    let (rock, far) = (layer("Ground Colour Rock"), layer("Ground Colour"));
+    let shows: Vec<_> = rock.iter().zip(far).filter(|(rock, _)| rock[3] == 255).collect();
+    assert!(rock.iter().any(|rock| rock[3] == 0) && !shows.is_empty(), "{} of {}", shows.len(), rock.len());
+    assert!(shows.iter().all(|(rock, far)| rock[..3] == far[..3]));
+}
+
+#[test]
 fn an_area_that_cannot_be_exported_says_why() {
     let Some((p4k, dcb)) = game_data() else { return };
     let db = Database::from_bytes(&dcb).unwrap();

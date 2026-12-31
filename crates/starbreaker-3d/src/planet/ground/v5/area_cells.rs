@@ -16,7 +16,7 @@ use super::super::Area;
 use super::super::texture_atlas::{bump_path, bump_texels, color_texels, draw, png, read_levels};
 use super::super::textures::{GROUND_SCALE, texture_repeats};
 use super::GroundV5;
-use super::cells::{Cell, Image, ImageClass, View};
+use super::cells::{Cell, Image, ImageClass, View, cell_number};
 use super::color::SNOW;
 use super::relief::{Page, mirrored};
 use super::rock::SIDE_SCALE;
@@ -240,7 +240,7 @@ impl Region {
             .map(|index| {
                 let cell = DVec2::new(inside(self.first[0] + (index % self.size[0]) as i64), inside(self.first[1] + (index / self.size[0]) as i64));
                 let up = Page::in_small_cell(self.side, cell, size).up(radius);
-                area.contains(up, MARGIN * size).then(|| ground.ground_on_cell(up))
+                area.contains(up, MARGIN * size).then(|| ground.ground_on_cell(up, cell_number(cell), 0.0))
             })
             .collect()
     }
@@ -258,5 +258,78 @@ impl Region {
                 [numbers[cell.image], cell.view as u8, if any { NO_TEXTURE } else { numbers[cell.under_rock] }]
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::DVec3;
+
+    use super::*;
+
+    const RADIUS: f64 = 1e6;
+
+    /// The areas lie on one side of the cube, over the edge of two, and on a corner.
+    #[test]
+    fn a_region_has_the_cells_around_each_point_of_the_area() {
+        let cell = super::super::cells::small_cell(RADIUS);
+        for (centre, sides) in [([0.9, 0.23, -0.31], 1), ([-0.9, 0.2, 0.9], 2), ([0.7, -0.7, -0.7], 3)] {
+            let area = Area::around(RADIUS, centre.into(), 100.0, 7.0).unwrap();
+            let regions = regions(&area, RADIUS, cell);
+            assert_eq!(regions.len(), sides, "{centre:?}");
+            assert!(regions.iter().all(|region| region.size[0] < 200 && region.size[1] < 200), "{regions:?}");
+            // Between the points too.
+            let axes = area.axes();
+            for (east, north) in (0..=50).flat_map(|north| (0..=50).map(move |east| (east, north))) {
+                let up = DVec3::from(area.centre()) * RADIUS + axes * DVec3::new(f64::from(east) * 1.98 - 49.5, f64::from(north) * 1.98 - 49.5, 0.0);
+                let page = Page::of(up.normalize(), RADIUS);
+                let region = regions.iter().find(|region| region.side == page.side()).unwrap_or_else(|| panic!("{centre:?}: no side {}", page.side()));
+                let place = page.small_cells(cell);
+                for axis in 0..2 {
+                    let corner = (place[axis] - 0.5).floor() as i64 - region.first[axis];
+                    assert!((0..region.size[axis] as i64 - 1).contains(&corner), "{centre:?}: {corner} of {region:?}");
+                }
+            }
+        }
+    }
+
+    fn cell(image: usize, is_rock: bool) -> Option<Cell> {
+        Some(Cell { image, view: View::AlongV, is_rock, under_rock: 1 })
+    }
+
+    #[test]
+    fn a_cell_says_which_image_bare_rock_has_around_it() {
+        let region = Region { side: 0, first: [0; 2], size: [3, 2] };
+        let cells = [cell(0, false), cell(0, false), cell(2, true), cell(0, false), None, cell(0, false)];
+        let texels = region.texels(&cells, &[5, 6, 7]);
+        // The second cell has rock beside it. The cell outside the area has nothing.
+        assert_eq!(texels, [[5, 1, 6], [5, 1, NO_TEXTURE], [7, 1, NO_TEXTURE], [5, 1, 6], [NO_TEXTURE, 0, NO_TEXTURE], [5, 1, 6]]);
+    }
+
+    fn image(class: ImageClass) -> Image<'static> {
+        Image { path: "", class, roughness: [0.8, 0.825] }
+    }
+
+    #[test]
+    fn the_images_of_an_area_are_in_the_order_of_their_classes() {
+        let images = [ImageClass::Loose, ImageClass::Rock, ImageClass::Sand, ImageClass::Loose, ImageClass::Snow].map(image);
+        assert_eq!(in_order(&images, &[true, true, true, false, true]), (vec![2, 0, 1, 4], vec![1, 2, 0, NO_TEXTURE, 3]));
+    }
+
+    /// `1 - sqrt(material + (1 - gloss)^2)`, with the numbers of the rule of WOR-4949.
+    #[test]
+    fn a_texel_has_the_smoothness_of_its_material() {
+        let of = |rock, gloss| f64::from(smoothness([0.8, 0.825], rock, gloss)) / 255.0;
+        for (found, wanted) in [(of(0.0, 1.0), 0.105_44), (of(1.0, 0.9), 0.086_20), (of(0.5, 0.8), 0.076_90), (of(0.0, 0.3), 0.0)] {
+            assert!((found - wanted).abs() < 0.0021, "{found} is not {wanted}");
+        }
+        let finished = |class| {
+            let (mut colors, mut bumps) = ([10, 20, 30], [1, 2, 255]);
+            finish(&image(class), &mut colors, &mut bumps);
+            (colors, [bumps[0], bumps[1]], bumps[2])
+        };
+        assert_eq!([ImageClass::Sand, ImageClass::Loose, ImageClass::Rock, ImageClass::Snow].map(|class| finished(class).0), [[10, 20, 30], [10, 20, 30], [10, 20, 255], [0; 3]]);
+        assert!(finished(ImageClass::Rock).2 < finished(ImageClass::Loose).2);
+        assert_eq!(finished(ImageClass::Snow).1, [1, 2]);
     }
 }

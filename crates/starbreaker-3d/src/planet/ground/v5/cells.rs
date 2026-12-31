@@ -106,13 +106,13 @@ impl GroundV5 {
         cell_number(Page::of(up, self.mapping.radius).small_cells(self.small_cell()))
     }
 
-    /// The ground on the small cell with its middle at `up` (`GetSurfaceProperties`): snow, bare rock, loose rock or soil.
-    pub(super) fn ground_on_cell(&self, up: DVec3) -> Cell {
-        let point = self.at(up, 0.0);
+    /// The ground on the cell with its middle at `up` and this number (`GetSurfaceProperties`): snow, bare rock, loose rock or soil. `step` is as for
+    /// [`GroundV5::at`].
+    pub(super) fn ground_on_cell(&self, up: DVec3, number: DVec2, step: f64) -> Cell {
+        let point = self.at(up, step);
         let (shape, soil) = (&point.shape, &point.soil);
         let settings = &self.settings;
         let set = self.rock_set(shape);
-        let number = self.cell_number(up);
         let randoms = random(number);
         let slope = 1.0 - point.normal.z;
         let rock_image = |image: usize| set * ROCK_VARIANTS + image;
@@ -123,7 +123,7 @@ impl GroundV5 {
             // Smooth rock, or rough.
             let [gloss] = self.rock_images[set][image].gloss.read(uv, 0.0);
             rock_image(VARIANTS + usize::from(gloss <= 0.5))
-        } else if self.has_snow(shape, soil, number, 0.0) {
+        } else if self.has_snow(shape, soil, number, step) {
             settings.snow_image(usize::from(soil.local > DEEP_SNOW).min(settings.snow.len() - 1))
         } else if loose > 0.0 {
             rock_image((loose * (VARIANTS - 1) as f64).round() as usize)
