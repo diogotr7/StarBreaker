@@ -184,9 +184,11 @@ use super::values::ParamDefaults;
 /// takes a vertex shader before a domain shader, WOR-4771; 50: a value of the
 /// object found by the texture of the vertex shader, the default block of an
 /// `Organic` layer entry with no file, a UV scale whose parameter is off, and
-/// the values in the bits of a vertex colour, WOR-4759) gets a new number, so that
+/// the values in the bits of a vertex colour, WOR-4759; 51: the size of the
+/// object in a UV scale, and the channels that a file of one or two channels
+/// does not have, WOR-4758) gets a new number, so that
 /// old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 50;
+pub(crate) const SELECT_VERSION: u32 = 51;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 

@@ -7,7 +7,9 @@
 //! value stays a live input of the graph, so it gives no proof. A mix with the
 //! factor 0 is its first side, also if the other side has no proof: `Organic`
 //! scales the UV by `lerp(1, <scale of the object>, WorldSpaceLayerTiling)`
-//! (WOR-4759).
+//! (WOR-4759). With another factor the proof needs the scale: the length of a
+//! row of the matrix of the object is the symbol [`OBJECT_SIZE`], if `cell`
+//! takes it (WOR-4758).
 //!
 //! A matrix cell that `cell` names stays a symbol (a texture matrix that
 //! the engine moves with time, WOR-1111): the proof then gives each
@@ -16,7 +18,42 @@
 //! that a cell already scales, gives no proof.
 
 use std::collections::BTreeMap;
-use super::{AffineCells, Graph, Kind, NodeId, Op, ScalarOp, Stream, UniformValue, stream_of, matrix_cell};
+use super::{AffineCells, Graph, Inputs, Kind, NodeId, Op, ScalarOp, Stream, TexRead, UniformValue, stream_of, matrix_cell};
+
+/// The symbol of the uniform scale of the object, and the leaf of the variant
+/// that reads it as a value of the object (`object_values` of the table).
+pub const OBJECT_SIZE: &str = "object.size";
+/// The matrix from the mesh to the world, in each instance buffer of the
+/// shader include `FXConstantDefs`.
+const OBJECT_MATRIX: &str = ".matWorld";
+
+/// True if `n` is the length of one row of the matrix of the object. The form
+/// of the sum of squares differs between compilers, so numbers decide.
+fn is_object_size(graph: &Graph, n: NodeId) -> bool {
+    if graph.node(n).op != Op::Scalar(ScalarOp::Sqrt) { return false }
+    let mut cells = Vec::new();
+    for x in graph.live(&[n]) {
+        match &graph.node(x).op {
+            Op::Leaf(name) => cells.push(name.as_str()),
+            Op::Const(_) | Op::Scalar(ScalarOp::Add | ScalarOp::Mul | ScalarOp::Fma | ScalarOp::Sqrt) => {}
+            _ => return false,
+        }
+    }
+    cells.sort_unstable();
+    let row = |cell: &str| cell.rsplit_once('.').map(|(row, _)| row.to_owned());
+    let Some(first) = cells.first().and_then(|cell| row(cell)) else { return false };
+    let is_matrix = first.rsplit_once('[').is_some_and(|(matrix, _)| matrix.ends_with(OBJECT_MATRIX));
+    if !is_matrix || cells != ["x", "y", "z"].map(|c| format!("{first}.{c}")) { return false }
+    struct Row([f32; 3]);
+    impl Inputs for Row {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            matrix_cell(name).map_or(0.0, |(_, column)| self.0[column]).to_bits()
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] { [0.0; 4] }
+    }
+    let lengths = [([2.0, 3.0, 6.0], 7.0), ([-4.0, 4.0, 7.0], 9.0), ([0.0, 0.0, -1.5], 1.5), ([8.0, -9.0, 12.0], 17.0)];
+    lengths.into_iter().all(|(values, length)| f32::from_bits(graph.evaluate(&[n], &mut Row(values))[0]) == length)
+}
 
 /// The value of one node: the coefficients, and those of each symbolic cell.
 #[derive(Clone)]
@@ -73,6 +110,11 @@ pub(super) fn uv_affine(
     let mut constants: BTreeMap<NodeId, u32> = BTreeMap::new();
     for n in graph.live(&[root]) {
         let node = graph.node(n);
+        // Before the fold: a caller can give the matrix values.
+        if cell(OBJECT_SIZE) && is_object_size(graph, n) {
+            values.insert(n, Some(Value { base: [0.0; 5], cells: BTreeMap::from([(OBJECT_SIZE.to_owned(), [0.0, 0.0, 0.0, 0.0, 1.0])]) }));
+            continue;
+        }
         // Fold only literals, explicitly supplied matrix cells and
         // parameters that are off. This proves material-only guards without
         // guessing any stream value.
@@ -117,6 +159,17 @@ pub(super) fn uv_affine(
                     if node.op == Op::Scalar(ScalarOp::Fma) { product.add(&get(2)?, 1.0) } else { product }
                 },
                 Op::Scalar(ScalarOp::Mix) if constants.get(&node.args[2]).is_some_and(|t| f32::from_bits(*t) == 0.0) => get(0)?,
+                Op::Scalar(ScalarOp::Mix) => {
+                    // The size of the object by a parameter of the material: its value is part of the proof.
+                    let (a, b) = (get(0)?, get(1)?);
+                    if !a.cells.contains_key(OBJECT_SIZE) && !b.cells.contains_key(OBJECT_SIZE) { return None }
+                    let factor = match (&graph.node(node.args[2]).op, constants.get(&node.args[2])) {
+                        (_, Some(bits)) => f32::from_bits(*bits),
+                        (Op::Leaf(name), None) if stream_of(streams, name).is_none() => f32::from_bits(uniform(Kind::F, name)?),
+                        _ => return None,
+                    };
+                    a.map(|v| v * (1.0 - factor)).add(&b.map(|v| v * factor), 1.0)
+                }
                 Op::Scalar(ScalarOp::Div) => {
                     let (a, b) = (get(0)?, get(1)?);
                     if !b.uv_free() || !b.cells.is_empty() || b.base[4] == 0.0 { return None }

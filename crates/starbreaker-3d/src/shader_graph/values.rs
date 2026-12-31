@@ -194,6 +194,10 @@ pub(crate) fn default_block_layers<'a>(sub: &'a SubMaterial, rule: &MissingLayer
 pub(crate) fn fill_missing_layer_files(values: &mut MaterialValues, sub: &SubMaterial, table: &Table) {
     let Some(rule) = &table.missing_layer_file else { return };
     for layer in default_block_layers(sub, rule) {
+        // Another entry of the same name can have a file.
+        if values.layers.get(&layer.name).is_some_and(|known| known.has_material) {
+            continue;
+        }
         let mut sources = rule.sources.clone();
         attributes("layer", &layer.authored_attributes, &mut sources);
         values.layers.insert(layer.name.clone(), LayerValues { sources, has_material: false });

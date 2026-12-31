@@ -17,6 +17,11 @@
   ],
   "packed_color": {"flag": "%ORGANIC_WIND_BENDING", "why": "SharedVS of the family: with the flag it puts UnpackVertColorForWindBending (include ModificatorVT) in place of the vertex colour, or in own outputs before a tessellation shader"},
   "object_values": {
+    "size": {
+      "leaves": ["object.size"],
+      "default": [1.0],
+      "why": "engine: CalcLayerTC multiplies the texture coordinates of the layers and of the cover by the length of a row of the matrix of the object, for a material with WorldSpaceLayerTiling. 1 is an object with the size of its mesh"
+    },
     "bedrock_color": {
       "leaves": ["in.var.BEDROCK_COLOR.x", "in.var.BEDROCK_COLOR.y", "in.var.BEDROCK_COLOR.z"],
       "default": [0.5, 0.5, 0.5],

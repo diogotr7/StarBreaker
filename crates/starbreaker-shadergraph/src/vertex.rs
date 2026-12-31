@@ -123,6 +123,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "vertex_affine.rs"]
 mod affine;
+pub use affine::OBJECT_SIZE;
 #[path = "vertex_facing.rs"]
 mod facing;
 pub use facing::FacingExpr;

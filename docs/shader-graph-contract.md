@@ -102,7 +102,6 @@ class sets the other fields. A field that is not in the row must be absent.
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
 | `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). The input `adapted_luminance` (type `float`) is the adapted luminance of the frame, linear: the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure sets for each frame; a settled frame has `0.18 / exposure` (`exposure = 0.18 / 2^(logLum - evCompensation)`). With `DBA_GLOBAL` a screen, hologram or glass multiplies its emission by `clamp(adapted_luminance, 0.00025, 2.048) / 0.18` (`GetGlobalDBAMultiplier_HDR`), so the exposure does not change how it looks. The input `mean_log_luminance` (type `float`) is the mean log2 luminance of the frame, `ExposureState[0].logLumAvg`: the metered value of the auto exposure. The add-on takes both from settings of the scene that the exposure metering sets; the defaults are the engine at exposure 1 (0.18 and its log2) (WOR-1547). Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
-
 | `object_value` | `type`, `default` | A value that the object gives: see [Values of the object](#values-of-the-object). `default` is a constant of `type`. Since version 14. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
@@ -204,6 +203,7 @@ The names now. All but `ground_color_srgb` are from the table of `Organic` (flag
 | `ground_color`, `ground_gloss` | vector, float | 0.5 | The colour and the gloss of the soil at the object. |
 | `ground_color_srgb` | vector | 0.5 | The same colour as `ground_color`, as sRGB numbers: `Illum` blends it in that form (`Planet_ReadGroundColorSRGBGloss`). The game reads it at each vertex, the graph has one value for the object. |
 | `bedrock_color`, `bedrock_gloss` | vector, float | 0.5 | The colour and the gloss of the bedrock at the object. |
+| `size` | float | 1 | The size of the object as a factor of its mesh. A material with `WorldSpaceLayerTiling` multiplies the texture coordinates of its layers and of its cover by it, so that their pattern has the same size on each object. |
 | `up_direction` | vector | (0, 0, 1) | The direction away from the ground, in the axes of the scene, length 1. |
 | `cover_color` | vector | 0.5 | The colour of the cover. For a surface group that uses the ground colour: that colour. |
 | `cover_smoothness` | float | 0.2 | The smoothness of the cover. |
@@ -227,6 +227,10 @@ sampler returns.
 | `signed` | The value of each colour channel is `stored * 2 - 1`. |
 
 Alpha is always the stored value.
+
+A source file of one or two channels (BC4, BC5) has an exported image with the
+missing channels filled. The sampler of the game gives 0 for them, and 1 for the
+alpha. The graph has these constants and does not read those channels.
 
 ## References
 

@@ -41,6 +41,9 @@ pub(crate) struct DdsInfo {
     /// Width and height in texels of level 0: the size that the game binds
     /// when the texture is fully streamed.
     pub size: (u32, u32),
+    /// The channels that the format has: 1, 2 or 4. The sampler gives 0 for
+    /// another colour channel, and 1 for the alpha.
+    pub channels: u8,
     /// A cube map.
     pub cube: bool,
     /// The average brightness in the CryEngine header, if the file has one.
@@ -359,7 +362,16 @@ fn resolve(
         };
         (encoding, IMAGE)
     } else {
-        (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, IMAGE)
+        // The exported image of a file of one channel is grey: the others
+        // repeat it, and the shader would read them (WOR-4758: `UnpackHeightDistributionMap`
+        // reads the height and its range).
+        let (none, one) = (Channel::Constant(0.0), Channel::Constant(1.0));
+        let channels = match info.channels {
+            1 => [Channel::Color(0), none, none, one],
+            2 => [Channel::Color(0), Channel::Color(1), none, one],
+            _ => IMAGE,
+        };
+        (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, channels)
     };
     // The images of one texture differ in size between the materials of a
     // variant, so the shared graph has no margin for a clamp sampler.

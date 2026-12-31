@@ -98,6 +98,39 @@ fn a_parameter_that_is_off_takes_the_scale_of_the_object_out_of_the_uv() {
     assert_eq!(proof(&g, root, &streams, &with(1.0)), None);
 }
 
+/// `uv * lerp(1, length(row of the object), tiling)`, as `CalcLayerTC` of
+/// `Organic`: the size of the object is a symbol of the proof (WOR-4758).
+#[test]
+fn a_parameter_that_is_on_makes_the_size_of_the_object_a_factor_of_the_uv() {
+    let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
+    let takes_size = |name: &str| name == OBJECT_SIZE;
+    // `matrix` is the name of the matrix, `square` the third term of the sum.
+    let prove = |matrix: &str, third: &str, tiling: f32, cell: &dyn Fn(&str) -> bool| {
+        let mut g = Graph::new();
+        let u = g.leaf(Kind::F, "in.TEXCOORD0.x");
+        let [x, y, z] = ["x", "y", third].map(|c| g.leaf(Kind::F, &format!("INST.data[0].{matrix}[0].{c}")));
+        let sum = g.op(ScalarOp::Mul, &[x, x]);
+        let sum = g.op(ScalarOp::Fma, &[y, y, sum]);
+        let sum = g.op(ScalarOp::Fma, &[z, z, sum]);
+        let length = g.op(ScalarOp::Sqrt, &[sum]);
+        let one = g.float(1.0);
+        let switch = g.leaf(Kind::F, "MAT.WorldTiling");
+        let scale = g.op(ScalarOp::Mix, &[one, length, switch]);
+        let root = g.op(ScalarOp::Mul, &[u, scale]);
+        // The matrix has values too, as in a probe: they are not those of the object.
+        let uniform = |_: Kind, name: &str| Some(if name == "MAT.WorldTiling" { tiling } else { 1.0f32 }.to_bits());
+        affine::uv_affine(&g, root, &streams, &uniform, cell).map(|a| (a.base[0], a.cells.get(OBJECT_SIZE).map(|c| c[0])))
+    };
+    assert_eq!(prove("matWorld", "z", 1.0, &takes_size), Some((0.0, Some(1.0))));
+    assert_eq!(prove("matWorld", "z", 0.25, &takes_size), Some((0.75, Some(0.25))));
+    assert_eq!(prove("matWorld", "z", 0.0, &takes_size), Some((1.0, None)));
+    // Another matrix, and a sum that is not the length of the row.
+    assert_eq!(prove("matOther", "z", 1.0, &takes_size), None);
+    assert_eq!(prove("matWorld", "w", 1.0, &takes_size), None);
+    // No table rule takes the size: no proof.
+    assert_eq!(prove("matWorld", "z", 1.0, &|_| false), None);
+}
+
 #[test]
 fn fused_matrix_dot_and_constant_projective_divisor_bind_affine_uv() {
     let mut g = Graph::new();

@@ -608,7 +608,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Result<DdsInfo, NoFormat> {
-    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, average: None })
+    Ok(DdsInfo { unorm: false, channels: 4, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, average: None })
 }
 
 #[test]
@@ -647,6 +647,24 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!(t.sizes["MacroMap"], ("tex/macro.tif".len() as u32, 4));
     // A texture with no file and no assumed value has no size.
     assert!(!t.sizes.contains_key("Base_Height"));
+}
+
+/// The exported image of a file of one channel is grey, but the sampler of the
+/// game gives 0 for green and blue: `UnpackHeightDistributionMap` reads the
+/// range of a height from green (WOR-4758).
+#[test]
+fn a_file_of_one_or_two_channels_gives_zero_for_the_others() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let mut record = record();
+    record["layer_manifest"][0]["texture_slots"][2] = slot("TexSlot3", "height", "tex/paint_displ.tif", Some("Data/tex/paint_displ_TEX0.png"));
+    let channels = |count: u8| {
+        let mut info = |path: &str| info(path).map(|i| DdsInfo { channels: if path.contains("displ") { count } else { i.channels }, ..i });
+        textures_no_slot(&table, &record, &mut info).inputs["Base_Height"].channels.clone()
+    };
+    let (none, one) = (Channel::Constant(0.0), Channel::Constant(1.0));
+    assert_eq!(channels(1), [Channel::Color(0), none.clone(), none.clone(), one.clone()]);
+    assert_eq!(channels(2), [Channel::Color(0), Channel::Color(1), none, one]);
+    assert_eq!(channels(4), [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
 }
 
 /// The encoding is that of the file, not of the slot: the sampler gives the

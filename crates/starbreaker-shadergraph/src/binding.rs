@@ -1280,6 +1280,11 @@ impl Table {
         inputs.iter().flat_map(|(leaf, c)| self.mesh_sources(leaf, c)).chain(uniforms).chain(object).collect()
     }
 
+    /// True if a rule makes `leaf` a value of the object.
+    pub fn is_object_value(&self, leaf: &str) -> bool {
+        self.object_values.values().any(|rule| rule.leaves.iter().any(|l| l == leaf))
+    }
+
     /// True for a leaf that a rule of the table gives a value or a source.
     fn has_rule(&self, leaf: &str) -> bool {
         self.uniform_sources.contains_key(leaf)
@@ -1294,7 +1299,7 @@ impl Table {
     pub fn replaces_input(&self, leaf: &str) -> bool {
         self.uniform_sources.contains_key(leaf)
             || self.view_constants.contains_key(leaf)
-            || self.object_values.values().any(|rule| rule.leaves.iter().any(|l| l == leaf))
+            || self.is_object_value(leaf)
     }
 
     /// The sources of the pixel input scalar `leaf`: the leaf and its
@@ -1398,7 +1403,8 @@ pub enum MeshSource {
     CameraRight(u8),
     /// Affine UV coefficients whose texture matrix cells the material moves
     /// with time ([`crate::vertex::AffineCells`]): the variant writes each
-    /// cell as its [`MaterialValues::moving`] expression of the `time` input.
+    /// cell as its [`MaterialValues::moving`] expression of the `time` input,
+    /// or as the value of the object ([`crate::vertex::OBJECT_SIZE`]).
     UvAffineCells(crate::vertex::AffineCells),
     /// A function of the view angle ([`Component::Facing`]): the variant
     /// computes it from the `view` inputs `view_tangent` and `view_distance`.

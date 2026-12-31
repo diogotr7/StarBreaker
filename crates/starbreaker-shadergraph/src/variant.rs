@@ -661,11 +661,17 @@ impl Structural<'_> {
             self.affine.insert(format!("uv_affine:{name}:{i}"), v.to_bits());
         }
         for (cell, weights) in &a.cells {
-            let expr = self.binding.moving(cell).ok_or_else(|| unsupported(format!("moving texture matrix cell without a value: {cell}")))?;
-            // The expression is part of the key: its text holds each
-            // constant exactly.
-            self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}:{expr:?}"), 0);
-            let value = expr.emit(out);
+            let value = if let Some(expr) = self.binding.moving(cell) {
+                // The expression is part of the key: its text holds each
+                // constant exactly.
+                self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}:{expr:?}"), 0);
+                expr.emit(out)
+            } else if cell == crate::vertex::OBJECT_SIZE && self.binding.external(cell) {
+                self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}"), 0);
+                out.leaf(Kind::F, cell)
+            } else {
+                return Err(unsupported(format!("moving texture matrix cell without a value: {cell}")));
+            };
             for (i, w) in weights.iter().enumerate().filter(|(_, w)| **w != 0.0) {
                 let weight = out.float(*w);
                 let term = out.op(ScalarOp::Mul, &[value, weight]);

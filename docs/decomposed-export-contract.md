@@ -1982,6 +1982,7 @@ Each `*.materials.json` sidecar preserves:
 - structured `texture_transform` objects derived from authored `TexMod` blocks when texture UV animation or tiling metadata is present
 - public params as structured JSON values where simple coercion is safe
 - layer manifests including source material paths, authored layer attrs, `Submtl`-selected resolved layer-material metadata, palette routing, UV tiling, resolved layer snapshots, per-layer semantic `texture_slots`, and exported layer texture references
+- `cover_texture_slots` (optional, per submaterial): the texture slots of the material that covers this one (soil, sand or snow on a rock, see [Placed objects](#placed-objects)), in the form of `texture_slots`. Only a submaterial that takes a cover has it
 - authored material-set metadata such as root attributes and root-level `PublicParams`
 - authored submaterial attributes exactly as read from the `.mtl`
 - authored per-texture metadata, including nested child blocks such as `TexMod`

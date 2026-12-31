@@ -167,3 +167,19 @@ fn a_layer_entry_with_no_file_reads_the_images_of_the_captured_draw() {
         assert!(out.defaults[&name].ends_with(&format!("/{file}.dds")) && out.constants.contains_key(&name), "{name}");
     }
 }
+
+/// An entry with no file does not hide an entry of the same name with a file.
+#[test]
+fn an_entry_with_no_file_does_not_replace_a_layer_that_has_one() {
+    let table = table_of("Organic");
+    let mut sub = super::tests::hull();
+    let mut empty = stump("Organic").layers_without_file.remove(0);
+    empty.name = sub.layers[0].name.clone();
+    let name = empty.name.clone();
+    sub.layers_without_file.push(empty);
+    let before = material_values(&sub, &NoDefaults, false);
+    let mut values = material_values(&sub, &NoDefaults, false);
+    fill_missing_layer_files(&mut values, &sub, &table);
+    assert!(before.layers[&name].has_material && values.layers[&name].has_material);
+    assert_eq!(values.layers[&name].sources, before.layers[&name].sources);
+}

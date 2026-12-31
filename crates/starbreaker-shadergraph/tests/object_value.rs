@@ -153,7 +153,7 @@ fn the_organic_table_has_the_documented_values_of_the_object() {
     let names: Vec<&str> = organic.object_values.keys().map(String::as_str).collect();
     assert_eq!(names, [
         "bedrock_color", "bedrock_gloss", "cover_color", "cover_faces_up", "cover_falloff", "cover_slope_limit",
-        "cover_smoothness", "ground_color", "ground_gloss", "up_direction",
+        "cover_smoothness", "ground_color", "ground_gloss", "size", "up_direction",
     ]);
     assert_eq!(organic.cover.as_ref().unwrap().textures.len(), 4);
     let illum = tables.iter().find(|t| t.family == "Illum").unwrap();
