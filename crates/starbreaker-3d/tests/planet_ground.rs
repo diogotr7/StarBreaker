@@ -1,6 +1,7 @@
 //! LIVE test of the ground near the surface (`starbreaker_3d::planet::Ground`). The system files give the place of
 //! every outpost, wreck and cave. Those stand on the ground, so their distance from the centre of the body is the
-//! height that the rule must give. The ids are test subjects, never production selectors.
+//! height that the rule must give. The trees of a captured frame do the same more exactly. The ids are test subjects, never
+//! production selectors.
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
@@ -9,6 +10,9 @@ use quick_xml::events::Event;
 use starbreaker_3d::planet::{Area, Ground, GroundView, Picture, Planet, direction, find_planet, named_places, plan_area};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
+
+/// Trees of a frame of the game on microTech.
+const TREES: &str = include_str!("fixtures/planet_ground_microtech.tsv");
 
 fn p4k() -> Option<MappedP4k> {
     let path = std::env::var_os("STARBREAKER_TEST_P4K")
@@ -90,6 +94,27 @@ fn outposts_stand_on_the_ground_of_every_other_body() {
         let errors = errors(&p4k, id);
         assert!(errors[errors.len() / 2] < 0.1, "{id}: median {} m", errors[errors.len() / 2]);
     }
+}
+
+/// The game puts the trees on the ground in steps of 1/16 m. Tiles that are 0.3 m to the side, as with the exact arctangent
+/// for the longitude, are off by 0.16 m for 99 % (WOR-4869).
+#[test]
+fn the_trees_of_the_game_stand_on_the_ground_of_microtech() {
+    let Some(p4k) = p4k() else { return };
+    let planet = find_planet(&p4k, "stanton4").unwrap();
+    let ground = Ground::load(&p4k, &planet).unwrap();
+    let mut errors: Vec<f64> = TREES.lines().filter(|line| !line.starts_with(['#', 'x']))
+        .map(|line| {
+            let place: Vec<f64> = line.split('\t').map(|axis| axis.parse().unwrap()).collect();
+            let place: [f64; 3] = place.try_into().unwrap();
+            (length(place) - f64::from(planet.radius) - ground.height(place, 0.0)).abs()
+        })
+        .collect();
+    errors.sort_by(f64::total_cmp);
+    let found = [0.5, 0.9, 0.99].map(|part| errors[((errors.len() - 1) as f64 * part) as usize]);
+    println!("{} trees, off by {found:.4?} m for 50, 90 and 99 %", errors.len());
+    assert_eq!(errors.len(), 800);
+    assert!(found[0] < 0.02 && found[2] < 0.1, "{found:?}");
 }
 
 #[test]
