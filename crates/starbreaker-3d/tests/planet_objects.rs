@@ -1,9 +1,11 @@
 //! LIVE test of where the trees, the rocks and the ground cover of a planet stand (`starbreaker_3d::planet::ObjectRules`):
-//! the objects of a frame of the game are there, and rocks have the climate and the cover that they have in the game. The ids and the place are test subjects, never production selectors.
+//! the objects of a frame of the game are there with their own numbers, and rocks have the climate and the cover that they have in the game.
+//! The ids and the place are test subjects, never production selectors.
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use glam::{DVec3, Quat};
 use starbreaker_3d::planet::{
@@ -15,6 +17,7 @@ use starbreaker_p4k::MappedP4k;
 
 const TREES_AND_ROCKS: &str = include_str!("fixtures/planet_objects_microtech_forest.tsv");
 const GROUND_COVER: &str = include_str!("fixtures/planet_ground_cover_microtech_forest.tsv");
+const GROUND_COVER_ON_SNOW: &str = include_str!("fixtures/planet_ground_cover_microtech_snow.tsv");
 const CLIMATE: &str = include_str!("fixtures/planet_object_climate_microtech.tsv");
 
 fn p4k() -> Option<MappedP4k> {
@@ -33,6 +36,7 @@ struct Captured {
     position: DVec3,
     rotation: Quat,
     size: f32,
+    number: u8,
 }
 
 fn captured(table: &'static str) -> Vec<Captured> {
@@ -41,8 +45,14 @@ fn captured(table: &'static str) -> Vec<Captured> {
             let mut columns = line.split('\t');
             let geometry = columns.next().unwrap();
             let numbers: Vec<f64> = columns.map(|number| number.parse().unwrap()).collect();
-            let [x, y, z, qx, qy, qz, qw, size] = numbers[..] else { panic!("{line}") };
-            Captured { geometry, position: DVec3::new(x, y, z), rotation: Quat::from_array([qx, qy, qz, qw].map(|part| part as f32)).normalize(), size: size as f32 }
+            let [x, y, z, qx, qy, qz, qw, size, number] = numbers[..] else { panic!("{line}") };
+            Captured {
+                geometry,
+                position: DVec3::new(x, y, z),
+                rotation: Quat::from_array([qx, qy, qz, qw].map(|part| part as f32)).normalize(),
+                size: size as f32,
+                number: number as u8,
+            }
         })
         .collect()
 }
@@ -57,6 +67,12 @@ fn the_trees_and_rocks_of_a_forest_are_where_the_game_has_them() {
 #[test]
 fn the_ground_cover_of_a_forest_is_where_the_game_has_it() {
     compare(GROUND_COVER, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
+}
+
+/// Another frame, on a steep slope on another face of the cube. In many cells the bend of the ground is close to its limit.
+#[test]
+fn the_ground_cover_of_a_steep_slope_is_where_the_game_has_it() {
+    compare(GROUND_COVER_ON_SNOW, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
 }
 
 /// The climate of a rock is that of the point that spawned it, bit for bit. It decides the colours and the cover.
@@ -127,6 +143,7 @@ fn compare(
         assert!(found.position.distance(object.position) < 0.04, "{} at {}: {}", object.geometry, object.position, found.position);
         let turn = found.rotation.angle_between(object.rotation).to_degrees();
         assert!(turn < 0.3 && (found.size - object.size).abs() < 1e-3, "{} at {}: {turn} degrees, size {} and {}", object.geometry, object.position, found.size, object.size);
+        assert_eq!(found.number, object.number, "{} at {}", object.geometry, object.position);
     }
 
     let counts = count(&rules, &ground, &area);
@@ -153,7 +170,7 @@ fn a_plan_has_both_layers_and_says_what_fits() {
     let centre = captured(TREES_AND_ROCKS).iter().map(|object| object.position).sum::<DVec3>().normalize().to_array();
     let area = |width: f64| Area::new(&planet, centre, width, 100.0).unwrap();
     let all = ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: None };
-    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice).unwrap().count().clone() };
+    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice, &AtomicBool::new(false)).unwrap().count().clone() };
 
     let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
     let (large, cover) = (rules.count(&ground, &area(2000.0)), rules.count_ground_cover(&ground, &area(500.0)));
@@ -164,6 +181,9 @@ fn a_plan_has_both_layers_and_says_what_fits() {
     let rocks = plan(2000.0, ObjectChoice { rocks: true, ground_cover_width: Some(0.0), ..Default::default() });
     let each = |count: &ObjectCount| count.memory as f64 / count.objects as f64;
     assert!(each(&trees) < each(&small) && each(&small) < each(&rocks), "a rock needs more memory than a tree");
+
+    let stopped = plan_objects(&p4k, &planet, &area(12_000.0), all, &AtomicBool::new(true)).err().unwrap().to_string();
+    assert!(stopped.contains("was stopped"), "{stopped}");
 
     let start = std::time::Instant::now();
     let many = plan(12_000.0, all);

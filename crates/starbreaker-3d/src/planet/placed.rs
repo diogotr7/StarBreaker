@@ -53,6 +53,8 @@ pub struct PlacedObject {
     pub size: f32,
     /// Humidity and temperature at the point that spawned it, of 65535: its place in [`PlacedObjects::soils`].
     pub climate: [u16; 2],
+    /// Its own number, 1 to 255. A material with several colours takes one by it, so two objects of a model can differ.
+    pub number: u8,
 }
 
 /// What the material of an object takes from the ground at its point. The colours are linear.

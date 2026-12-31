@@ -744,6 +744,28 @@
    ],
    "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
   },
+  "ShaderNodeBsdfTranslucent": {
+   "name": "Translucent BSDF",
+   "width": 140.0,
+   "type": 137,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.8, 0.8, 0.8, 1.0]}},
+    {
+     "identifier": "Normal",
+     "name": "Normal",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 192,
+     "limit": 1,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {"identifier": "Weight", "name": "Weight", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
+   ],
+   "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
+  },
   "ShaderNodeBsdfTransparent": {
    "name": "Transparent BSDF",
    "width": 140.0,

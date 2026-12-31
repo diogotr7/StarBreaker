@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use starbreaker_shadergraph::Error;
 use starbreaker_shadergraph::binding::Blend;
 use starbreaker_shadergraph::graph::{Graph, NodeId};
-use starbreaker_shadergraph::tidy::surface::{CLEAR_COAT_MODEL, CLOTH_MODEL, SKIN_MODELS, Targets, colour_reflectance, lighting_models};
+use starbreaker_shadergraph::tidy::surface::{CLEAR_COAT_MODEL, CLOTH_MODEL, GRASS_MODEL, SKIN_MODELS, TRANSMITTANCE_MODEL, Targets, colour_reflectance, lighting_models};
 use starbreaker_shadergraph::variant::{Binding, Variant, specialize};
 
 use super::Translated;
@@ -111,9 +111,10 @@ fn gbuffer(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Result<Vec
         .ok()
         .and_then(|alone| lighting_models(&alone.graph, alone.roots[0]));
     let Some(models) = models else { return Ok(Vec::new()) };
-    let colour = models.iter().any(|&m| colour_reflectance(m));
+    // Both chroma channels: of the reflectance, or of the transmittance colour.
+    let colour = models.iter().any(|&m| colour_reflectance(m) || m == TRANSMITTANCE_MODEL);
     let transmits = models.iter().any(|m| SKIN_MODELS.contains(m));
-    let amount = models.iter().any(|&m| m == CLOTH_MODEL || m == CLEAR_COAT_MODEL);
+    let amount = models.iter().any(|m| [CLOTH_MODEL, CLEAR_COAT_MODEL, GRASS_MODEL, TRANSMITTANCE_MODEL].contains(m));
     let read = [(at.albedo[3], amount), (at.specular[2], colour || transmits), (at.specular[3], colour)];
     Ok(read.into_iter().filter(|(_, read)| !read).map(|(place, _)| place).collect())
 }

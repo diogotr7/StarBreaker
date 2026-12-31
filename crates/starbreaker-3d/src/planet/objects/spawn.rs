@@ -5,7 +5,7 @@ use glam::{DMat3, DQuat, DVec3};
 
 use super::ObjectRules;
 use super::areas::{AreaKind, KeepOut};
-use super::chance::table;
+use super::chance::{own_number, table};
 use super::presets::{Brush, BrushSource, Group};
 use crate::planet::PlacedObject;
 
@@ -56,6 +56,7 @@ impl ObjectRules {
                 rotation: DQuat::from_mat3(&turn).normalize().as_quat(),
                 size: size(source, stand.climate, numbers.at(0)),
                 climate: stand.place_climate,
+                number: own_number(numbers.seed),
             });
         }
     }

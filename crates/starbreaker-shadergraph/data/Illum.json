@@ -202,6 +202,11 @@
     "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.x": {"virtual_input": "$TintPaletteDecal", "input": "Tint Palette Decal", "assumed": "assumed: the game sets this value above 0 for a material whose stencil slot names the decal texture of the palette. The shader only tests it (HasTintPaletteDecal in the shader include FXConstantDefs) and then reads the decal colours of the palette. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:469 (the palette mode for a virtual stencil)."}
   },
   "object_values": {
+    "object_number": {
+      "field": {"word": "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference", "shift": 0, "width": 8},
+      "default": [0.0],
+      "why": "engine: the word is 0 for an object without a number (instance_words). %LUT_TINTING takes the column of TintColorMap from this byte and reads column 1 for 0. A plant of a planet has the number in matInfo.w of the massive instance: max(1, seed & 255) of the object (WOR-4780). The same byte is the wear, which stays Instance Wear"
+    },
     "ground_color_srgb": {
       "vertex_texture": "PlanetNearColorGlossLUT",
       "default": [0.5, 0.5, 0.5],

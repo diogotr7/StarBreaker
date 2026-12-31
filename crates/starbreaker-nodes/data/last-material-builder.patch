@@ -6,8 +6,8 @@ index 222dc8e3d..40dcebffd 100644
  DATA = ADDON_ROOT.parent / "crates" / "starbreaker-nodes" / "data"
  LINE_WIDTH = 240  # one socket is one line
  _NODE_TYPE = re.compile(r"(Shader|Geometry|Function)Node(?!Tree$)\w+|NodeGroupInput|NodeGroupOutput|NodeFrame|NodeReroute")
-+#: Types that only the exporter uses: the points that carry the placed objects of a planet (WOR-4757).
-+_EXPORTER_NODE_TYPES = {"GeometryNodeBoundBox", "GeometryNodeCollectionInfo", "GeometryNodeInstanceOnPoints", "GeometryNodeIsViewport"}
++#: Types that only the exporter uses: the points that carry the placed objects of a planet (WOR-4757), and the light through a leaf (WOR-4781).
++_EXPORTER_NODE_TYPES = {"GeometryNodeBoundBox", "GeometryNodeCollectionInfo", "GeometryNodeInstanceOnPoints", "GeometryNodeIsViewport", "ShaderNodeBsdfTranslucent"}
  _CATALOGUE_TREES = {"ShaderNodeTree": "shader", "GeometryNodeTree": "geometry"}
  
  

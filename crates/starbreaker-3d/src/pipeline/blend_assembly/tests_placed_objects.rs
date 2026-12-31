@@ -1,5 +1,5 @@
 //! Tests of `placed_objects.rs`. The last two write scenes with models of the game: one for
-//! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender, and one with the rocks of captured places.
+//! `tests/data/placed_objects_roundtrip.py`, which reads them back in Blender, and one with the objects of captured places.
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,7 @@ fn model(geometry: &str) -> ObjectModel {
 }
 
 fn object(kind: ObjectKind, model: u32, x: f64) -> PlacedObject {
-    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE }
+    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE, number: 7 }
 }
 
 const CLIMATE: [u16; 2] = [1000, 2000];
@@ -100,7 +100,7 @@ fn a_list_that_does_not_fit_the_models_is_an_error() {
 #[test]
 fn a_point_has_what_its_material_takes_from_the_ground() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()], vec!["stone".into()]] };
-    let bare = PlacedObject { climate: [3, 4], ..object(ObjectKind::Rock, 1, 0.0) };
+    let bare = PlacedObject { climate: [3, 4], number: 255, ..object(ObjectKind::Rock, 1, 0.0) };
     let mut placed = PlacedObjects {
         models: vec![model("stone.cgf"); 2], objects: vec![object(ObjectKind::Rock, 0, 0.0), bare],
         soils: [(CLIMATE, SNOW), ([3, 4], SoilLook { ground: [1.0; 4], cover: None, ..SNOW })].into(),
@@ -135,6 +135,7 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
     for (name, value) in [("smoothness", 0.2), ("slope_limit", 0.9), ("falloff", 0.05), ("faces_up", 1.0)] {
         near(&format!("starbreaker_cover_{name}"), &[value, 0.0]);
     }
+    near("starbreaker_object_number", &[7.0, 255.0]);
 
     placed.soils.remove(&[3, 4]);
     assert!(write(&placed).unwrap_err().to_string().contains("[3, 4]"));
@@ -168,6 +169,7 @@ fn spiral(count: u32, distance: f64) -> Vec<PlacedObject> {
             rotation: Quat::from_euler(EulerRot::ZYX, index as f32 * 0.7, 0.1 * (index as f32 * 0.3).sin(), 0.1 * (index as f32 * 0.9).cos()),
             size: 0.75 + 0.5 * (index % 101) as f32 / 100.0,
             climate: CLIMATE,
+            number: (index % 255 + 1) as u8,
         }
     }).collect()
 }
@@ -229,25 +231,33 @@ fn write_scenes_for_the_check_in_blender() {
     }
 }
 
-/// Places on microTech with a captured game frame (WOR-4772): the name, the camera in metres in the axes of the planet, and
-/// how far to go from it. Test subjects, never production selectors.
-const CAPTURED: [(&str, [f64; 3], f64); 2] = [
-    ("rocks on sand and soil", [943_078.498_17, -304_769.708, 145_672.392_7], 45.0),
-    ("rocks on snow", [445_001.335_9, 481_553.734_6, -757_139.158_2], 55.0),
+/// Places on microTech with a captured game frame (WOR-4745, WOR-4772): the name, the camera in metres in the axes of the
+/// planet, how far to go from it, and the kinds of objects. Test subjects, never production selectors.
+const CAPTURED: [(&str, [f64; 3], f64, &[ObjectKind]); 3] = [
+    ("rocks on sand and soil", [943_078.498_17, -304_769.708, 145_672.392_7], 45.0, &[ObjectKind::Rock]),
+    ("rocks on snow", [445_001.335_9, 481_553.734_6, -757_139.158_2], 55.0, &[ObjectKind::Rock]),
+    ("plants of a forest", [-509_332.59, -857_421.76, -78_160.95], 45.0, &[ObjectKind::Tree, ObjectKind::Plant]),
 ];
 
-/// Writes a scene with the rocks around each of [`CAPTURED`], with the camera at the origin of the scene.
+/// Writes a scene with the objects around each of [`CAPTURED`], with the camera at the origin of the scene.
 #[test]
 #[ignore = "writes scenes to compare with a game frame; needs Data.p4k (STARBREAKER_TEST_P4K) and STARBREAKER_PLACED_OUT"]
-fn write_the_rocks_of_captured_places() {
+fn write_the_objects_of_captured_places() {
     let (folder, p4k) = output();
     let planet = find_planet(&p4k, "stanton4").unwrap();
     let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
-    for (name, camera, reach) in CAPTURED {
+    for (name, camera, reach, kinds) in CAPTURED {
         let origin = DVec3::from(camera);
-        let mut placed = rules.place(&ground, &Area::new(&planet, camera, 2.0 * reach, reach).unwrap());
-        placed.objects.retain(|object| object.kind == ObjectKind::Rock && object.position.distance(origin) < reach);
-        assert!(!placed.objects.is_empty(), "{name} has rocks");
+        let area = Area::new(&planet, camera, 2.0 * reach, reach).unwrap();
+        let (mut placed, cover) = (rules.place(&ground, &area), rules.place_ground_cover(&ground, &area));
+        let first = placed.models.len() as u32;
+        placed.models.extend(cover.models);
+        placed.objects.extend(cover.objects.into_iter().map(|object| PlacedObject { model: first + object.model, ..object }));
+        placed.soils.extend(cover.soils);
+        placed.objects.retain(|object| kinds.contains(&object.kind) && object.position.distance(origin) < reach);
+        for kind in kinds {
+            assert!(placed.objects.iter().any(|object| object.kind == *kind), "{name} has {}", kind.plural());
+        }
         let mut models = Vec::new();
         for object in &mut placed.objects {
             let model = &placed.models[object.model as usize];

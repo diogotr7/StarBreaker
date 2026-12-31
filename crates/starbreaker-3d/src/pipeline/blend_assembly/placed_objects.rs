@@ -4,7 +4,8 @@
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
 //! model and is not in the scene: only the modifier reads it.
 //!
-//! A point also has the values that the material of its model takes from the ground there ([`point_values`]).
+//! A point also has the values that the material of its model takes from the ground there, and its own number
+//! ([`point_values`]).
 
 use std::collections::HashMap;
 
@@ -122,5 +123,6 @@ fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place)
         numbers("cover_slope_limit", cover(|cover| cover.slope_limit)),
         numbers("cover_falloff", cover(|cover| cover.falloff)),
         numbers("cover_faces_up", cover(|cover| f32::from(u8::from(cover.faces_up)))),
+        numbers("object_number", objects.iter().map(|object| f32::from(object.number)).collect()),
     ]
 }
