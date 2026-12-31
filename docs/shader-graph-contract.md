@@ -10,13 +10,13 @@ does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no
 counts below, "the add-on" as the maker of a node or a material is that old code (tag
 `last-material-builder`); the rules are the same in the exporter.
 
-This document is the format. Version: **16**.
+This document is the format. Version: **17**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Writer of the Blender nodes | `crates/starbreaker-nodes` |
-| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v16` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v17` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -70,7 +70,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `16` |
+| `contract_version` | integer | `17` |
 | `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
