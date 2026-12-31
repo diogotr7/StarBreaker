@@ -7,8 +7,8 @@
 //! uneven for them ([`bend`]).
 //!
 //! The rule was read from the program (`CBiomeBuilder::BuildGroundLevelEcoSystem`, 0x1429bf240 in 5.0.205.33738) and
-//! compared with a game frame on microTech, one by one (WOR-4746). The frame has no coast, no area that keeps objects
-//! away and nothing at the level of the sea, so those parts are only as the program says. The numbers have the 32 bits
+//! compared with two game frames on microTech, one by one (WOR-4746, WOR-4831). They have no coast, no area that
+//! keeps objects away and nothing at the level of the sea, so those parts are only as the program says. The numbers have the 32 bits
 //! of the program where it has them: they decide which cells and models exist.
 
 use std::collections::HashMap;
@@ -261,9 +261,9 @@ fn dot(a: DVec3, b: DVec3) -> f32 {
 /// Two directions along the ground of a patch, at right angles: the first is along the columns. Rows and columns are not
 /// at right angles on the ground, so the second is not quite along the rows.
 fn plane_axes(radius: f64, grid: &Grid, patch: &Patch) -> [DVec3; 2] {
-    // The patch has a border of a tenth.
+    // The patch has a border of a twentieth (0x140731980).
     let size = f64::from(grid.size);
-    let half = f64::from((size * 0.1 + size) as f32 * 0.5);
+    let half = f64::from((size * 0.05 + size) as f32 * 0.5);
     let corner = |column: f64, row: f64| {
         let [x, y] = patch.place.map(|place| grid.middle(place));
         on_face(radius, patch.face, [x + column * half, y + row * half]).as_vec3().as_dvec3() * radius

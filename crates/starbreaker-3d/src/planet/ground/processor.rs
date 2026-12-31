@@ -8,10 +8,11 @@
 //! image with the weights of the processor, which are not those of a graphics card.
 //!
 //! Read from the program and compared with 17,904 objects of a game frame: each is on its step (WOR-4746, WOR-4756).
+//! The normal needs the 32 bits too, see [`along_ground`].
 
 use std::f32::consts::PI;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
@@ -107,6 +108,19 @@ impl Mapping {
     }
 }
 
+/// Two directions at right angles to `up` and to each other. The game works them out in 32 bits (0x1429d0590) and only
+/// then sets them at right angles in 64 bits (0x140476e30). That moves the last bit of the normal of the ground, and the
+/// limits of the ground cover hang on it (WOR-4831). Its root is an estimate that differs between processors
+/// (`rsqrtps`). This one is exact, so each computer gives the same objects.
+fn along_ground(up: DVec3) -> [DVec3; 2] {
+    let up = up.as_vec3();
+    let side = Vec3::new(up.z, -up.x, up.y);
+    let first = (side - up * side.dot(up)).normalize();
+    let second = first.cross(up).as_dvec3();
+    let first = first.as_dvec3().normalize();
+    [first, first.cross(second).normalize().cross(first)]
+}
+
 impl Ground {
     /// The height over the radius of the body where an object stands, in metres. `up` has the length 1.
     pub(in crate::planet) fn object_height(&self, up: DVec3) -> f64 {
@@ -137,10 +151,8 @@ impl Ground {
     /// The upward normal of the ground at `up`, which is `height` over the radius, from points `step` metres away.
     pub(in crate::planet) fn object_normal(&self, up: DVec3, height: f64, step: f64) -> DVec3 {
         let radius = self.mapping.radius;
-        let side = DVec3::new(up.z, -up.x, up.y);
-        let first = (side - up * side.dot(up)).normalize();
         let centre = up * (radius + height);
-        let [first, second] = [first, first.cross(up)].map(|axis| {
+        let [first, second] = along_ground(up).map(|axis| {
             let up = (centre + axis * step).normalize();
             up * (radius + self.object_height(up)) - centre
         });
