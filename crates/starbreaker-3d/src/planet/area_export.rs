@@ -225,7 +225,7 @@ impl<'a> AreaGround<'a> {
 }
 
 /// The climate and the bedrock of a point with fewer digits, for a smaller file. A step of the climate is 1/128 of an entry of the table of the ground
-/// textures, a few centimetres on the ground. It goes down, so the point stays in its entry and on its side of the edge of bedrock.
+/// textures: finer than the strip at its edge where the types mix. It goes down, so the point stays in its entry and on its side of the edge of bedrock.
 fn in_steps([humidity, temperature, bedrock]: [f32; 3]) -> [f32; 3] {
     let down = |value: f32, steps: f32| (value * steps).floor() / steps;
     [down(humidity, CLIMATE_STEPS), down(temperature, CLIMATE_STEPS), down(bedrock, BEDROCK_STEPS)]
