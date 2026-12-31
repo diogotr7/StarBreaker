@@ -17,11 +17,15 @@
 //! EEVEE filters with smaller copies of the image where the address changes fast from pixel to pixel. For
 //! that reason an address jumps only where its read has no weight, and a band is higher than one line.
 //!
+//! The inner side of the shell lets every ray through, or shows the sky to a camera inside. The ground has the light of the sky already,
+//! so a ray that leaves it must find none in the shell. That is a rule of the material and not a flag of the object, which would also
+//! take the air out of what a ship in orbit reflects.
+//!
 //! +Z of the shell points to the sun. The scene file has a constraint for that.
 
 use std::f64::consts::PI;
 
-use starbreaker_blend::node_tree::{NodeTree, SocketRef};
+use starbreaker_blend::node_tree::{NodeTree, SocketRef, SocketValue};
 use starbreaker_blend::PtrAlloc;
 
 use crate::builder::{Builder, Constant, Operand, Setting};
@@ -179,21 +183,27 @@ impl Library {
         let line = builder.sight_line(shell.ground_radius);
         let place = builder.sight_place(&line, None, &layout);
         let seen = self.air_seen(&mut builder, shell, &place);
-        let mut shader = builder.shows_air(&seen);
-        if let Some(inside) = inside {
-            let coordinates = builder.add("ShaderNodeTexCoord");
-            let position = builder.output(coordinates, "Object");
-            let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into());
-            let sky = builder.shows_air(&seen);
-            let geometry = builder.add("ShaderNodeNewGeometry");
-            let is_back = builder.output(geometry, "Backfacing");
-            let mix = builder.labelled("ShaderNodeMixShader", "From Outside Or Inside");
-            builder.link(is_back, (mix, 0));
-            builder.link(shader, (mix, 1));
-            builder.link(sky, (mix, 2));
-            shader = (mix, 0);
-        }
-        self.surface_output(ptrs, &mut tree, shader, false, inside.is_none());
+        let outer = builder.shows_air(&seen);
+        let inner = match inside {
+            Some(inside) => {
+                let coordinates = builder.add("ShaderNodeTexCoord");
+                let position = builder.output(coordinates, "Object");
+                let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into());
+                builder.shows_air(&seen)
+            }
+            None => {
+                let clear = builder.add("ShaderNodeBsdfTransparent");
+                builder.tree.set_input((clear, 0), SocketValue::Color([1.0; 4])).expect("the colour of a shader");
+                (clear, 0)
+            }
+        };
+        let geometry = builder.add("ShaderNodeNewGeometry");
+        let is_back = builder.output(geometry, "Backfacing");
+        let mix = builder.labelled("ShaderNodeMixShader", "From Outside Or Inside");
+        builder.link(is_back, (mix, 0));
+        builder.link(outer, (mix, 1));
+        builder.link(inner, (mix, 2));
+        self.surface_output(ptrs, &mut tree, (mix, 0), false, false);
         arrange(&mut tree);
         self.mark_used(&tree);
         tree

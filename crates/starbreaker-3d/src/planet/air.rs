@@ -16,6 +16,8 @@
 //!   `first / (1 - part)`. `first` is the mean light of one scatter and of the ground at that point,
 //!   and `part` is how much of a light that is 1 everywhere the air scatters to that point.
 //! - The ground has the light of the sun through the air and the light of the sky.
+//! - Some bodies have a second table of `many`, with clouds in the air (`clouded`, [`Air::under`]). The light that the air
+//!   sends to a viewer or to a cloud comes from that one. The light of the sky on the ground does not (WOR-4803).
 //!
 //! [`Air::eye`], [`Air::sun_through`] and [`Air::sky_light`] are for a sun of 1 W/m2 in front of the
 //! air. [`Air::inside`] and [`Air::light_inside`] are what the nodes need to do the sum from a camera inside it.
@@ -27,7 +29,10 @@ use glam::DVec3;
 use rayon::prelude::*;
 use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside};
 
-use super::Atmosphere;
+use super::{Atmosphere, VolumeClouds};
+use clouded::CloudedLayer;
+
+mod clouded;
 
 /// The ground radius of the game's air, in kilometres. A constant of the engine: it is in the
 /// buffers of each frame that was captured on `stanton1` and `stanton4`, and not in the data of a body.
@@ -64,6 +69,8 @@ pub(super) struct Air {
     depths: Table,
     /// `None` while it is made.
     many: Option<Table>,
+    /// `many` with clouds in the air, on the bodies where the game has that.
+    clouded: Option<Table>,
 }
 
 /// A part of the air that gets thinner with the height.
@@ -144,13 +151,25 @@ impl Air {
             tint: rgb(atmosphere.shading.inscatter_tint),
             depths: Table { size: [0, 0], values: Vec::new() },
             many: None,
+            clouded: None,
         };
         air.depths = Table::fill(DEPTH_TABLE, |place| {
             let (radius, up) = air.way_at(place);
             air.depth(&air.ray(radius, up, 0.0, 0.0))
         });
-        air.many = Some(Table::fill(MANY_TABLE, |[sun, level]| air.many_scatters((1.0 + (level * air.horizon).powi(2)).sqrt(), 2.0 * sun - 1.0)));
+        air.many = Some(air.many_table(|radius, sun_height| air.many_scatters(radius, sun_height)));
         Ok(air)
+    }
+
+    /// The same air with these clouds in it. `radius` is that of [`Air::new`].
+    pub(super) fn under(mut self, clouds: &VolumeClouds, radius: f64) -> Result<Self, String> {
+        let layer = CloudedLayer::new(clouds.heights, &clouds.scattering, &clouds.in_air, radius)?;
+        self.clouded = Some(self.many_table(|radius, sun_height| self.many_under_clouds(&layer, radius, sun_height)));
+        Ok(self)
+    }
+
+    fn many_table(&self, many: impl Fn(f64, f64) -> DVec3 + Sync) -> Table {
+        Table::fill(MANY_TABLE, |[sun, level]| many((1.0 + (level * self.horizon).powi(2)).sqrt(), 2.0 * sun - 1.0))
     }
 
     /// The light of the air to a viewer outside it, down to the distance `floor` from the centre: 1 is the ground of the air.
@@ -158,7 +177,7 @@ impl Air {
     /// else at the nearest point: `sun_height` is the cosine between up and the sun, and `to_sun` between the sight and the sun.
     pub(super) fn eye(&self, floor: f64, nearest: f64, hits_floor: bool, sun_height: f64, to_sun: f64) -> Eye {
         let ray = self.sight(floor, nearest, hits_floor, sun_height, to_sun);
-        let sums = self.sums(&ray, self.ramp(ray.length));
+        let sums = self.sums(&ray, self.ramp(ray.length), self.seen());
         Eye { rayleigh: self.tint * (sums.rayleigh + sums.night + sums.many / rayleigh_phase(to_sun)), mie: self.tint * sums.mie }
     }
 
@@ -170,7 +189,7 @@ impl Air {
     /// What lights a cloud at the distance `radius` from the centre: the sun through the air, and the light that the air
     /// scatters many times. The tint is not in them.
     pub(super) fn cloud_light(&self, radius: f64, sun_height: f64) -> [DVec3; 2] {
-        [self.sun_through(radius, sun_height), self.many_at(radius, sun_height)]
+        [self.sun_through(radius, sun_height), self.many_at(self.seen(), radius, sun_height)]
     }
 
     /// The air for the nodes of a camera inside it. `light` is the image of [`Air::light_inside`], `ground_radius` is that of the
@@ -198,7 +217,7 @@ impl Air {
         match light {
             LightInside::Rayleigh => self.sun_through(radius, sun_height) + self.night * self.sun_through(radius, -sun_height),
             LightInside::Mie => self.sun_through(radius, sun_height),
-            LightInside::Many => self.many_at(radius, sun_height),
+            LightInside::Many => self.many_at(self.seen(), radius, sun_height),
         }
     }
 
@@ -210,7 +229,7 @@ impl Air {
                 // More directions near the zenith: their number has the cosine in it.
                 let up = (1.0 - (index as f64 + 0.5) / DIRECTIONS as f64).sqrt();
                 let ray = self.ray(radius, up, sun_height, up * sun_height + side_of(up) * side * turn(index).cos());
-                let sums = self.sums(&ray, self.ramp(ray.length));
+                let sums = self.sums(&ray, self.ramp(ray.length), self.many.as_ref());
                 (sums.rayleigh + sums.night) * rayleigh_phase(ray.to_sun) + sums.mie * mie_phase(self.mie_g, ray.to_sun) + sums.many
             })
             .sum();
@@ -225,7 +244,7 @@ impl Air {
         for index in 0..DIRECTIONS {
             let up = 1.0 - (2 * index + 1) as f64 / DIRECTIONS as f64;
             let ray = self.ray(radius, up, sun_height, up * sun_height + side_of(up) * side * turn(index).cos());
-            let sums = self.sums(&ray, 1.0);
+            let sums = self.sums(&ray, 1.0, None);
             first += sums.rayleigh * rayleigh_phase(ray.to_sun) + sums.mie * mie_phase(self.mie_g, ray.to_sun) + sums.night / (4.0 * PI);
             if ray.hits_ground {
                 let sun_height = ray.sun_height_at(ray.length, 1.0);
@@ -282,7 +301,7 @@ impl Air {
         ray.steps().map(|(at, length)| self.density(ray.radius_at(at)) * length).sum()
     }
 
-    fn sums(&self, ray: &Ray, ramp: f64) -> Sums {
+    fn sums(&self, ray: &Ray, ramp: f64, many: Option<&Table>) -> Sums {
         let mut sums = Sums { through: DVec3::ONE, ..Sums::default() };
         for (at, length) in ray.steps() {
             let radius = ray.radius_at(at);
@@ -297,16 +316,21 @@ impl Air {
             sums.rayleigh += rayleigh * sun;
             sums.mie += mie * ramp * sun;
             sums.night += rayleigh * self.night * self.sun_through(radius, -sun_height);
-            sums.many += (rayleigh + mie * ramp) * self.many_at(radius, sun_height);
+            sums.many += (rayleigh + mie * ramp) * self.many_at(many, radius, sun_height);
             sums.part += rayleigh + mie;
             sums.through *= 1.0 - loss;
         }
         sums
     }
 
-    /// `many` of the rule from its table, 0 while that is made.
-    fn many_at(&self, radius: f64, sun_height: f64) -> DVec3 {
-        self.many.as_ref().map_or(DVec3::ZERO, |many| many.at([(sun_height + 1.0) / 2.0, self.level(radius)]))
+    /// The table of `many` for the light that the air sends to a viewer.
+    fn seen(&self) -> Option<&Table> {
+        self.clouded.as_ref().or(self.many.as_ref())
+    }
+
+    /// `many` of the rule from a table, 0 while that is made.
+    fn many_at(&self, many: Option<&Table>, radius: f64, sun_height: f64) -> DVec3 {
+        many.map_or(DVec3::ZERO, |many| many.at([(sun_height + 1.0) / 2.0, self.level(radius)]))
     }
 
     /// The part of the sun that comes to a point, 0 behind the ground.

@@ -3725,7 +3725,8 @@ EEVEE.
 - The object `<body> Air` is a sphere with the radius `air.top_radius`. It is a child of the body, so it moves and
   scales with it. A Copy Rotation constraint turns its +Z to the sun lamp: turn the lamp, and the air follows.
 - Its material adds the light of the air to the picture behind it, and takes away what the air does not let through.
-  It gives no shadow. In the package of a whole body it shows only its outer side.
+  It gives no shadow. In the package of a whole body it shows only its outer side, to every kind of ray (WOR-4802): the ground and the sea get no light from
+  it, and what a ship in orbit reflects has the air in it.
 - The material of the body has the colour of the sun after its way through the air, and gives back the light of the
   sky as emission.
 
@@ -3735,6 +3736,12 @@ with it, the coefficients per kilometre are not. So the air of a body stays the 
 factor. The ground that you see stays at `radius`, and has the sun and the sky of its height in the air.
 Light that is scattered one time is summed along each line of sight. All further scatters are one number for each
 height and height of the sun, equal from all sides. `crates/starbreaker-3d/src/planet/air.rs` has all steps.
+
+On a body with clouds and `UseNewMultiscatterLut` (`nyx1`, `pyro1` to `pyro4`, `stanton1`, `stanton1b`, `stanton3`, `stanton4`) that number has a mean
+cloud layer in it, the same all around the body (`AtmosphereLuts` of `volCloudParams`). It has less light under the clouds, most of all less blue, and more light
+over them. The air in front of the viewer and the clouds use it. The light of the sky on the ground does not, as in the game.
+`crates/starbreaker-3d/src/planet/air/clouded.rs` has the steps. The extinction of that layer is `Beta` × `BetaScale` / `Albedo`. A GPU frame of `stanton4` agrees with it;
+for the other two layouts of the data (`BetaEx`, and `BetaExScale` in place of `Albedo`) the formula is not seen in a frame.
 
 **The images.** `rayleigh` and `mie` are 512 × 128: 64 heights of the sun, one time for each of 8 angles between the
 line of sight and the sun around the up direction. From the bottom, 64 rows are lines of sight that hit the ground and
@@ -3758,8 +3765,6 @@ and the light that is scattered many times. A column is a height of the sun over
 - In the package of a whole body the camera must be outside the air. From the inside the shell shows nothing.
 - The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`). Change
   them there too when you change the lamp.
-- In the package of a whole body, light rays that leave the ground in Cycles meet the shell and see its glow, so the ground gets a part of the light of the
-  sky two times. On microTech the picture is 2 to 4 % too bright from orbit. The package of an area does not have this error.
 - An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
   own material needs the group `SB Air In Front`.
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
@@ -3809,8 +3814,8 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
 
 - The camera must be outside the shell. From the inside it shows nothing.
 - **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. The light of the package against that of the game, red, green and blue:
-  in the thickest clouds (the game lets less than 2 % through) 1.13, 1.12, 1.10; at 2 to 10 % 0.99, 1.03, 1.11; at 10 to 30 % 1.03, 1.03, 1.11. Nothing in the rule is fitted to that frame.
-  In the thickest clouds the flat layer is the cause: the same rule in a volume gives 0.96, 0.97 and 1.03 for the light of the clouds. The excess of blue in thinner clouds is in the volume too, and its cause is not known.
+  in the thickest clouds (the game lets less than 2 % through) 1.14, 1.12, 1.06; at 2 to 10 % 1.01, 1.03, 1.04; at 10 to 30 % 1.04, 1.01, 1.02. Nothing in the rule is fitted to that frame.
+  In the thickest clouds the flat layer is the cause: the same rule in a volume, with the even light of air with no clouds, gave 0.96, 0.97 and 1.03 for the light of the clouds.
 - **Crusader** next to a screenshot: the bands are at the same places, but the thick clouds are pale grey and those of the game blue-green, and the game has more small detail. The picture of the game has a grade
   that is not known, so it does not say how much of that is the clouds. The numbers that the game uses are to be read from a frame (WOR-4761).
 - `BetaExShadow` is made by the game from the data, and how is not known. The package takes the mean of the three colours. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
@@ -3818,7 +3823,6 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
 - That the two powers of *T* are 1 with `UseSunlightOctaveAttenuation` off is not seen in a frame. Only `nyx1` has it off.
 - *N* is one number for the body. On microTech one number for each texel changes the light by less than 0.5 %. The spread is largest on `pyro4`: 0.59 to 0.93 around 0.71.
 - `stanton2`, `pyro2`, `pyro5` and `ellis3` have no `Albedo` in their data. The package takes 0.9, the value in each file that has it, for each colour.
-- The even light is that of a body with no clouds. The table of the game has the clouds in it, so thick clouds are too dark here where they light each other.
 - The stencil and the type offset turn with the shell. In the game they stay at their place while the wind moves the property map.
 - Not in the package: relief and shadow of one cloud on another, and the factors that the game has only for the shadow (`OpticalDepthControl` and `Strength`).
 - The strength and colour of the lamp are numbers in this material too (`Air Light` and `Cloud Light`).
@@ -4037,6 +4041,14 @@ The air, compared in WOR-4664 with the game's near view of microTech, same camer
   Crusader (7450 km) in a screenshot gets dark with the height as this scale says; a fixed factor of 6.36 is refuted there. Daymar was
   compared with a screenshot of unknown exposure, which cannot tell the scale.
 - Crusader's disc is too pale with its clouds switched off.
+- The numbers above were measured when light rays from the ground still met the shell of the air, which gave the ground a part of the light of the sky two
+  times. WOR-4802 ended that. Method: Cycles renders (64 samples, half size) of the same view before and after. On the lit disc (cosine of the sun above 0.1, of the
+  viewer above 0.2) the light goes down by 3.6, 4.0 and 2.2 % on microTech, 2.6, 3.0 and 3.1 % on Daymar and 1.1, 0.5 and 0.3 % on Hurston (red, green, blue).
+- After that change and with the cloud layer in the light that the air scatters many times (WOR-4803), with the clouds in the package, the mean light of the lit disc against that of a
+  GPU frame, same camera and same sun, is 1.07, 1.03 and 0.98 on microTech and 0.96, 1.00 and 1.00 on Hurston. Without that layer it was 1.06, 1.04 and 1.11, and 1.20, 1.13 and 1.07.
+  The sea of Hurston is too dark with it: 0.88, 0.88 and 0.91, before 1.05, 0.98 and 0.99. The cause is not known. The frame of Daymar has no air. Against a screenshot with air, with the exposure that fits
+  the mean, the mean error of its disc is 6.1 of 255, as before.
+- EEVEE has no such rays: its picture did not change.
 - Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
   `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`),
   `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`) and `SunIntensityByAltitude` (`nyx1`).
