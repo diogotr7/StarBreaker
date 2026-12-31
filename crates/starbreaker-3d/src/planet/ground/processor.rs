@@ -3,10 +3,11 @@
 //!
 //! The rule is the one of the parent module. The numbers are not: the game has 32 bits for the place in the maps, so a
 //! place in a tile moves in steps of 1/16 texel, and the height moves in steps of 1/16 m on a body of 1000 km. An
-//! object is there or not, and one step higher or lower, by these steps. The climate comes from the blocks of the
+//! object is there or not, and one step higher or lower, by these steps. So the sums of the height have the 32 bits and
+//! the order of the program too (0x1429017b0 and 0x1428f3d80 in 5.0.205.33738). The climate comes from the blocks of the
 //! image with the weights of the processor, which are not those of a graphics card.
 //!
-//! Read from the program and compared with 17,904 objects of a game frame (WOR-4746).
+//! Read from the program and compared with 17,904 objects of a game frame: each is on its step (WOR-4746, WOR-4756).
 
 use std::f32::consts::PI;
 
@@ -14,12 +15,15 @@ use glam::DVec3;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
+use super::map::Map;
 use super::mapping::Mapping;
 use super::{Ground, TILE_HEIGHT_RANGE, Tile, is_bedrock};
 use crate::Error;
 use crate::planet::images::read_dds;
 use crate::planet::{Planet, planet_error};
 
+/// The game turns a height of 16 bits into a part of 1 with this factor, not with a division.
+const PER_65535: f32 = 1.525_902_2e-5;
 /// Metres under the sea level where the ground under ice ends.
 const ICE_DEPTH: f32 = 40.0;
 
@@ -57,7 +61,7 @@ pub(in crate::planet) struct Soil {
 struct Place {
     global: [f32; 2],
     /// In the tiles of the equator mapping and of the pole mapping, and their parts of the mix.
-    tiles: [([f32; 2], f64); 2],
+    tiles: [([f32; 2], f32); 2],
     /// The four cells around the point.
     cells: [usize; 4],
     /// The parts of the left and the right cells, and of the upper and the lower ones.
@@ -85,7 +89,7 @@ impl Mapping {
             let tiles = (f64::from(cells) * (0.5 + 0.5 * at / above) * f64::from(per_cell)) as f32;
             if self.offsets_in_2d { tiles * 1.11 } else { tiles }
         });
-        let pole_part = (10.0 * up.z * up.z - 1.5).clamp(0.0, 1.0);
+        let pole_part = ((up.z * up.z * 10.0 - 1.5) as f32).clamp(0.0, 1.0);
 
         let (x, y) = (global[0] * width, global[1] * height);
         let column = |right: usize| (x as usize + right) % self.cells[0];
@@ -111,14 +115,20 @@ impl Ground {
     /// The same height before it moves to a step of the sum with the radius.
     pub(in crate::planet) fn object_elevation(&self, up: DVec3) -> f32 {
         let place = self.mapping.processor_place(up);
-        let [global] = self.height.read(place.global.map(f64::from), 0.0);
-        let mut tiles = 0.0;
+        let [a, b, c, d] = around(&self.height, place.global).map(|(height, part)| height * part);
+        let global = ((a + b) + (c + d) - self.negative_offset as f32) * self.height_scale as f32;
+
+        // A mapping with no part in the mix stays 0.
+        let mut tiles = [[0.0_f32; 4]; 2];
         self.for_each_tile(&place, |tile, at, [cell, mapping]| {
-            let [height] = tile.height.read(at.map(f64::from), 0.0);
-            let (_, part) = place.tiles[mapping];
-            tiles += f64::from(place.parts()[cell]) * part * (height - 0.5);
+            let [(height, part), rest @ ..] = around(&tile.height, at);
+            let height = rest.into_iter().fold(height * part, |sum, (height, part)| height.mul_add(part, sum));
+            tiles[mapping][cell] = (height - 0.5) * TILE_HEIGHT_RANGE as f32;
         });
-        let height = ((global - self.negative_offset) * self.height_scale + tiles * TILE_HEIGHT_RANGE * self.tile_height_scale) as f32;
+        let between = |[first, second]: [f32; 2], from: f32, to: f32| second.mul_add(to, first * from);
+        let [equator, pole] = tiles.map(|[a, b, c, d]| between(place.down, between(place.across, a, b), between(place.across, c, d)));
+        let local = (place.tiles[0].1 * equator + place.tiles[1].1 * pole) * self.tile_height_scale as f32;
+        let height = local + global;
         self.ice.map_or(height, |ice| height.max(ice - ICE_DEPTH))
     }
 
@@ -142,7 +152,7 @@ impl Ground {
         let mut climate = [0.0; 2];
         let mut masks = [[0.0; 4]; 2];
         self.for_each_tile(&place, |tile, at, [cell, mapping]| {
-            let part = f64::from(parts[cell]) * place.tiles[mapping].1;
+            let part = f64::from(parts[cell]) * f64::from(place.tiles[mapping].1);
             let texel = tile.footing.climate.nearest(at);
             for (sum, value) in climate.iter_mut().zip(texel) {
                 *sum += part * f64::from(value);
@@ -153,7 +163,8 @@ impl Ground {
         let [left, right] = place.across.map(f64::from);
         let [upper, lower] = place.down.map(f64::from);
         let [equator, pole] = masks.map(|[a, b, c, d]| ((c * left + d * right).floor() * lower + (a * left + b * right).floor() * upper).floor());
-        let mask = (equator * place.tiles[0].1 + pole * place.tiles[1].1).floor() as i32;
+        let [equator_part, pole_part] = place.tiles.map(|(_, part)| f64::from(part));
+        let mask = (equator * equator_part + pole * pole_part).floor() as i32;
 
         let global = self.footing_climate.between(place.global);
         let entry = std::array::from_fn(|axis| {
@@ -191,6 +202,25 @@ impl Ground {
     pub(in crate::planet) fn object_bedrock(&self, slope: f64, offset: f64, soil: &Soil) -> bool {
         is_bedrock(slope, self.bedrock_slope - offset, f64::from(soil.climate[0]) / 255.0)
     }
+}
+
+/// A height of the images, 0 to 1.
+pub(super) fn height_part(height: u16) -> f32 {
+    f32::from(height) * PER_65535
+}
+
+/// The four heights around a place of an image that repeats, each with its part of the mix.
+fn around(image: &Map<1>, at: [f32; 2]) -> [(f32, f32); 4] {
+    let [x, y] = [at[0] * image.columns() as f32, at[1] * image.rows() as f32];
+    let (column, row) = (x as usize, y as usize);
+    let [right, down] = [x, y].map(|at| at - at.trunc());
+    let texel = |across: usize, below: usize| image.texel(column + across, row + below)[0];
+    [
+        (texel(0, 0), (1.0 - down) * (1.0 - right)),
+        (texel(1, 0), (1.0 - down) * right),
+        (texel(0, 1), down * (1.0 - right)),
+        (texel(1, 1), down * right),
+    ]
 }
 
 /// The highest height of the ground that is under ice, over the radius of the body: the sea level.
@@ -331,6 +361,22 @@ mod tests {
             assert!(place.parts().iter().zip(spot.cells).all(|(found, (_, wanted))| (f64::from(*found) - wanted).abs() < 5e-3), "{up}");
         }
         assert!(longitude_and_latitude(DVec3::Z).iter().all(|at| at.is_finite()));
+    }
+
+    /// A division gives other numbers for 512 of the 65536 heights.
+    #[test]
+    fn a_height_is_a_product_in_32_bits() {
+        assert_eq!([0, 65535].map(height_part), [0.0, 1.0]);
+        let other = (0..=u16::MAX).filter(|height| height_part(*height) != f32::from(*height) / 65535.0).count();
+        assert_eq!(other, 512);
+    }
+
+    #[test]
+    fn the_four_heights_around_a_place_have_parts_of_one() {
+        let image = Map::repeating([4, 2], (0..8).map(|texel| [texel as f32]).collect(), 0.0).unwrap();
+        // The place is a quarter of a texel right of the last column, and half a texel under the last row.
+        assert_eq!(around(&image, [3.25 / 4.0, 1.5 / 2.0]), [(7.0, 0.375), (4.0, 0.125), (3.0, 0.375), (0.0, 0.125)]);
+        assert_eq!(around(&image, [5.0 / 4.0, 0.0]).map(|(_, part)| part), [1.0, 0.0, 0.0, 0.0]);
     }
 
     /// The parts of the two ends are of 257, and a block with the smaller end first has 0 and 255 as well.

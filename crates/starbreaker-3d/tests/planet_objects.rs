@@ -73,8 +73,8 @@ fn compare(
             .filter(|found| found.position.distance(object.position) < 0.5 && geometry(found.model).ends_with(object.geometry))
             .min_by(|a, b| a.position.distance(object.position).total_cmp(&b.position.distance(object.position)))
             .unwrap_or_else(|| panic!("no {} at {}", object.geometry, object.position));
-        // The height has steps of 1/16 m, and the card and the processor can round to different ones.
-        assert!(found.position.distance(object.position) < 0.12, "{} at {}: {}", object.geometry, object.position, found.position);
+        // The height has steps of 1/16 m, and the capture is up to 0.033 m from the numbers of the program.
+        assert!(found.position.distance(object.position) < 0.04, "{} at {}: {}", object.geometry, object.position, found.position);
         let turn = found.rotation.angle_between(object.rotation).to_degrees();
         assert!(turn < 0.3 && (found.size - object.size).abs() < 1e-3, "{} at {}: {turn} degrees, size {} and {}", object.geometry, object.position, found.size, object.size);
     }

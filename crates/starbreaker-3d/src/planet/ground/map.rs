@@ -72,6 +72,17 @@ impl<const N: usize> Map<N> {
         self.levels[0].height()
     }
 
+    /// Texels from the left to the right.
+    pub(super) fn columns(&self) -> usize {
+        self.levels[0].width
+    }
+
+    /// A texel of the image, which repeats.
+    pub(super) fn texel(&self, column: usize, row: usize) -> [f32; N] {
+        let image = &self.levels[0];
+        image.texels[row % image.height() * image.width + column % image.width]
+    }
+
     /// The value at `uv` for points that are `spacing` texels apart.
     pub(super) fn read_average(&self, uv: [f64; 2], spacing: f64) -> [f64; N] {
         self.read(uv, spacing.log2())
