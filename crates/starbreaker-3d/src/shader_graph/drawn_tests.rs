@@ -274,7 +274,10 @@ fn a_gbuffer_channel_that_one_of_the_selected_models_reads_refuses() {
         ([7, 5], ALBEDO_W, true),
         ([7, 9], SPECULAR_W, false),
         ([0, 9], SPECULAR_W, true),
-        ([7, 11], SPECULAR_Z, false),
+        ([6, 7], SPECULAR_Z, false),
+        ([7, 11], SPECULAR_Z, true),
+        ([7, 11], SPECULAR_W, true),
+        ([7, 11], ALBEDO_W, true),
         ([7, 9], SPECULAR_Z, true),
         ([7, 0], SPECULAR_Z, true),
     ] {
