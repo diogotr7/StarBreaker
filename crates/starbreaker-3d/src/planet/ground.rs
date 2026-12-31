@@ -12,10 +12,14 @@
 //! frames from 1 km over microTech and Daymar (WOR-4743), not between 22.8 and 30 degrees of latitude, where the two
 //! mappings of the tiles mix.
 //!
+//! A tech v5 body has another rule ([`GroundV5`]). [`BodyGround`] is the ground of either kind.
+//!
 //! What is not in the rule: rivers, the ground that was shaped by hand (`geometryModifiers`) and the holes under
 //! cities and caves (`areas`), and what the game adds nearer than 300 m.
 
 mod area;
+mod body;
+mod guid_files;
 mod map;
 mod mapping;
 mod processor;
@@ -23,6 +27,7 @@ mod rings;
 #[cfg(test)]
 pub(super) mod tests;
 mod tiles;
+mod v5;
 
 use glam::DVec3;
 use rayon::prelude::*;
@@ -31,6 +36,8 @@ use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
 pub use area::{Area, AreaCost, plan_area};
+pub use body::BodyGround;
+pub use v5::{GroundV5, GroundV5Settings};
 pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 
@@ -71,9 +78,12 @@ pub struct GroundSettings {
     pub temperature_influence: f32,
     /// `fBedrockSlopeCutoff`: 1 minus the upward part of the normal where bedrock starts.
     pub bedrock_slope: f32,
+    /// What only a tech v5 body has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v5: Option<GroundV5Settings>,
 }
 
-/// The ground of a body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.
+/// The ground of a tech v4 body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.
 pub struct Ground {
     mapping: Mapping,
     height_scale: f64,
@@ -99,11 +109,9 @@ pub struct Ground {
 }
 
 impl Planet {
-    /// Why the body has no [`Ground`] and no [`Area`], or `None` when it has.
+    /// Why the body has no [`BodyGround`] and no [`Area`], or `None` when it has.
     pub fn ground_block(&self) -> Option<&'static str> {
-        if self.tech != PlanetTech::V4 {
-            Some("its ground is of planet tech v5, which is not supported")
-        } else if self.gas_giant {
+        if self.gas_giant {
             Some("a gas giant has no ground")
         } else if self.hemisphere_mapping {
             Some("its ground has the hemisphere mapping, which is not supported")
@@ -121,7 +129,7 @@ fn check(planet: &Planet) -> Result<(), Error> {
 /// How far from the centre of the body the ground can be at most, in metres: no map has more.
 pub(super) fn highest_ground(planet: &Planet) -> Result<f64, Error> {
     check(planet)?;
-    let above = (1.0 - f64::from(planet.height_negative_offset)) * f64::from(planet.height_scale);
+    let above = (1.0 - f64::from(planet.height_negative_offset)) * f64::from(planet.height_scale) + planet.ground.v5.as_ref().map_or(0.0, GroundV5Settings::highest);
     Ok(f64::from(planet.radius) + above + TILE_HEIGHT_RANGE / 2.0 * f64::from(planet.ground.tile_height_scale))
 }
 
@@ -141,27 +149,12 @@ impl Mapping {
 impl Ground {
     pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
         let mapping = Mapping::of(planet)?;
-        let surface = &planet.surface;
-        let offset_map = surface.offset_map.as_deref().ok_or_else(|| planet_error(&surface.path, "no image that moves the ground tiles"))?;
-        let splat = bytes_map(p4k, &surface.splat_map, planet.ground.splat_size)?;
-        let offsets = bytes_map(p4k, offset_map, planet.ground.splat_size)?;
-
-        // The high half of a byte of the splat map is the number of the tile.
-        let mut used: Vec<u8> = splat.iter().map(|cell| cell >> 4).collect();
-        used.sort_unstable();
-        used.dedup();
-        let files = tile_files(p4k, planet)?;
-        let tiles = used.par_iter()
-            .map(|number| {
-                files.get(usize::from(*number))
-                    .ok_or_else(|| planet_error(&surface.splat_map, format!("it names the ground tile {number} of {}", files.len())))?
-                    .load(p4k)
-            })
-            .collect::<Result<_, Error>>()?;
-        let mut place = [0; 16];
-        for (index, number) in used.iter().enumerate() {
-            place[usize::from(*number)] = index as u8;
+        if planet.tech != PlanetTech::V4 {
+            return Err(planet_error(&planet.container, "its ground is of planet tech v5, which has another rule and no objects yet"));
         }
+        let surface = &planet.surface;
+        let files = tile_files(p4k, planet)?;
+        let (cells, tiles) = splat_cells(p4k, planet, &files, |tile| tile.load(p4k))?;
 
         let (heights, height_size) = height_values(p4k, &surface.height_map)?;
         let (climate, climate_size) = map_values(p4k, &surface.climate_map)?;
@@ -176,7 +169,7 @@ impl Ground {
             bedrock_slope: planet.ground.bedrock_slope.into(),
             height: Map::repeating(height_size, heights, 0.0).map_err(bad(&surface.height_map))?,
             climate: Map::repeating(climate_size, climate, 0.5).map_err(bad(&surface.climate_map))?,
-            cells: splat.iter().zip(&offsets).map(|(cell, offset)| (place[usize::from(cell >> 4)], *offset)).collect(),
+            cells,
             tiles,
             near_colors: color_map(&planet.near_colors),
             bedrock_colors: color_map(&planet.bedrock_colors),
@@ -211,16 +204,7 @@ impl Ground {
     /// they are gone in the mean of the slope. So a wide step takes the mean of the colours and not the colour of the mean.
     pub(super) fn mean_color(&self, up: DVec3, step: f64) -> [f32; 3] {
         let texels = self.tiles.iter().map(|tile| tile.normal.rows()).max().unwrap_or(1);
-        let side = (step / self.mapping.texel(up, texels)).ceil().clamp(1.0, MOST_COLORS);
-        let (right, down) = up.any_orthonormal_pair();
-        let count = side as usize;
-        let beside = |index: usize| ((index as f64 + 0.5) / side - 0.5) * step / self.mapping.radius;
-        let mut sum = [0.0; 3];
-        for place in 0..count * count {
-            let color = self.color_at((up + right * beside(place % count) + down * beside(place / count)).normalize(), step / side);
-            sum.iter_mut().zip(color).for_each(|(sum, channel)| *sum += channel / (side * side) as f32);
-        }
-        sum
+        mean_color(&self.mapping, texels, up, step, |up, step| self.color_at(up, step))
     }
 
     fn height_at(&self, up: DVec3, step: f64) -> f64 {
@@ -250,26 +234,12 @@ impl Ground {
 
     /// The mix of the tiles around the point.
     fn tile_value<const N: usize>(&self, spot: &Spot, step: f64, map: impl Fn(&Tile) -> &Map<N>) -> [f64; N] {
-        match spot.pole_part {
-            0.0 => self.cells_value(spot, &spot.equator, step, map),
-            1.0 => self.cells_value(spot, &spot.pole, step, map),
-            part => mix(self.cells_value(spot, &spot.equator, step, &map), self.cells_value(spot, &spot.pole, step, &map), part),
-        }
+        tile_value(&self.mapping, &self.cells, &self.tiles, spot, step, map)
     }
 
     /// The same in one of the two mappings.
     fn cells_value<const N: usize>(&self, spot: &Spot, place: &TilePlace, step: f64, map: impl Fn(&Tile) -> &Map<N>) -> [f64; N] {
-        let mut sum = [0.0; N];
-        for (cell, part) in spot.cells {
-            let (tile, random) = self.cells[cell];
-            let offset = self.mapping.offset(random);
-            let map = map(&self.tiles[usize::from(tile)]);
-            let value = map.read_average([place.uv[0] + offset[0], place.uv[1] + offset[1]], step * map.rows() as f64 / place.size);
-            for (sum, value) in sum.iter_mut().zip(value) {
-                *sum += value * part;
-            }
-        }
-        sum
+        cells_value(&self.mapping, &self.cells, &self.tiles, spot, place, step, map)
     }
 
     /// 1 minus the upward part of the normal of the tiles.
@@ -286,6 +256,70 @@ impl Ground {
         };
         1.0 - (1.0 - side.length_squared()).max(0.0).sqrt()
     }
+}
+
+/// The mean of the colours around a point: [`Ground::mean_color`]. The tiles have `texels` from side to side.
+fn mean_color(mapping: &Mapping, texels: usize, up: DVec3, step: f64, color_at: impl Fn(DVec3, f64) -> [f32; 3]) -> [f32; 3] {
+    let side = (step / mapping.texel(up, texels)).ceil().clamp(1.0, MOST_COLORS);
+    let (right, down) = up.any_orthonormal_pair();
+    let count = side as usize;
+    let beside = |index: usize| ((index as f64 + 0.5) / side - 0.5) * step / mapping.radius;
+    let mut sum = [0.0; 3];
+    for place in 0..count * count {
+        let color = color_at((up + right * beside(place % count) + down * beside(place / count)).normalize(), step / side);
+        sum.iter_mut().zip(color).for_each(|(sum, channel)| *sum += channel / (side * side) as f32);
+    }
+    sum
+}
+
+/// The cells of the splat map, as [`Ground`] has them, and the tiles that they use. `files` has the tiles by their number.
+fn splat_cells<F: Sync, T: Send>(p4k: &MappedP4k, planet: &Planet, files: &[F], load: impl Fn(&F) -> Result<T, Error> + Sync) -> Result<(Vec<(u8, u8)>, Vec<T>), Error> {
+    let surface = &planet.surface;
+    let offset_map = surface.offset_map.as_deref().ok_or_else(|| planet_error(&surface.path, "no image that moves the ground tiles"))?;
+    let splat = bytes_map(p4k, &surface.splat_map, planet.ground.splat_size)?;
+    let offsets = bytes_map(p4k, offset_map, planet.ground.splat_size)?;
+
+    // The high half of a byte of the splat map is the number of the tile.
+    let mut used: Vec<u8> = splat.iter().map(|cell| cell >> 4).collect();
+    used.sort_unstable();
+    used.dedup();
+    let tiles = used.par_iter()
+        .map(|number| {
+            let file = files.get(usize::from(*number))
+                .ok_or_else(|| planet_error(&surface.splat_map, format!("it names the ground tile {number} of {}", files.len())))?;
+            load(file)
+        })
+        .collect::<Result<_, Error>>()?;
+    let mut place = [0; 16];
+    for (index, number) in used.iter().enumerate() {
+        place[usize::from(*number)] = index as u8;
+    }
+    Ok((splat.iter().zip(&offsets).map(|(cell, offset)| (place[usize::from(cell >> 4)], *offset)).collect(), tiles))
+}
+
+/// The mix of the tiles around the point.
+fn tile_value<const N: usize, T>(mapping: &Mapping, cells: &[(u8, u8)], tiles: &[T], spot: &Spot, step: f64, map: impl Fn(&T) -> &Map<N>) -> [f64; N] {
+    let value = |place: &TilePlace| cells_value(mapping, cells, tiles, spot, place, step, &map);
+    match spot.pole_part {
+        0.0 => value(&spot.equator),
+        1.0 => value(&spot.pole),
+        part => mix(value(&spot.equator), value(&spot.pole), part),
+    }
+}
+
+/// The same in one of the two mappings.
+fn cells_value<const N: usize, T>(mapping: &Mapping, cells: &[(u8, u8)], tiles: &[T], spot: &Spot, place: &TilePlace, step: f64, map: impl Fn(&T) -> &Map<N>) -> [f64; N] {
+    let mut sum = [0.0; N];
+    for (cell, part) in spot.cells {
+        let (tile, random) = cells[cell];
+        let offset = mapping.offset(random);
+        let map = map(&tiles[usize::from(tile)]);
+        let value = map.read_average([place.uv[0] + offset[0], place.uv[1] + offset[1]], step * map.rows() as f64 / place.size);
+        for (sum, value) in sum.iter_mut().zip(value) {
+            *sum += value * part;
+        }
+    }
+    sum
 }
 
 /// Whether the ground has the colour of bedrock (`ApplyMediumNormals`). `humidity` is that of the tile. The shader

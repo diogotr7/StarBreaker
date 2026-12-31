@@ -168,8 +168,7 @@ const CENTRE: [f64; 3] = [2.0, 0.0, 0.0];
 
 #[test]
 fn a_body_with_another_kind_of_ground_is_refused() {
-    let changes: [(fn(&mut serde_json::Value), &str); 3] = [
-        (|data| data["General"]["bV5Planet"] = "eV5".into(), "tech v5"),
+    let changes: [(fn(&mut serde_json::Value), &str); 2] = [
         (|data| data["General"]["tSphere"]["bGasGiant"] = true.into(), "gas giant"),
         (|data| data["General"]["tSphere"]["bHemisphereMapping"] = true.into(), "hemisphere"),
     ];
@@ -182,6 +181,23 @@ fn a_body_with_another_kind_of_ground_is_refused() {
         ].map(|error| error.to_string());
         assert!(errors.iter().all(|error| error.starts_with(r"Data\System\Test\moon1.socpak: ") && error.contains(reason)), "{errors:?}");
     }
+}
+
+/// A body with the newer ground has more settings, and a missing one is an error of the body.
+#[test]
+fn a_v5_body_needs_its_own_settings() {
+    let mut json = body_json();
+    json["data"]["General"]["bV5Planet"] = "eV5".into();
+    let body = zip(&[("moon1.ale", ale(&[(crch::PLANET, json.to_string().as_bytes())]))]);
+    let archive = archive(&[
+        (r"Data\System\Test\moon1.socpak", body),
+        (r"Data\Textures\Moon\surface.mtl", crate::test_xml::encode(SURFACE)),
+        (r"Data\Textures\Moon\odd_splat_name.dds", vec![0]),
+        (r"Data\Textures\Moon\s.dds", vec![0]),
+        (r"Data\Textures\Moon\h.dds", vec![0]),
+    ]);
+    let error = crate::planet::find_planet(&archive.p4k, "moon1").unwrap_err().to_string();
+    assert!(error.contains("moon1.ale") && error.contains("missing field `bMediumLayerEnabled`"), "{error}");
 }
 
 #[test]

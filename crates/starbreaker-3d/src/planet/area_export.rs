@@ -4,7 +4,7 @@
 //! north and +Z is up. The body is around a point far below it. So the numbers near the area are small, and
 //! 32 bits are enough for them.
 //!
-//! The mesh of the area and of the rings around it has the height and the colour of the game ([`Ground`]). At the end of the
+//! The mesh of the area and of the rings around it has the height and the colour of the game ([`BodyGround`]). At the end of the
 //! rings both go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
 //!
 //! The system file has a body as it stands at one hour of its day, and most places are then in the dark or in a low
@@ -17,7 +17,7 @@ use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_nodes::{GROUND_COLOR, GROUND_HEIGHT, MeshData, VertexLayer};
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, AreaMesh, FULL_RELIEF, Faces, Ground, NO_RELIEF};
+use super::ground::{Area, AreaMesh, BodyGround, FULL_RELIEF, Faces, NO_RELIEF};
 use super::shot::Shot;
 use super::sun::Sky;
 use super::{Planet, planet_error};
@@ -55,7 +55,7 @@ pub(super) struct AreaGround<'a> {
 
 /// The ground as it shows: the sea is flat.
 struct Surface<'a> {
-    ground: &'a Ground,
+    ground: &'a BodyGround,
     radius: f64,
     /// Metres over the radius.
     sea: Option<f64>,
@@ -85,7 +85,7 @@ impl<'a> AreaGround<'a> {
         if let Some(reason) = area.blocked() {
             return Err(planet_error(&planet.container, reason));
         }
-        let ground = Ground::load(p4k, planet)?;
+        let ground = BodyGround::load(p4k, planet)?;
         let (scale, offset) = (f64::from(planet.height_scale), f64::from(planet.height_negative_offset));
         let surface = Surface { ground: &ground, radius: planet.radius.into(), sea: sea_level.map(|level| (level - offset) * scale) };
         let origin = surface.point(area.centre().into(), area.step());
@@ -93,9 +93,9 @@ impl<'a> AreaGround<'a> {
 
         let mesh = AreaMesh::of(area);
         let points = mesh.collect(|point| {
-            let height = ground.height(point.up.to_array(), point.step);
+            let (height, color) = ground.point(point.up, point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
-            let [red, green, blue] = ground.mean_color(point.up, point.step).map(|channel| to_byte(linear_to_srgb(channel)));
+            let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
             (place.to_array().map(units), [red, green, blue, to_byte(point.relief as f32)], (height / scale + offset) as f32)
         });
         let mut layers = vec![(GROUND_COLOR, VertexLayer::Color(points.iter().map(|(_, color, _)| *color).collect()))];
