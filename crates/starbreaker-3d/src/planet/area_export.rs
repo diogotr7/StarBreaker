@@ -33,6 +33,10 @@ use crate::pipeline::blend_assembly::{METERS_PER_UNIT, Place, units};
 /// How far east of the area the sun stands, in degrees of longitude: half-way between sunrise and noon.
 const MORNING: f64 = 45.0;
 
+/// Steps of the climate and of the bedrock of a point from 0 to 1. Chosen.
+const CLIMATE_STEPS: f32 = 16384.0;
+const BEDROCK_STEPS: f32 = 256.0;
+
 /// The place of the scene on the body, in the axes of the body and in metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Frame {
@@ -105,7 +109,7 @@ impl<'a> AreaGround<'a> {
         let points = mesh.collect(|point| {
             let (height, colors) = ground.point(point.up, point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
-            let soil = colors.soil;
+            let soil = in_steps(colors.soil);
             let colors = [colors.far, colors.close, colors.middle, colors.bare].map(|color| {
                 let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
                 [red, green, blue, to_byte(point.relief as f32)]
@@ -220,6 +224,13 @@ impl<'a> AreaGround<'a> {
     }
 }
 
+/// The climate and the bedrock of a point with fewer digits, for a smaller file. A step of the climate is 1/128 of an entry of the table of the ground
+/// textures, a few centimetres on the ground. It goes down, so the point stays in its entry and on its side of the edge of bedrock.
+fn in_steps([humidity, temperature, bedrock]: [f32; 3]) -> [f32; 3] {
+    let down = |value: f32, steps: f32| (value * steps).floor() / steps;
+    [down(humidity, CLIMATE_STEPS), down(temperature, CLIMATE_STEPS), down(bedrock, BEDROCK_STEPS)]
+}
+
 /// XYZ Euler angles in radians, as Blender has them.
 pub(super) fn euler(turn: DQuat) -> [f64; 3] {
     let (z, y, x) = turn.to_euler(EulerRot::ZYX);
@@ -228,4 +239,20 @@ pub(super) fn euler(turn: DQuat) -> [f64; 3] {
 
 fn to_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_keeps_its_entry_and_its_side_of_the_edge_of_bedrock() {
+        for soil in [[0.123_456, 0.499_999, -0.000_1], [0.5, 0.503_9, 0.0], [1.0, 0.0, 0.000_1], [0.007_812_4, 0.007_812_5, -0.7]] {
+            let [humidity, temperature, bedrock] = in_steps(soil);
+            for (value, before) in [(humidity, soil[0]), (temperature, soil[1])] {
+                assert!((value * 128.0).floor() == (before * 128.0).floor() && before - value < 1.0 / 16384.0, "{soil:?}: {value}");
+            }
+            assert_eq!(bedrock >= 0.0, soil[2] >= 0.0, "{soil:?}: {bedrock}");
+        }
+    }
 }
