@@ -4,7 +4,7 @@
 //!
 //! `data/mesh_objects.json` has the shapes, and the fields of an object and a mesh that Blender
 //! has just made (recorded with `blender_addon/scripts/mesh_object_data.py` at the tag
-//! `last-material-builder`). The edges are made here: Blender gives them no fixed order.
+//! `last-material-builder`). [`crate::mesh_data`] writes the mesh.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -13,14 +13,14 @@ use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use starbreaker_blend::constraint::CopyRotation;
-use starbreaker_blend::dna::{layout, Record};
+use starbreaker_blend::dna::Record;
 use starbreaker_blend::{
-    allocate_idprop_blocks, build_attribute, build_attribute_array, write_block, write_idprop_blocks, IdPropValue, PtrAlloc,
-    ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT,
-    ATTR_TYPE_INT32_2D, NodesModifier,
+    allocate_idprop_blocks, write_block, write_idprop_blocks, IdPropValue, NodesModifier, PtrAlloc, ATTR_DOMAIN_CORNER, ATTR_DOMAIN_FACE,
+    ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2,
 };
 
 use crate::data::record;
+use crate::mesh_data::{Attribute, MeshData};
 use crate::view::{camera_object, light_object};
 
 const MESH_OBJECTS_JSON: &str = include_str!("../data/mesh_objects.json");
@@ -252,92 +252,20 @@ pub fn new_mesh() -> Record {
     record("Mesh", &mesh_objects().mesh)
 }
 
-/// One attribute of a mesh, as the file has it.
-pub(crate) struct Attribute<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) data_type: i16,
-    pub(crate) domain: u8,
-    pub(crate) count: usize,
-    pub(crate) data: Vec<u8>,
-}
-
 pub(crate) fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shape: &ShapeData, vertex_scale: [f32; 3], material: u64) {
-    let corners: Vec<i32> = shape.faces.iter().flatten().copied().collect();
     let mut offsets = vec![0];
     offsets.extend(shape.faces.iter().scan(0, |end, face| {
         *end += face.len() as i32;
         Some(*end)
     }));
-    let (edges, corner_edges) = edges(&shape.faces);
-    let positions = shape.vertices.iter().flat_map(|vertex| (0..3).map(|axis| vertex[axis] * vertex_scale[axis]));
-    let numbers = |name, data_type, domain, count, data| Attribute { name, data_type, domain, count, data };
-    let mut attributes = vec![
-        numbers("position", ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, shape.vertices.len(), positions.flat_map(f32::to_le_bytes).collect()),
-        numbers(".edge_verts", ATTR_TYPE_INT32_2D, ATTR_DOMAIN_EDGE, edges.len(), int_bytes(edges.as_flattened())),
-        numbers(".corner_vert", ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, corners.len(), int_bytes(&corners)),
-        numbers(".corner_edge", ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, corners.len(), int_bytes(&corner_edges)),
-    ];
-    attributes.extend(shape.attributes.iter().map(|(name, stored)| stored.attribute(name)));
-
-    let [slots, offsets_ptr, attributes_ptr] = std::array::from_fn(|_| ptrs.alloc());
-    let mut mesh = new_mesh();
-    mesh.text("id.name", &format!("ME{name}"))
-        .ptr("mat", slots)
-        .i16("totcol", 1)
-        .i32("totvert", shape.vertices.len() as i32)
-        .i32("totedge", edges.len() as i32)
-        .i32("totpoly", shape.faces.len() as i32)
-        .i32("totloop", corners.len() as i32)
-        .ptr("poly_offset_indices", offsets_ptr)
-        .ptr("attribute_storage.dna_attributes", attributes_ptr)
-        .i32("attribute_storage.dna_attributes_num", attributes.len() as i32);
-    let mut texts = Vec::new();
-    let uv_layer = attributes.iter().find(|a| a.data_type == ATTR_TYPE_FLOAT2 && a.domain == ATTR_DOMAIN_CORNER);
-    if let Some(layer) = uv_layer {
-        for field in ["active_uv_map_attribute", "default_uv_map_attribute"] {
-            let text = ptrs.alloc();
-            mesh.ptr(field, text);
-            texts.push((text, layer.name));
-        }
-    }
-    mesh.write(out, b"ME\0\0", ptr);
-    write_block(out, b"DATA", 0, slots, 1, &material.to_le_bytes());
-    write_attributes(ptrs, out, attributes_ptr, &attributes, texts);
-    write_block(out, b"DATA", 0, offsets_ptr, 1, &int_bytes(&offsets));
-}
-
-/// Write the list of `attributes` at `ptr`, and the `texts` (address, content) with the names.
-pub(crate) fn write_attributes<'a>(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, attributes: &[Attribute<'a>], mut texts: Vec<(u64, &'a str)>) {
-    let blocks: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
-    let heads: Vec<u8> = attributes.iter().zip(&blocks).flat_map(|(a, [name, array, _])| build_attribute(*name, a.data_type, a.domain, *array)).collect();
-    write_block(out, b"DATA", layout("Attribute").sdna_index, ptr, attributes.len() as u32, &heads);
-    for (attribute, [name, array, data]) in attributes.iter().zip(&blocks) {
-        texts.push((*name, attribute.name));
-        write_block(out, b"DATA", layout("AttributeArray").sdna_index, *array, 1, &build_attribute_array(*data, attribute.count as i64));
-        write_block(out, b"DATA", 0, *data, 1, &attribute.data);
-    }
-    for (ptr, text) in texts {
-        write_block(out, b"DATA", 0, ptr, 1, &[text.as_bytes(), &[0]].concat());
-    }
-}
-
-pub(crate) fn int_bytes(values: &[i32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
-}
-
-/// The two vertices of each edge, and the edge of each corner (from its vertex to the next one).
-fn edges(faces: &[Vec<i32>]) -> (Vec<[i32; 2]>, Vec<i32>) {
-    let sides = |face: &'_ Vec<i32>| -> Vec<[i32; 2]> {
-        let next = face.iter().cycle().skip(1);
-        face.iter().zip(next).map(|(a, b)| [*a.min(b), *a.max(b)]).collect()
+    let mesh = MeshData {
+        vertices: shape.vertices.iter().map(|vertex| std::array::from_fn(|axis| vertex[axis] * vertex_scale[axis])).collect(),
+        corners: shape.faces.iter().flatten().copied().collect(),
+        offsets,
+        layers: Vec::new(),
     };
-    let sides: Vec<[i32; 2]> = faces.iter().flat_map(sides).collect();
-    let mut edges = sides.clone();
-    edges.sort_unstable();
-    edges.dedup();
-    let place = |side| edges.binary_search(side).expect("each side is an edge") as i32;
-    let corner_edges = sides.iter().map(place).collect();
-    (edges, corner_edges)
+    let more = shape.attributes.iter().map(|(name, stored)| stored.attribute(name)).collect();
+    mesh.write_with(ptrs, out, ptr, name, material, more);
 }
 
 impl AttributeData {
@@ -361,6 +289,7 @@ impl AttributeData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use starbreaker_blend::dna::layout;
     use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, BlendFile};
     use starbreaker_blend::BLEND_MAGIC;
 
@@ -405,13 +334,6 @@ mod tests {
                 assert_eq!(attributes[name].0, wanted as u64, "{shape:?} {name}");
             }
         }
-    }
-
-    #[test]
-    fn an_edge_has_the_two_vertices_of_its_corner() {
-        let (edges, corner_edges) = edges(&[vec![0, 1, 2], vec![0, 2, 3]]);
-        assert_eq!(edges, [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3]]);
-        assert_eq!(corner_edges, [0, 3, 1, 1, 4, 2]);
     }
 
     #[test]

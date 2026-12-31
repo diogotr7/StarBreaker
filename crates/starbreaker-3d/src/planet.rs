@@ -18,7 +18,8 @@
 //! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat and `cloud_export` writes them.
 //!
 //! [`Ground`] answers the height and the colour of the ground near the surface, with the ground tiles
-//! of the game. [`area_cost`] says what an [`Area`] of it costs, and [`named_places`] lists the places on it.
+//! of the game. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
+//! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
 //!
 //! [`PlacedObjects`] lists the rocks, trees and plants of an area for the scene. No rule makes it yet.
 //!
@@ -33,6 +34,7 @@
 mod air;
 mod air_images;
 mod ale;
+mod area_export;
 mod cloud_export;
 mod cloud_map;
 mod cloud_volume;
@@ -60,12 +62,12 @@ mod tree_tests;
 
 pub use clouds::{CloudEdge, CloudNoise, CloudScattering, CloudShape, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
-pub use export::{export_planet, planet_scene_path};
+pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors};
-pub use ground::{Area, AreaCost, Ground, GroundSettings, area_cost};
+pub use ground::{Area, AreaCost, Ground, GroundSettings, plan_area};
 pub use material::SurfaceMaterial;
 pub use placed::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
-pub use places::{NamedPlace, named_places};
+pub use places::{NamedPlace, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
 pub use tree::{Body, BodyKind, StarSystem, planet_tree};

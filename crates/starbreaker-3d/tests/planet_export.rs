@@ -3,7 +3,10 @@
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
-use starbreaker_3d::planet::{Planet, Sky, all_planets, export_planet, export_star, find_planet, find_star};
+use starbreaker_3d::planet::{
+    Area, Ground, Planet, Sky, all_planets, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star, plan_area,
+};
+use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::BlendFile;
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
@@ -243,4 +246,67 @@ fn the_clouds_are_in_the_package() {
     let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;
     let (place, seen) = (height("radius"), height("light_radius"));
     assert!((place - 4.77).abs() < 0.05 && (seen - 5.45).abs() < 0.05, "{place} {seen}");
+}
+
+/// The places of the close captures of the game (WOR-4743).
+#[test]
+fn an_area_stands_on_the_real_ground_and_joins_the_body() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    for (id, at, game_height, has_sea) in [("stanton2b", "-5.18,-5.67", Some(532.03), false), ("stanton4", "New Babbage", None, true), ("stanton4", "36.21,-146.98", Some(1460.19), true)] {
+        let planet = find_planet(&p4k, id).unwrap();
+        let radius = f64::from(planet.radius);
+        let (area, cost) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 2000.0, Some(50.0)).unwrap();
+        let export = export_planet_area(&p4k, &db, &planet, &area).unwrap();
+        let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+        let path = area_scene_path(&planet, &area);
+        let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+        let record = &scene["planet"]["area"];
+        let three = |value: &serde_json::Value| -> [f64; 3] { serde_json::from_value(value.clone()).unwrap() };
+        let length = |[x, y, z]: [f64; 3]| (x * x + y * y + z * z).sqrt();
+        let height = record["height"].as_f64().unwrap();
+        assert!((length(three(&record["origin"])) - radius - height).abs() < 1e-6);
+        let sun = three(&record["sun_direction"]);
+        assert!((length(sun) - 1.0).abs() < 1e-9 && sun[2] > 0.3, "{id}: it is day, {sun:?}");
+
+        let blend = BlendFile::parse(file(&path.replace("scene.json", "scene.blend"))).unwrap();
+        let [body, ground] = [id.to_owned(), format!("{id} Area")].map(|name| StoredMesh::read(&blend, &name).unwrap().mesh);
+        assert_eq!(ground.arrays.positions.len() as u64, cost.points);
+        assert_eq!(ground.vert_names, if has_sea { &["Ground Colour", "Ground Height"][..] } else { &["Ground Colour"] });
+        // The middle of the grid of 41 x 41 points is the origin.
+        assert!(ground.arrays.positions[20 * 41 + 20].iter().all(|axis| axis.abs() < 1e-6));
+
+        // Each point is on the ground of the game, and the last ring is on the smooth sphere with the rest of the body.
+        let origin = three(&record["origin"]);
+        let from_centre = |point: [f32; 3]| -> [f64; 3] { std::array::from_fn(|axis| f64::from(point[axis]) * 1000.0 + origin[axis]) };
+        let rule = Ground::load(&p4k, &planet).unwrap();
+        if let Some(game) = game_height {
+            let found = rule.height(origin, 0.0);
+            assert!((found - game).abs() < 0.5, "{found}, in the game {game}");
+        }
+        for index in [0, 7, 40, 20 * 41 + 20, 41 * 20, 41 * 41 - 1] {
+            let place = from_centre(ground.arrays.positions[index]);
+            let shown = length(place) - radius;
+            assert!((shown - rule.height(place, area.step())).abs() < 0.01 || has_sea && shown < 1.0, "{id} {index}: {shown}");
+        }
+        let last = from_centre(*ground.arrays.positions.last().unwrap());
+        assert!((length(last) - radius).abs() < 0.5);
+        let nearest = body.arrays.positions.iter().map(|point| length(std::array::from_fn(|axis| f64::from(point[axis]) * 1000.0 - last[axis]))).fold(f64::MAX, f64::min);
+        assert!(nearest < 0.5, "{id}: a gap of {nearest} m");
+    }
+}
+
+#[test]
+fn an_area_that_cannot_be_exported_says_why() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let moon = find_planet(&p4k, "stanton2b").unwrap();
+    let centre = [1.0, 0.0, 0.0];
+    let (large, cost) = plan_area(&p4k, &moon, centre, 100_000.0, Some(2.5)).unwrap();
+    let error = export_planet_area(&p4k, &db, &moon, &large).err().unwrap().to_string();
+    assert!(error.contains(&cost.blocked.unwrap()) && error.contains("at most 16 million fit"), "{error}");
+    let giant = find_planet(&p4k, "stanton2").unwrap();
+    assert!(plan_area(&p4k, &giant, centre, 10_000.0, None).unwrap_err().to_string().contains("a gas giant has no ground"));
+    let area = Area::new(&giant, centre, 10_000.0, 100.0).unwrap();
+    assert!(export_planet_area(&p4k, &db, &giant, &area).err().unwrap().to_string().contains("a gas giant has no ground"));
 }

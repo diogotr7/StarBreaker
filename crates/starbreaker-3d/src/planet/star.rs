@@ -192,6 +192,7 @@ pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Err
         body: &star.id,
         radius: star.radius,
         body_rotation: [x, y, z],
+        area: None,
         surface: BodySurface::Star(StarSurface { color: star.color(), strength: star.strength(), image: node_image }),
         camera: Place { position: shot.position.to_array(), rotation: facing(shot.position.normalize()) },
         lens_mm: LENS_MM,
@@ -205,7 +206,7 @@ pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Err
     };
     let blend = scene.write()?;
     let record = record(p4k, star, &shot, image.as_ref().map(|(path, _)| path.as_str()));
-    insert_package(&mut files, &star.id, "star", blend, world, record);
+    insert_package(&mut files, &star.id, &star.id, "star", blend, world, record);
     Ok(files.into_export())
 }
 

@@ -5785,7 +5785,7 @@ mod planet_clouds;
 mod planet_scene;
 mod placed_objects;
 pub(crate) use planet_clouds::PlanetClouds;
-pub(crate) use planet_scene::{BodySurface, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, METERS_PER_UNIT};
+pub(crate) use planet_scene::{area_object, units, AreaScene, BodySurface, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, METERS_PER_UNIT};
 mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;

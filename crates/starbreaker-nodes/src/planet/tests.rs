@@ -5,6 +5,7 @@ use starbreaker_blend::node_tree::SocketValue;
 
 use super::*;
 use crate::AirLayout;
+use crate::builder::text_setting;
 use crate::has_setting;
 
 /// An image with its rows from the top, as in a file. The values are what the node gives.
@@ -47,13 +48,17 @@ pub(crate) struct Reader<'a> {
     /// The point is on a face that looks away from the viewer.
     pub(crate) is_back: bool,
     pub(crate) is_shadow_ray: bool,
+    /// The same point in the space of [`BODY`], and the layers of the mesh there: the linear colour with its alpha, and the height.
+    pub(crate) in_body: [f64; 3],
+    pub(crate) near_color: [f64; 4],
+    pub(crate) height: f64,
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
 }
 
 impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
-        Self { tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, pictures }
+        Self { tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], height: f64::NAN, pictures }
     }
 
     pub(crate) fn node(&self, label: &str) -> usize {
@@ -79,10 +84,20 @@ impl<'a> Reader<'a> {
                 match (data.id_ptr, AIR.sun_axes.iter().position(|axis| *axis == data.id_ptr)) {
                     (0, _) => self.point,
                     (SHELL, _) => self.in_shell,
+                    (BODY, _) => self.in_body,
                     // The empty is turned as the shell. Only its third coordinate is read.
                     (_, Some(axis)) => [f64::NAN, f64::NAN, self.in_shell[2] - self.sun[axis]],
                     (object, None) => panic!("object {object:#x}"),
                 }
+            }
+            "ShaderNodeVertexColor" => {
+                assert_eq!(text_setting(data, "layer_name"), Some(GROUND_COLOR));
+                let [red, green, blue, alpha] = self.near_color;
+                if data.outputs().nth(output).unwrap().name == "Alpha" { [alpha; 3] } else { [red, green, blue] }
+            }
+            "ShaderNodeAttribute" => {
+                assert_eq!((text_setting(data, "attribute_name"), &*data.outputs().nth(output).unwrap().name), (Some(GROUND_HEIGHT), "Factor"));
+                [self.height; 3]
             }
             "ShaderNodeNewGeometry" => {
                 match &*data.outputs().nth(output).unwrap().name {
@@ -162,8 +177,9 @@ fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
     std::array::from_fn(|axis| value(a[axis], b[axis]))
 }
 
-/// The address of the shell of the air.
+/// The addresses of the shell of the air, and of the body that an area belongs to.
 const SHELL: u64 = 0xA1;
+const BODY: u64 = 0xC1;
 pub(crate) const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI], sun_axes: [0xB1, 0xB2, 0xB3] };
 
 fn body() -> (Library, NodeTree) {
@@ -333,5 +349,35 @@ fn the_ground_has_the_sun_through_the_air_and_the_sky() {
     for (name, label) in [("Albedo", "Sunlit Albedo"), ("Emission", "Sky On Ground")] {
         let input = tree.node_ref(lighting).inputs().position(|socket| socket.name == name).unwrap();
         assert_eq!(tree.node_ref(tree.source((lighting, input)).unwrap().0).label, label);
+    }
+}
+
+/// The mesh of an area is not around the centre of the body: its own coordinates do not count.
+#[test]
+fn an_area_goes_over_from_its_own_colour_to_that_of_the_body() {
+    let sea = crate::Sea {
+        height: "//height.exr", height_size: [4, 2], level: 0.25,
+        look: SeaLook::Water(crate::Water { shore: [0.1; 3], deep: [0.2; 3], full_depth: 0.1 }),
+    };
+    let surface = PlanetSurface {
+        ground: Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] }, sea: Some(sea), reflectance: [0.03; 3], air: AIR,
+    };
+    let mut library = Library::default();
+    let tree = library.area_tree(&mut PtrAlloc::new(0x1000), &surface, BODY);
+    assert!(library.images().all(|image| image.path != "//height.exr"), "the mesh has the height");
+    let (climate, table) = (Picture::one([0.5, 0.5, 0.0]), Picture::one([0.2, 0.4, 0.8]));
+    let pictures = [("Climate Map", &climate), ("Colour Table Mip 0", &table), ("Colour Table Mip 1", &table)];
+    let at = |alpha: f64, height: f64| Reader {
+        in_body: [-295.0, 0.0, 0.0], near_color: [1.0, 0.8, 0.0, alpha], height, ..Reader::of_body(&tree, [f64::NAN; 3], &pictures)
+    };
+    for (alpha, wanted) in [(1.0, [1.0, 0.8, 0.0]), (0.0, [0.2, 0.4, 0.8]), (0.25, [0.4, 0.5, 0.6])] {
+        let reader = at(alpha, 0.5);
+        assert_near(reader.input(reader.node("Sunlit Albedo"), 0), wanted);
+        let [u, v, _] = reader.input(reader.node("Climate Map"), 0);
+        assert_near([u, v], [0.5, 0.5]);
+    }
+    for (height, is_sea, depth) in [(0.26, 0.0, -0.1), (0.24, 1.0, 0.1), (0.1, 1.0, 1.0)] {
+        let reader = at(1.0, height);
+        assert_near([reader.output((reader.node("Is Sea"), 0))[0], reader.output((reader.node("Depth Share"), 0))[0]], [is_sea, depth]);
     }
 }

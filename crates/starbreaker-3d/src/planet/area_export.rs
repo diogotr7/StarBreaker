@@ -1,0 +1,171 @@
+//! The ground of an [`Area`] for its package: [`AreaGround::of`].
+//!
+//! The scene of an area stands on the ground: its origin is the ground at the centre of the area, +X is east, +Y is
+//! north and +Z is up. The body is around a point far below it. So the numbers near the area are small, and
+//! 32 bits are enough for them.
+//!
+//! The mesh of the area and of the rings around it has the height and the colour of the game ([`Ground`]). At the end of the
+//! rings both go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
+//!
+//! The system file has a body as it stands at one hour of its day, and most places are then in the dark or in a low
+//! sun. So the package turns the body around its north axis, as its day does, until it is morning in the area
+//! ([`MORNING`]). That is a choice, like the camera; `scene.json` has the angle.
+
+use glam::{DMat3, DQuat, DVec3, EulerRot};
+use serde_json::{Value as Json, json};
+use starbreaker_gfx::uimesh_look::linear_to_srgb;
+use starbreaker_nodes::{GROUND_COLOR, GROUND_HEIGHT, MeshData, VertexLayer};
+use starbreaker_p4k::MappedP4k;
+
+use super::ground::{Area, AreaMesh, FULL_RELIEF, Faces, Ground, NO_RELIEF};
+use super::shot::Shot;
+use super::sun::Sky;
+use super::{Planet, planet_error};
+use crate::Error;
+use crate::pipeline::blend_assembly::{Place, units};
+
+/// How far east of the area the sun stands, in degrees of longitude: half-way between sunrise and noon.
+const MORNING: f64 = 45.0;
+
+/// The place of the scene on the body, in the axes of the body and in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Frame {
+    /// East, north and up, as columns.
+    axes: DMat3,
+    origin: DVec3,
+}
+
+/// The area as the scene has it.
+pub(super) struct AreaGround<'a> {
+    area: &'a Area,
+    frame: Frame,
+    /// The height of the origin over the radius of the body, in metres.
+    height: f64,
+    /// Degrees that the body has turned since the hour of the system file.
+    day_turn: f64,
+    /// From the axes of the scene to those of the star system.
+    to_system: DQuat,
+    /// To the sun, in the axes of the scene.
+    pub sun: DVec3,
+    pub shot: Shot,
+    pub mesh: MeshData,
+    /// The smooth rest of the body, in its own axes and around its centre.
+    pub rest: MeshData,
+}
+
+/// The ground as it shows: the sea is flat.
+struct Surface<'a> {
+    ground: &'a Ground,
+    radius: f64,
+    /// Metres over the radius.
+    sea: Option<f64>,
+}
+
+impl Surface<'_> {
+    fn over(&self, height: f64) -> f64 {
+        self.sea.map_or(height, |sea| height.max(sea))
+    }
+
+    /// The point of the surface in the direction `up`, from the centre of the body.
+    fn point(&self, up: DVec3, step: f64) -> DVec3 {
+        up * (self.radius + self.over(self.ground.height(up.to_array(), step)))
+    }
+}
+
+/// The folder of the package of an area below `Packages/`.
+pub(super) fn area_package(planet: &Planet, area: &Area) -> String {
+    let [latitude, longitude] = area.place();
+    format!("{}_{latitude:.2}_{longitude:.2}_{}km", planet.id, area.width() / 1000.0)
+}
+
+impl<'a> AreaGround<'a> {
+    /// `sea_level` is in the values of the height map. It fails for a body whose ground is not known and for an area over
+    /// the limit.
+    pub(super) fn of(p4k: &MappedP4k, planet: &Planet, sky: &Sky, area: &'a Area, sea_level: Option<f64>) -> Result<Self, Error> {
+        if let Some(reason) = area.blocked() {
+            return Err(planet_error(&planet.container, reason));
+        }
+        let ground = Ground::load(p4k, planet)?;
+        let (scale, offset) = (f64::from(planet.height_scale), f64::from(planet.height_negative_offset));
+        let surface = Surface { ground: &ground, radius: planet.radius.into(), sea: sea_level.map(|level| (level - offset) * scale) };
+        let origin = surface.point(area.centre().into(), area.step());
+        let frame = Frame { axes: area.axes(), origin };
+
+        let mesh = AreaMesh::of(area);
+        let points = mesh.collect(|point| {
+            let height = ground.height(point.up.to_array(), point.step);
+            let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
+            let [red, green, blue] = ground.mean_color(point.up, point.step).map(|channel| to_byte(linear_to_srgb(channel)));
+            (place.to_array().map(units), [red, green, blue, to_byte(point.relief as f32)], (height / scale + offset) as f32)
+        });
+        let mut layers = vec![(GROUND_COLOR, VertexLayer::Color(points.iter().map(|(_, color, _)| *color).collect()))];
+        if sea_level.is_some() {
+            layers.push((GROUND_HEIGHT, VertexLayer::Number(points.iter().map(|(_, _, height)| *height).collect())));
+        }
+        let vertices = points.into_iter().map(|(place, _, _)| place).collect();
+        let rest = mesh.rest.iter().map(|up| (*up * surface.radius).to_array().map(units)).collect();
+        let with = |vertices, Faces { corners, offsets }: Faces, layers| MeshData { vertices, corners, offsets, layers };
+
+        let sun = sky.rotation.inverse() * sky.sun.direction;
+        let day_turn = sun.y.atan2(sun.x).to_degrees() - area.place()[1] - MORNING;
+        let turned = sky.rotation * DQuat::from_rotation_z(day_turn.to_radians());
+        let to_system = turned * DQuat::from_mat3(&frame.axes);
+        Ok(Self {
+            area,
+            frame,
+            height: origin.length() - surface.radius,
+            day_turn: day_turn.rem_euclid(360.0),
+            to_system,
+            sun: to_system.inverse() * sky.sun.direction,
+            shot: Shot::of_area(surface.radius, area.width(), |south| {
+                let up = (origin - frame.axes.y_axis * south).normalize();
+                (frame.axes.transpose() * (surface.point(up, area.step()) - origin)).z
+            }),
+            mesh: with(vertices, mesh.faces, layers),
+            rest: with(rest, mesh.rest_faces, Vec::new()),
+        })
+    }
+
+    /// Where the centre of the body is in the scene and how it is turned. The area has the same turn.
+    pub(super) fn body(&self) -> Place {
+        let turn = self.frame.axes.transpose();
+        Place { position: (turn * -self.frame.origin).to_array(), rotation: euler(DQuat::from_mat3(&turn)) }
+    }
+
+    /// The XYZ Euler angles from the axes of the scene to those of the sky.
+    pub(super) fn sky_turn(&self) -> [f64; 3] {
+        euler(self.to_system)
+    }
+
+    /// The record `planet.area`. `name` is the object.
+    pub(super) fn record(&self, name: &str) -> Json {
+        let [latitude, longitude] = self.area.place();
+        let DMat3 { x_axis: east, y_axis: north, z_axis: up } = self.frame.axes;
+        json!({
+            "object": name,
+            "latitude": latitude,
+            "longitude": longitude,
+            "width": self.area.width(),
+            "step": self.area.step(),
+            "points": self.mesh.vertices.len(),
+            "origin": self.frame.origin.to_array(),
+            "height": self.height,
+            "axes": { "east": east.to_array(), "north": north.to_array(), "up": up.to_array() },
+            "full_relief_to": FULL_RELIEF.to_degrees(),
+            "relief_ends_at": NO_RELIEF.to_degrees(),
+            "day_turn": self.day_turn,
+            "sun_direction": self.sun.to_array(),
+            "layers": self.mesh.layers.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// XYZ Euler angles in radians, as Blender has them.
+pub(super) fn euler(turn: DQuat) -> [f64; 3] {
+    let (z, y, x) = turn.to_euler(EulerRot::ZYX);
+    [x, y, z]
+}
+
+fn to_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}

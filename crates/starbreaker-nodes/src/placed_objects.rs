@@ -11,7 +11,8 @@ use starbreaker_blend::node_tree::{NodeGroup, SocketValue, TreeKind};
 use starbreaker_blend::{PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, ATTR_TYPE_QUATERNION};
 
 use crate::builder::{Builder, Setting};
-use crate::mesh_object::{new_mesh, write_attributes, Attribute};
+use crate::mesh_data::{write_attributes, Attribute};
+use crate::mesh_object::new_mesh;
 
 /// The name of the modifier and of its node group.
 pub const PLACED_OBJECTS_MODIFIER: &str = "StarBreaker Placed Objects";
