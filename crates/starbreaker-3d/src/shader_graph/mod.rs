@@ -194,9 +194,6 @@ struct EngineTexture {
     cube: bool,
 }
 
-/// `DXGI_FORMAT_R8G8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
-const DXGI_R8G8_UNORM: u32 = 49;
-
 /// The output files of an export, shared by the worker threads.
 type Files<'a, 'b> = Mutex<&'a mut OutputFiles<'b>>;
 
@@ -858,19 +855,7 @@ impl Shared {
                 .ok_or(NoFormat::NotInGameData)?;
             let bytes = p4k.read(entry).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
-            let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
-            let size = (header.header.width, header.header.height);
-            let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
-                | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
-                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
-                || header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM);
-            let channels = match format {
-                Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm) => 1,
-                Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm) => 2,
-                _ if header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM) => 2,
-                _ => 4,
-            };
-            Ok(DdsInfo { unorm, channels, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
+            Ok(DdsInfo::of(&header))
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());

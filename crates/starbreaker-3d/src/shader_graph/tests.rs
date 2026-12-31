@@ -667,6 +667,63 @@ fn a_file_of_one_or_two_channels_gives_zero_for_the_others() {
     assert_eq!(channels(4), [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
 }
 
+/// The header of a texture file: its DXGI format, or the bits and the masks
+/// (red, green, blue, alpha) of an uncompressed file with no DXGI format.
+fn header(dxgi: Option<u32>, bits: u32, masks: [u32; 4]) -> DdsInfo {
+    let mut bytes = vec![0u8; 4 + 124 + 20];
+    let mut word = |at: usize, value: u32| bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    word(0, u32::from_le_bytes(*b"DDS "));
+    for (at, value) in [(4, 124), (12, 4), (16, 4), (28, 1), (76, 32), (88, bits)] {
+        word(at, value);
+    }
+    for (index, mask) in masks.into_iter().enumerate() {
+        word(92 + index * 4, mask);
+    }
+    if let Some(format) = dxgi {
+        word(84, u32::from_le_bytes(*b"DX10"));
+        word(128, format);
+    }
+    DdsInfo::of(&starbreaker_dds::DdsFile::headers_only(&bytes).unwrap())
+}
+
+/// The masks of the stencil colours 2 and 3 are the green and blue of
+/// `StencilMap`: 0 in the game for an R8 file (WOR-4852).
+#[test]
+fn an_uncompressed_file_has_the_channels_of_its_format() {
+    for (what, dxgi, bits, masks, channels) in [
+        ("R8", Some(61), 0, [0; 4], 1),
+        ("R8G8", Some(49), 0, [0; 4], 2),
+        ("BC4", Some(80), 0, [0; 4], 1),
+        ("BC5 signed", Some(84), 0, [0; 4], 2),
+        ("R8G8B8A8", Some(28), 0, [0; 4], 4),
+        ("R16 by masks", None, 16, [0xFFFF, 0, 0, 0], 1),
+        ("R16G16 by masks", None, 32, [0xFFFF, 0xFFFF_0000, 0, 0], 2),
+        ("RGB by masks", None, 24, [0xFF_0000, 0xFF00, 0xFF, 0], 4),
+        // Only alpha: not a file of one colour channel.
+        ("A8 by masks", None, 8, [0, 0, 0, 0xFF], 4),
+    ] {
+        assert_eq!(header(dxgi, bits, masks).channels, channels, "{what}");
+    }
+}
+
+/// The exported image stores `(v + 1) / 2`. A detail map with signed values is
+/// in a slot that is no normal slot, and the shader reads `v` (WOR-4852).
+#[test]
+fn a_signed_file_is_read_as_signed_in_each_slot() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    for (role, channels) in [
+        ("height", [Channel::Color(0), Channel::Color(1), Channel::Constant(0.0), Channel::Constant(1.0)]),
+        ("normal_gloss", [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]),
+    ] {
+        let mut record = record();
+        record["layer_manifest"][0]["texture_slots"][2] = slot("TexSlot3", role, "tex/gravel_ddn.tif", Some("Data/tex/gravel_ddn_TEX0.png"));
+        let mut info = |path: &str| if path.contains("gravel") { Ok(header(Some(84), 0, [0; 4])) } else { info(path) };
+        let t = textures_no_slot(&table, &record, &mut info);
+        let detail = &t.inputs["Base_Height"];
+        assert_eq!((detail.encoding, &detail.channels), (Encoding::Signed, &channels), "{role}");
+    }
+}
+
 /// The encoding is that of the file, not of the slot: the sampler gives the
 /// linear value of an sRGB image in a normal slot too (WOR-3984).
 #[test]

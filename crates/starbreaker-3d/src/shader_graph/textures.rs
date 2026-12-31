@@ -20,7 +20,7 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_dds::{DdsError, DdsFile};
+use starbreaker_dds::{DdsError, DdsFile, DxgiFormat, resolve_format};
 use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
@@ -48,6 +48,36 @@ pub(crate) struct DdsInfo {
     pub cube: bool,
     /// The average brightness in the CryEngine header, if the file has one.
     pub average: Option<f32>,
+}
+
+/// `DXGI_FORMAT_R8G8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
+const DXGI_R8G8_UNORM: u32 = 49;
+
+impl DdsInfo {
+    /// What the header of `dds` says.
+    pub fn of(dds: &DdsFile) -> Self {
+        let dxgi = dds.dxt10_header.as_ref().map(|h| h.dxgi_format);
+        let format = resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()).ok();
+        let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
+            | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
+            | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
+            || dxgi == Some(DXGI_R8G8_UNORM);
+        let channels = match format {
+            Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm) => 1,
+            Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm) => 2,
+            _ if dxgi == Some(DXGI_R8G8_UNORM) => 2,
+            _ => 4,
+        };
+        Self {
+            unorm,
+            channels,
+            srgb: dds.is_srgb(),
+            signed: format == Some(DxgiFormat::BC5Snorm),
+            size: (dds.header.width, dds.header.height),
+            cube: dds.is_cubemap(),
+            average: dds.average_brightness(),
+        }
+    }
 }
 
 /// Why a texture's source file has no [`DdsInfo`].
