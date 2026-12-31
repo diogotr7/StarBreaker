@@ -14,7 +14,7 @@ use starbreaker_p4k::MappedP4k;
 use super::super::presets::kind;
 use crate::Error;
 use crate::planet::ground::guid_files::files_by_guid;
-use crate::planet::placed::{ObjectKind, ObjectModel};
+use crate::planet::placed::{DetailRule, MeasuredTo, ObjectKind, ObjectModel};
 use crate::planet::planet_error;
 
 const SPECIES: &str = r"data\libs\planets\climate_assets\";
@@ -186,6 +186,9 @@ struct FigureSource {
     lowest: f64,
     #[serde(rename = "fRandomZOffsetMax")]
     highest: f64,
+    /// [`DetailRule::percent`].
+    #[serde(rename = "LODRatio")]
+    detail: u32,
 }
 
 #[derive(Deserialize)]
@@ -411,6 +414,7 @@ impl Rows {
             geometry: source.geometry.clone(),
             material: (!source.material.is_empty()).then(|| source.material.clone()),
             cover: None,
+            detail: DetailRule { percent: source.detail, measured_to: MeasuredTo::Sphere },
         };
         let place = self.models.iter().position(|known| *known == model).unwrap_or_else(|| {
             self.models.push(model);

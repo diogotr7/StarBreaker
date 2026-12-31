@@ -1,17 +1,19 @@
 diff --git a/blender_addon/scripts/dump_node_data.py b/blender_addon/scripts/dump_node_data.py
-index 222dc8e3d..40dcebffd 100644
+index 222dc8e3d..9d8eb20c1 100644
 --- a/blender_addon/scripts/dump_node_data.py
 +++ b/blender_addon/scripts/dump_node_data.py
-@@ -53,6 +53,8 @@ FORMAT = (5, 1)
+@@ -53,6 +53,10 @@ FORMAT = (5, 1)
  DATA = ADDON_ROOT.parent / "crates" / "starbreaker-nodes" / "data"
  LINE_WIDTH = 240  # one socket is one line
  _NODE_TYPE = re.compile(r"(Shader|Geometry|Function)Node(?!Tree$)\w+|NodeGroupInput|NodeGroupOutput|NodeFrame|NodeReroute")
-+#: Types that only the exporter uses: the points that carry the placed objects of a planet (WOR-4757), the light through a leaf (WOR-4781), and the haze of the placed objects (WOR-4804).
-+_EXPORTER_NODE_TYPES = {"GeometryNodeBoundBox", "GeometryNodeCollectionInfo", "GeometryNodeInstanceOnPoints", "GeometryNodeIsViewport", "ShaderNodeBsdfTranslucent", "FunctionNodeRotateVector"}
++#: Types that only the exporter uses: the points that carry the placed objects of a planet (WOR-4757), the light through a leaf (WOR-4781), the haze of the placed objects (WOR-4804), and their models by the distance from the camera (WOR-4924).
++_EXPORTER_NODE_TYPES = {"GeometryNodeBoundBox", "GeometryNodeCollectionInfo", "GeometryNodeInstanceOnPoints", "GeometryNodeIsViewport", "ShaderNodeBsdfTranslucent", "FunctionNodeRotateVector",
++                        "FunctionNodeSeparateMatrix", "GeometryNodeCameraInfo", "GeometryNodeInputActiveCamera", "GeometryNodeInputPosition",
++                        "GeometryNodeSampleIndex"}
  _CATALOGUE_TREES = {"ShaderNodeTree": "shader", "GeometryNodeTree": "geometry"}
  
  
-@@ -77,8 +79,8 @@ def build_fixed_groups() -> None:
+@@ -77,8 +81,8 @@ def build_fixed_groups() -> None:
  
  
  def used_node_types() -> list[str]:

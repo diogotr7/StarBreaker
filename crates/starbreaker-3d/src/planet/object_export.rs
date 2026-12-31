@@ -1,7 +1,7 @@
 //! The rocks, trees and plants in the package of an area: [`ObjectFiles::of`].
 //!
 //! The models are a package of their own in the folder of the area, which `scene.blend` links. So each model is stored one
-//! time, with its full detail, however many objects show it.
+//! time, however many objects show it. After the full models come their simpler levels ([`Detail`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -11,7 +11,7 @@ use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
-use super::{Area, ObjectPlan, PlacedObjects, Planet, planet_error};
+use super::{Area, Detail, ObjectPlan, PlacedObjects, Planet, planet_error};
 use crate::Error;
 use crate::pipeline::blend_assembly::{Place, PlacedScene};
 use crate::pipeline::{DecomposedExport, ExportFormat, ExportKind, ExportOptions, ModelLibrary, ObjectAir, export_models};
@@ -20,6 +20,7 @@ use crate::pipeline::{DecomposedExport, ExportFormat, ExportKind, ExportOptions,
 pub(super) struct ObjectFiles<'a> {
     plan: &'a ObjectPlan,
     placed: PlacedObjects,
+    detail: Detail,
     /// `None`: no object stands in the area.
     models: Option<(DecomposedExport, ModelLibrary)>,
 }
@@ -34,6 +35,7 @@ impl<'a> ObjectFiles<'a> {
             return Err(planet_error(&planet.container, "the objects were counted for another area"));
         }
         let placed = plan.place()?;
+        let detail = Detail::of(p4k, &placed.models)?;
         let options = ExportOptions {
             kind: ExportKind::Decomposed,
             format: ExportFormat::Blend,
@@ -44,14 +46,14 @@ impl<'a> ObjectFiles<'a> {
             object_air: Some(air),
             ..ExportOptions::default()
         };
-        let models = (!placed.models.is_empty()).then(|| export_models(db, p4k, "models", &placed.models, &options)).transpose()?;
-        Ok(Self { plan, placed, models })
+        let models = (!placed.models.is_empty()).then(|| export_models(db, p4k, "models", &detail.models, &options)).transpose()?;
+        Ok(Self { plan, placed, detail, models })
     }
 
     /// `origin` is the origin of the scene, in metres from the centre of the body and in its axes. `place` has the turn of
     /// these axes in the scene.
     pub(super) fn scene(&self, origin: DVec3, place: Place) -> Option<PlacedScene<'_>> {
-        self.models.as_ref().map(|(_, library)| PlacedScene { placed: &self.placed, library, origin, place })
+        self.models.as_ref().map(|(_, library)| PlacedScene { placed: &self.placed, library, levels: &self.detail.levels, origin, place })
     }
 
     /// The record `planet.objects`.
@@ -60,8 +62,10 @@ impl<'a> ObjectFiles<'a> {
         for object in &self.placed.objects {
             counts[object.model as usize] += 1;
         }
-        let models: Vec<Json> = self.placed.models.iter().zip(counts)
-            .map(|(model, objects)| json!({ "geometry": model.geometry, "material": model.material, "cover": model.cover, "objects": objects }))
+        let models: Vec<Json> = self.placed.models.iter().zip(counts).enumerate()
+            .map(|(number, (model, objects))| json!({
+                "geometry": model.geometry, "material": model.material, "cover": model.cover, "objects": objects, "levels": self.detail.record(number),
+            }))
             .collect();
         json!({
             "kinds": self.plan.count().kinds,

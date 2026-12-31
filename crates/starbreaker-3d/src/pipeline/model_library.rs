@@ -25,7 +25,7 @@ use super::{
 use crate::Error;
 use crate::decomposed::package_scene_path;
 use crate::mtl::SubMaterial;
-use crate::planet::ObjectModel;
+use crate::planet::{DetailRule, ObjectModel};
 use crate::shader_graph::takes_cover;
 use crate::types::{InteriorPlacement, PlacementIdentity};
 
@@ -67,12 +67,12 @@ pub fn export_models(
     Ok((export, ModelLibrary { blend, models }))
 }
 
-/// Each model one time, with no cover if it does not show one, and the number of each of `models` in that list.
+/// Each model one time, with no cover if it does not show one and with no [`DetailRule`], and the number of each of `models` in that list.
 /// `shows_cover` gets a model with no cover.
 fn distinct(models: &[ObjectModel], shows_cover: impl Fn(&ObjectModel) -> bool) -> (Vec<ObjectModel>, Vec<usize>) {
     let (mut distinct, mut numbers, mut shows) = (Vec::new(), HashMap::new(), HashMap::new());
     let places = models.iter().map(|model| {
-        let mut bare = ObjectModel { cover: None, ..model.clone() };
+        let mut bare = ObjectModel { cover: None, detail: DetailRule::FULL, ..model.clone() };
         if model.cover.is_some() && *shows.entry(bare.clone()).or_insert_with_key(&shows_cover) {
             bare.cover = model.cover.clone();
         }
@@ -160,13 +160,14 @@ mod tests {
     use starbreaker_nodes::{SceneObject, Shows};
 
     fn model(geometry: &str) -> ObjectModel {
-        ObjectModel { geometry: geometry.into(), material: None, cover: None }
+        ObjectModel { geometry: geometry.into(), material: None, cover: None, detail: DetailRule::FULL }
     }
 
     #[test]
     fn a_cover_makes_a_model_of_its_own_only_where_it_shows() {
         let on = |geometry: &str, cover: &str| ObjectModel { cover: Some(cover.into()), ..model(geometry) };
-        let models = [on("rock", "sand"), on("fern", "sand"), on("rock", "snow"), on("fern", "snow"), model("fern"), model("rock"), on("rock", "sand")];
+        let far = ObjectModel { detail: DetailRule { percent: 50, measured_to: crate::planet::MeasuredTo::Box }, ..on("rock", "sand") };
+        let models = [far, on("fern", "sand"), on("rock", "snow"), on("fern", "snow"), model("fern"), model("rock"), on("rock", "sand")];
         let (distinct, numbers) = distinct(&models, |model| model.geometry == "rock");
         assert_eq!(distinct, [on("rock", "sand"), model("fern"), on("rock", "snow"), model("rock")]);
         assert_eq!(numbers, [0, 1, 2, 1, 1, 3, 0]);

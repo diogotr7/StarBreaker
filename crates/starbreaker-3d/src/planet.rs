@@ -44,6 +44,7 @@ mod cloud_map;
 mod cloud_volume;
 mod clouds;
 mod color_table;
+mod detail;
 mod export;
 mod far_colors;
 mod ground;
@@ -67,6 +68,7 @@ mod tree;
 #[cfg(test)]
 mod tree_tests;
 
+pub(crate) use detail::Detail;
 pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
@@ -75,7 +77,7 @@ pub use ground::{Area, AreaCost, BodyGround, Ground, GroundColors, GroundSetting
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
-pub use placed::{CoverLook, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
+pub use placed::{CoverLook, DetailRule, MeasuredTo, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};

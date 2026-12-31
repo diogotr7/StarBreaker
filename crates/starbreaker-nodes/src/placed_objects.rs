@@ -2,7 +2,8 @@
 //! materials of the models read, and
 //! [`placed_objects_group`] is the node group of the modifier that puts a model on each point.
 //!
-//! The nodes choose nothing: a point has the position, the rotation, the size and the number of its model. A model is a
+//! A point has the position, the rotation, the size and the number of its model. The nodes choose only how detailed the model
+//! is, by the distance from the camera (`model_levels.rs`), and [`SIMPLER_FAR_AWAY`] turns that off. A model is a
 //! child of one collection. `Collection Info` sorts the children by name, with a number in the name as a number, so the
 //! caller starts the names with the number of the model.
 //!
@@ -12,16 +13,20 @@
 //! The viewport shows a box for each object, the render shows the model: a view of a million trees is slow (WOR-4696).
 
 use starbreaker_blend::node_tree::{NodeGroup, SocketValue, TreeKind};
-use starbreaker_blend::{PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, ATTR_TYPE_QUATERNION};
+use starbreaker_blend::{NodesModifier, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, ATTR_TYPE_QUATERNION};
 
 use crate::builder::{Builder, Setting};
 use crate::emit::object_value_attribute;
 use crate::mesh_data::{write_attributes, Attribute};
 use crate::mesh_object::new_mesh;
+use crate::model_levels::{shown_model, PointFields};
 use crate::object_air::{AIR_CENTER, TO_SUN};
 
 /// The name of the modifier and of its node group.
 pub const PLACED_OBJECTS_MODIFIER: &str = "StarBreaker Placed Objects";
+/// The input of the modifier that lets far objects show simpler models, and its identifier.
+const SIMPLER_FAR_AWAY: &str = "Simpler Models Far Away";
+const SIMPLER_FAR_AWAY_ID: &str = "Socket_1";
 /// The point attributes: the rotation (w, x, y, z), the size as a factor, and the number of the model.
 const ROTATION: &str = "starbreaker_rotation";
 const SIZE: &str = "starbreaker_size";
@@ -71,21 +76,32 @@ pub fn write_points(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str
         assert_eq!(count, points.len(), "{name} has a value for each point");
         attributes.push(attribute(name.as_str(), data_type, data));
     }
+    write_point_mesh(ptrs, out, ptr, name, &attributes);
+}
+
+/// Write a mesh of points with these attributes, which have one value for each point.
+pub(crate) fn write_point_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, attributes: &[Attribute]) {
     let attributes_ptr = ptrs.alloc();
     new_mesh()
         .text("id.name", &format!("ME{name}"))
-        .i32("totvert", i32::try_from(points.len()).expect("Blender counts the points of a mesh in 32 bits"))
+        .i32("totvert", i32::try_from(attributes[0].count).expect("Blender counts the points of a mesh in 32 bits"))
         .ptr("attribute_storage.dna_attributes", attributes_ptr)
         .i32("attribute_storage.dna_attributes_num", attributes.len() as i32)
         .write(out, b"ME\0\0", ptr);
-    write_attributes(ptrs, out, attributes_ptr, &attributes, Vec::new());
+    write_attributes(ptrs, out, attributes_ptr, attributes, Vec::new());
 }
 
-/// The group that puts a child of the collection at the address `models` on each point. `air_shell` is the address of the shell
+/// A modifier with the `group` of [`placed_objects_group`], and with simpler models for far objects.
+pub fn placed_objects_modifier(ptrs: &mut PtrAlloc, group: &NodeGroup) -> NodesModifier {
+    NodesModifier::with_switch(ptrs, group.ptr(), SIMPLER_FAR_AWAY_ID, true)
+}
+
+/// The group that puts a child of the collection at the address `models` on each point. `levels` is the address of the object
+/// that shows the mesh of [`crate::write_model_levels`]. `air_shell` is the address of the shell
 /// around the air of the planet: its origin is the centre, and its +Z points to the sun. `None`: the objects have no haze.
-pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64, air_shell: Option<u64>) -> NodeGroup {
-    let geometry = [("Geometry", SocketValue::Geometry)];
-    let mut group = NodeGroup::new(ptrs, PLACED_OBJECTS_MODIFIER, &geometry, &geometry);
+pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64, levels: u64, air_shell: Option<u64>) -> NodeGroup {
+    let geometry = ("Geometry", SocketValue::Geometry);
+    let mut group = NodeGroup::new(ptrs, PLACED_OBJECTS_MODIFIER, &[geometry, (SIMPLER_FAR_AWAY, SocketValue::Bool(true))], &[geometry]);
     group.kind = TreeKind::Geometry;
     let input = group.input_node(ptrs, [600.0, 200.0]);
     let output = group.output_node(ptrs, [1400.0, 0.0]);
@@ -127,15 +143,20 @@ pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64, air_shell: Option<
         (ROTATION, "QUATERNION", SocketValue::Rotation([0.0; 3]), "Rotation"),
         (SIZE, "FLOAT", SocketValue::Float(0.0), "Scale"),
     ];
-    for (row, (name, data_type, value, socket)) in (1u8..).zip(attributes) {
+    let [model, rotation, size] = std::array::from_fn(|row| {
+        let (name, data_type, value, _) = attributes[row];
         let read = builder.add("GeometryNodeInputNamedAttribute");
         builder.set(read, "data_type", Setting::Text(data_type));
         set(&mut builder, read, "Name", SocketValue::Text(name));
         let number = builder.output(read, "Attribute");
         let node = builder.tree.node_mut(read);
-        node.location = [600.0, -150.0 * f32::from(row)];
+        node.location = [600.0, -150.0 * (row + 1) as f32];
         node.retype_output(number.1, value);
-        builder.link(number, builder.input(instances, socket));
+        number
+    });
+    let shown = shown_model(&mut builder, levels, (input, 1), PointFields { model, rotation, size });
+    for (value, (.., socket)) in [shown, rotation, size].into_iter().zip(attributes) {
+        builder.link(value, builder.input(instances, socket));
     }
     let mut placed = (instances, 0);
     if let Some(shell) = air_shell {
@@ -172,7 +193,7 @@ mod tests {
     use crate::mesh_object::{SceneObject, Shows};
     use starbreaker_blend::dna::layout;
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
-    use starbreaker_blend::{NodesModifier, BLEND_MAGIC};
+    use starbreaker_blend::BLEND_MAGIC;
 
     #[test]
     fn a_point_has_its_position_rotation_size_and_model() {
@@ -213,7 +234,7 @@ mod tests {
     #[test]
     fn the_modifier_puts_the_picked_model_on_each_point_and_a_box_in_the_view() {
         let mut ptrs = PtrAlloc::new(0x1000);
-        let group = placed_objects_group(&mut ptrs, 0x77, None);
+        let group = placed_objects_group(&mut ptrs, 0x77, 0x88, None);
         let tree = &group.tree;
         let node = |idname: &str| tree.nodes().iter().position(|node| node.idname() == idname).unwrap();
         let (instances, shown) = (node("GeometryNodeInstanceOnPoints"), node("GeometryNodeSwitch"));
@@ -225,13 +246,18 @@ mod tests {
         assert_eq!(value(instances, "Pick Instance"), SocketValue::Bool(true));
         assert_eq!([source(instances, "Instance"), source(shown, "Switch")], [shown, node("GeometryNodeIsViewport")]);
         assert_eq!([source(shown, "False"), source(shown, "True")], [children, node("GeometryNodeBoundBox")]);
-        for (socket, name) in [("Instance Index", MODEL), ("Rotation", ROTATION), ("Scale", SIZE)] {
-            assert_eq!(value(source(instances, socket), "Name"), SocketValue::Text(name));
+        let picked = source(instances, "Instance Index");
+        for (to, socket, name) in [(picked, "False", MODEL), (instances, "Rotation", ROTATION), (instances, "Scale", SIZE)] {
+            assert_eq!(value(source(to, socket), "Name"), SocketValue::Text(name));
         }
+        let table = tree.nodes().iter().position(|node| node.label == "Model Levels").unwrap();
+        assert_eq!(value(table, "Object"), SocketValue::Object(0x88));
+        let switch = group.inputs().nth(1).unwrap();
+        assert_eq!((&*switch.identifier, &*switch.name, switch.value), (SIMPLER_FAR_AWAY_ID, SIMPLER_FAR_AWAY, SocketValue::Bool(true)));
         assert!(tree.nodes().iter().all(|node| !node.idname().contains("Random") && !node.idname().contains("Distribute")));
         assert!(tree.nodes().iter().all(|node| node.idname() != "GeometryNodeStoreNamedAttribute"), "no air");
 
-        let modifier = NodesModifier::new(&mut ptrs, group.ptr());
+        let modifier = placed_objects_modifier(&mut ptrs, &group);
         let object = SceneObject {
             name: "things", shows: Shows::Modified { ptr: 0x99, name: PLACED_OBJECTS_MODIFIER, modifier }, parent: 0, location: [0.0; 3],
             rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false, properties: Vec::new(),
@@ -244,12 +270,17 @@ mod tests {
         assert_eq!(ptr_at(object.data, layout("Object").offset("data")), 0x99);
         let [stored] = file.list(object.data, layout("Object").offset("modifiers"))[..] else { panic!("one modifier") };
         assert_eq!(ptr_at(stored.data, layout("NodesModifierData").offset("node_group")), file.ids(b"NT").next().unwrap().old_ptr);
+        // The value of the switch is a property of the modifier with the identifier of the input.
+        let root = file.block(ptr_at(stored.data, layout("NodesModifierData").offset("settings.properties"))).unwrap();
+        let [property] = file.list(root.data, layout("IDProperty").offset("data.group"))[..] else { panic!("one property") };
+        let name = layout("IDProperty").offset("name");
+        assert_eq!((cstr(property.data, name, 64), i32_at(property.data, layout("IDProperty").offset("data.val"))), (SIMPLER_FAR_AWAY_ID, 1));
     }
 
     /// The two are attributes of the instances, after the points have become instances: a point would need them a second time.
     #[test]
     fn each_instance_gets_where_the_planet_and_the_sun_are() {
-        let group = placed_objects_group(&mut PtrAlloc::new(0x1000), 0x77, Some(0x55));
+        let group = placed_objects_group(&mut PtrAlloc::new(0x1000), 0x77, 0x88, Some(0x55));
         let tree = &group.tree;
         let source = |to: usize, socket: &str| tree.source(tree.input(to, socket).unwrap()).unwrap();
         let value = |node: usize, socket: &str| tree.node_ref(node).inputs().nth(tree.input(node, socket).unwrap().1).unwrap().value;

@@ -1,8 +1,8 @@
 //! The Geometry Nodes modifier ([`NodesModifier`]) as Blender's `modifiers.new` makes it, with a
-//! node group whose only input is the geometry: it has no values of its own.
+//! node group whose only input is the geometry, or that and one on/off input, whose value the modifier has.
 
 use crate::dna::Record;
-use crate::PtrAlloc;
+use crate::{build_idprop_tree, write_block, IdPropValue, PtrAlloc, SDNA_IDX_IDPROPERTY};
 
 /// `eModifierType_Nodes`; `eModifierMode_Realtime | Render | Editmode`.
 const MODIFIER_TYPE_NODES: i32 = 57;
@@ -21,12 +21,28 @@ const BAKE_PACKED: i8 = 1;
 pub struct NodesModifier {
     pub ptr: u64,
     group: u64,
+    switch: Option<Switch>,
+}
+
+/// The value of an on/off input of the node group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Switch {
+    /// The property group of the modifier and its one property.
+    ptrs: [u64; 2],
+    identifier: &'static str,
+    is_on: bool,
 }
 
 impl NodesModifier {
     /// `group`: the address of the node group.
     pub fn new(ptrs: &mut PtrAlloc, group: u64) -> Self {
-        Self { ptr: ptrs.alloc(), group }
+        Self { ptr: ptrs.alloc(), group, switch: None }
+    }
+
+    /// The same for a group with one on/off input. `identifier`: that of the input in the interface of the group.
+    pub fn with_switch(ptrs: &mut PtrAlloc, group: u64, identifier: &'static str, is_on: bool) -> Self {
+        let modifier = Self::new(ptrs, group);
+        Self { switch: Some(Switch { ptrs: [ptrs.alloc(), ptrs.alloc()], identifier, is_on }), ..modifier }
     }
 
     /// Write the block among the data of the object, between the modifiers `next` and `prev`.
@@ -45,7 +61,15 @@ impl NodesModifier {
             .i32("modifier.persistent_uid", uid)
             .text("modifier.name", name)
             .ptr("node_group", self.group)
+            .ptr("settings.properties", self.switch.map_or(0, |switch| switch.ptrs[0]))
             .i8("bake_target", BAKE_PACKED);
         modifier.write(out, b"DATA", self.ptr);
+        if let Some(Switch { ptrs: [root, child], identifier, is_on }) = self.switch {
+            let (root_data, children, _) = build_idprop_tree(root, &[child], &[], &[(identifier.to_string(), IdPropValue::Bool(is_on))]);
+            write_block(out, b"DATA", SDNA_IDX_IDPROPERTY, root, 1, &root_data);
+            for (ptr, data) in children {
+                write_block(out, b"DATA", SDNA_IDX_IDPROPERTY, ptr, 1, &data);
+            }
+        }
     }
 }
