@@ -1880,9 +1880,8 @@ mod tests {
                 .as_f64()
                 .expect("emissive strength should be present");
         assert!((emissive_strength - 2.4).abs() < 1e-6);
-        // Specular 0.18, by the shader's rule: the glass shader has no `IOR` parameter.
-        let ior = material["extensions"]["KHR_materials_ior"]["ior"].as_f64().unwrap();
-        assert!((ior - 2.4738).abs() < 1e-3, "{ior}");
+        // The glass shader has no `IOR` parameter: the view through a pane is straight.
+        assert_eq!(material["extensions"]["KHR_materials_ior"]["ior"], 1.0);
 
         let fallbacks = material["extras"]["semantic"]["bundled_fallbacks"]
             .as_array()

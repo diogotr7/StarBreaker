@@ -52,16 +52,20 @@ fn clean_glass_passes_all_light_and_has_no_volume() {
     let glass = material("", r#"Diffuse="1,1,1" Specular="0.04,0.04,0.04" Shininess="255" Opacity="0.84""#, "", r#"Thickness="0.05""#);
     let extensions = &glass["extensions"];
     assert_eq!(extensions["KHR_materials_transmission"]["transmissionFactor"], 1.0);
-    // (1 + 0.2) / (1 - 0.2)
-    assert!((extensions["KHR_materials_ior"]["ior"].as_f64().unwrap() - 1.5).abs() < 1e-5);
+    assert_eq!(extensions["KHR_materials_ior"]["ior"], 1.0, "the view is not bent");
     assert!(extensions.get("KHR_materials_volume").is_none(), "{extensions}");
     assert_eq!(roughness(&glass), 0.0, "a Shininess of 255 is a mirror");
 }
 
+/// glTF gives a full coat a reflectance of 0.04.
 #[test]
-fn a_full_mirror_has_no_index_of_refraction() {
-    let glass = material("", r#"Diffuse="1,1,1" Specular="1,1,1" Shininess="255""#, "", "");
-    assert!(glass["extensions"].get("KHR_materials_ior").is_none(), "{glass}");
+fn a_coat_reflects_as_much_as_the_glass() {
+    for (specular, expected) in [("0", 0.0), ("0.01", 0.25), ("0.04", 1.0), ("0.2", 1.0)] {
+        let attributes = format!(r#"Diffuse="1,1,1" Specular="{specular},{specular},{specular}" Shininess="204""#);
+        let coat = material("", &attributes, "", "")["extensions"]["KHR_materials_clearcoat"].clone();
+        assert!((coat["clearcoatFactor"].as_f64().unwrap() - expected).abs() < 1e-5, "{specular}: {coat}");
+        assert!((coat["clearcoatRoughnessFactor"].as_f64().unwrap() - 0.2).abs() < 1e-5, "{coat}");
+    }
 }
 
 /// Smoothness: 0.5 from `Shininess`, times the 0.8 of the gloss texture.

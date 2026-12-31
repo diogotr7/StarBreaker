@@ -3076,10 +3076,15 @@ fn build_material(
             transmission_texture: None,
             extras: Default::default(),
         });
-        mat_extensions.ior = crate::glass::index_of_refraction(glass).map(|ior| json::extensions::material::Ior {
-            ior: json::extensions::material::IndexOfRefraction(ior),
+        // The view is straight and the coat reflects.
+        mat_extensions.ior = Some(json::extensions::material::Ior {
+            ior: json::extensions::material::IndexOfRefraction(1.0),
             extras: Default::default(),
         });
+        mat_extensions.others.insert(
+            CLEAR_COAT_EXTENSION.to_string(),
+            serde_json::json!({ "clearcoatFactor": crate::glass::coat(glass), "clearcoatRoughnessFactor": roughness }),
+        );
     }
     mat_extensions.emissive_strength = emissive_strength_ext;
     if layered_base.is_some_and(crate::layer_paint::has_clear_coat) {

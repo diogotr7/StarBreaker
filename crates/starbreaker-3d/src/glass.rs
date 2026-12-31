@@ -4,7 +4,7 @@
 //! - [`transmitted_colour`]: the colour of that light. The shader takes the
 //!   material's `Diffuse`, or the glass colour of the palette for a material with
 //!   `%USE_TINT_PALETTE`, as a density over the way through the pane.
-//! - [`index_of_refraction`]: from the reflectance (`ReflectanceToIOR`).
+//! - [`coat`]: the reflection on the pane, from the reflectance.
 //! - [`roughness`]: from the smoothness, `Shininess` times the gloss texture.
 //! - [`GlassMaps`]: the means of the textures that these rules read.
 //!
@@ -12,6 +12,12 @@
 //! material's `Opacity`: all light passes that the surface does not reflect. It
 //! draws a pane once, with no regard to its size in metres, so the colour is one
 //! factor and not a glTF volume.
+//!
+//! The view through the pane is straight: glTF glass has the index of refraction
+//! 1 and the reflection is a clear coat on it. The panes of a ship are single
+//! sheets, and a path tracer that bends the light at a sheet shows a solid block
+//! of glass: light in the cockpit does not come out again. The `.blend` does the
+//! same (`docs/shader-graph-contract.md`, `glass`).
 //!
 //! Not in the GLB: dirt, wear, cracks, thin film, and what the vertex colour says
 //! about the tint and the thickness (`%PER_VERTEX_TINT`, `%PER_VERTEX_CURVATURE`).
@@ -21,6 +27,8 @@ use crate::mtl::{SubMaterial, TintPalette};
 /// `colourDensity` in `GlassShared`: the smallest colour, and the density scale.
 const SMALLEST_COLOUR: f32 = 0.01;
 const DENSITY_SCALE: f32 = 0.1;
+/// The reflectance that glTF gives a full clear coat (`KHR_materials_clearcoat`).
+const COAT_REFLECTANCE: f32 = 0.04;
 
 /// The means of the textures of a glass material, each in linear values from 0
 /// to 1. A texture that the material does not use has 1, which changes nothing.
@@ -63,10 +71,10 @@ pub(crate) fn transmitted_colour(sub: &SubMaterial, palette: Option<&TintPalette
     })
 }
 
-/// `None` for a reflectance of 1, a full mirror, which has no index.
-pub(crate) fn index_of_refraction(sub: &SubMaterial) -> Option<f32> {
-    let root = sub.specular[0].max(0.0).sqrt();
-    (root < 1.0).then(|| (1.0 + root) / (1.0 - root))
+/// The clear coat that reflects as much as the glass, seen straight on. glTF has
+/// no coat above 1, so glass with a larger reflectance reflects less than in the game.
+pub(crate) fn coat(sub: &SubMaterial) -> f32 {
+    (sub.specular[0] / COAT_REFLECTANCE).clamp(0.0, 1.0)
 }
 
 /// The glTF roughness, whose square is the roughness of the shader:
