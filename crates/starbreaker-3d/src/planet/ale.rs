@@ -154,7 +154,7 @@ pub(super) struct Radiometry {
 #[derive(Deserialize)]
 pub(super) struct Raymarching {
     #[serde(rename = "UseNewMultiscatterLut")]
-    pub clouds_in_air: bool,
+    pub new_multiscatter: bool,
 }
 
 #[derive(Deserialize)]

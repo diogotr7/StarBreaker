@@ -85,7 +85,7 @@ fn export(
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
     let air = Air::new(&planet.atmosphere, planet.air_radius())
         .and_then(|air| match &planet.volume_clouds {
-            Some(clouds) if planet.atmosphere.clouds_in_air => air.under(clouds, planet.air_radius()),
+            Some(clouds) if planet.atmosphere.new_multiscatter => air.under(clouds, planet.air_radius()),
             _ => Ok(air),
         })
         .map_err(|reason| planet_error(&planet.container, reason))?;

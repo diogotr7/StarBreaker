@@ -43,6 +43,10 @@ fn every_body_reads() {
         ids(&planets, |planet| planet.atmosphere.solar_irradiance),
         ["pyro1", "pyro4", "pyro5", "pyro5d", "pyro5e", "pyro5f", "stanton2", "stanton3"],
     );
+    assert_eq!(
+        ids(&planets, |planet| planet.atmosphere.new_multiscatter),
+        ["nyx1", "pyro1", "pyro2", "pyro3", "pyro4", "pyro5e", "stanton1", "stanton1b", "stanton3", "stanton4"],
+    );
     // The ground that you see is over the ground of the air, or as good as at it.
     assert_eq!(ids(&planets, |planet| planet.ocean_offset > 0.0), ["pyro5d"]);
     assert!(planets.iter().all(|planet| planet.ocean_offset <= 0.25));

@@ -212,7 +212,7 @@ fn a_body_keeps_its_values_and_source_paths() {
     assert_eq!(planet.atmosphere.shading, Shading { sky_boost: 2.0, night_sky_boost: 3.0, inscatter_tint: [0.5, 0.6, 0.7] });
     assert_eq!(planet.atmosphere.night_sky, NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.4] });
     assert!(planet.atmosphere.solar_irradiance);
-    assert!(planet.atmosphere.clouds_in_air);
+    assert!(planet.atmosphere.new_multiscatter);
 }
 
 #[test]

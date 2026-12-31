@@ -3744,6 +3744,14 @@ light of the night. The three numbers are the spectrum of the sun at 680, 550 an
 the public code of Bruneton; the numbers are not in `Data.p4k`. They were seen in one GPU frame only, that of `stanton2` (WOR-4878). Those of `stanton1` and `stanton4`, with the switch off,
 have 1, 1, 1. That the other seven bodies have the same colour as `stanton2` is not seen in a frame.
 
+With `UnifiedRaymarching.UseNewMultiscatterLut` on, that number is `first / (1 - part)`: the light after one scatter and from the ground, and the part of an even light
+that the air scatters to that point. **With the switch off** (`ellis3`, `pyro5`, `pyro5a` to `pyro5d`, `pyro5f`, `pyro6`, `stanton2`, and all moons of Stanton but `stanton1b`) the game
+adds the light order by order and stops after 4 orders. The ground gives light back in each order, so this counts most where `AvgGroundReflectance` is over 1 (8 on `stanton2` and `pyro5`).
+The ground that is seen directly is not in that number, only its light after a scatter in the air. The light of the sky on the ground is then the sum of the same orders, not made from that number.
+On `stanton2` the numbers of the package are 1.007, 1.008 and 1.009 of the table in a GPU frame (red, green and blue, mean of the day side), and the light of the sky 1.01, 1.03 and 1.04.
+With `first / (1 - part)` they were 0.90, 0.73, 0.91 and 0.88, 0.73, 0.82. That the game adds 4 orders is seen on that body only: it is not in the data, and 3 or 5 orders are more than 30 % off there.
+`crates/starbreaker-3d/src/planet/air/orders.rs` has the steps.
+
 On a body with clouds and `UseNewMultiscatterLut` (`nyx1`, `pyro1` to `pyro4`, `stanton1`, `stanton1b`, `stanton3`, `stanton4`) that number has a mean
 cloud layer in it, the same all around the body (`AtmosphereLuts` of `volCloudParams`). It has less light under the clouds, most of all less blue, and more light
 over them. The air in front of the viewer and the clouds use it. The light of the sky on the ground does not, as in the game.
@@ -3825,9 +3833,10 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   in the thickest clouds (the game lets less than 2 % through) 1.14, 1.12, 1.06; at 2 to 10 % 1.01, 1.03, 1.05; at 10 to 30 % 1.05, 1.02, 1.02. Nothing in the rule is fitted to that frame.
   In the thickest clouds the flat layer is the cause: the same rule in a volume, with the even light of air with no clouds, gave 0.96, 0.97 and 1.03 for the light of the clouds.
 - **Hurston** next to a GPU frame, in the same way: in the thickest clouds 0.98, 1.01, 1.02; at 2 to 10 % 0.87, 0.91, 0.94; at 10 to 30 % 0.85, 0.88, 0.90; the whole lit disc 0.95, 0.99, 1.00.
-- **Crusader** next to a GPU frame: the bands are at the same places, but the lit disc has 0.91, 0.65 and 0.79 of the light of the game. So the package is too red and the green is much too dark, and the game has
-  more small detail. These numbers are from before the package had `air.sun_color` (WOR-4880). With it they are about 0.89, 0.80 and 1.01 by calculation, not from a render. The cause of the
-  rest is not known. It is not the extinction to the sun: with the mean of the three colours the first numbers are 0.94, 0.66 and 0.80.
+- **Crusader** next to a GPU frame, in the same way: the bands are at the same places, and the whole lit disc has 1.06, 1.02 and 1.03 of the light of the game. Nearly all of that disc is thick cloud.
+  With the sun low (cosine 0.1 to 0.3) it is 1.00, 1.09 and 1.05, with the sun high (over 0.6) 1.07, 1.01 and 1.02. The game has more small detail.
+  Before `air.sun_color` (WOR-4880) and the 4 orders of scattered light (WOR-4881, see [Air](#air)) it was 0.91, 0.65 and 0.79, with the colour alone 0.89, 0.80 and 1.00: too red, with too little green.
+  The flat layer explains the rest: by calculation it has about 1.11, 1.04 and 1.03 of the light of a volume there (WOR-4878).
   An older screenshot has blue-green clouds. That is not their colour: the screen still had the display table and the exposure of deep space (WOR-4761).
 - `BetaEx` and `BetaExShadow` were read from GPU frames of three bodies (WOR-4761). `BetaEx` is `Beta` / 0.9 for each colour: 0.333, 1 and 1 on `stanton2`, 0.667, 0.778 and 0.889 on `stanton1`.
   `BetaExShadow` is the largest of the three: 1 and 0.889. On `stanton4` all are 0.556. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).

@@ -14,7 +14,7 @@ fn atmosphere() -> Atmosphere {
         shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8] },
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
         solar_irradiance: false,
-        clouds_in_air: false,
+        new_multiscatter: true,
     }
 }
 
@@ -109,7 +109,7 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
         solar_irradiance: false,
-        clouds_in_air: false,
+        new_multiscatter: true,
     };
     let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
     assert_light(air.sun_through(ground, 1.0), [0.91957, 0.89296, 0.86125], "sun 1");
@@ -191,8 +191,14 @@ fn clouds_in_the_air_do_not_change_the_light_of_the_sky_on_the_ground() {
 /// `UseSolarIrradiance` gives each light that comes from the sun its colour, and not the light of the night.
 #[test]
 fn the_sunlight_in_the_air_can_have_the_colour_of_the_sun() {
+    for new_multiscatter in [true, false] {
+        the_sunlight_has_its_colour_by(new_multiscatter);
+    }
+}
+
+fn the_sunlight_has_its_colour_by(new_multiscatter: bool) {
     let of = |solar_irradiance: bool, night: f32| {
-        let mut atmosphere = Atmosphere { solar_irradiance, ..atmosphere() };
+        let mut atmosphere = Atmosphere { solar_irradiance, new_multiscatter, ..atmosphere() };
         atmosphere.night_sky.brightness = night;
         Air::new(&atmosphere, RADIUS).unwrap()
     };
@@ -227,4 +233,38 @@ fn the_sunlight_in_the_air_can_have_the_colour_of_the_sun() {
     assert_same(lights(&colored, -1.0), at_night);
     // The clouds need the part that the air lets through as it is.
     assert_eq!(colored.cloud_light(1.01, 0.5)[0], white.cloud_light(1.01, 0.5)[0]);
+}
+
+/// The older rule of the game, with a ground that gives back 5 times the light that it gets and haze that scatters far forward. The numbers
+/// are fine sums of a numpy copy of the shaders. On `stanton2` those are within 1 % of the bound `MultiScatteringTex` and 3 % of the bound
+/// `IrradianceTex` of a GPU frame, as a mean over the day side (WOR-4881).
+#[test]
+fn the_older_rule_adds_four_orders() {
+    let mut atmosphere = Atmosphere { new_multiscatter: false, ..atmosphere() };
+    atmosphere.ground.reflectance = 5.0;
+    atmosphere.mie.g = 0.8;
+    let air = Air::new(&atmosphere, RADIUS).unwrap();
+    // Without the factors of the light of the sky on the ground: the tint, and the day and the night.
+    let sky = |sun_height: f64| air.sky_light(1.0, sun_height) / air.tint / (1.5 + 1.5 * (-sun_height).clamp(0.0, 1.0));
+    let mut off = Vec::new();
+    let mut check = |got: DVec3, wanted: [f64; 3], what: String| {
+        let ratio = got / DVec3::from_array(wanted);
+        if (ratio - 1.0).abs().max_element() > 0.02 {
+            off.push(format!("{what}: {got} is {ratio} of {wanted:?}"));
+        }
+    };
+    for (sun, on_ground, many) in [
+        (-0.25, [0.000154, 0.0004, 0.00071], [[3.908244e-05, 8.476719e-05, 1.270211e-04], [6.347787e-05, 1.343427e-04, 2.176967e-04], [0.000125, 0.000209, 0.000278]]),
+        (0.0625, [0.039077, 0.051831, 0.043311], [[0.010161, 0.010643, 0.007398], [0.015309, 0.01692, 0.012956], [0.010122, 0.014087, 0.015671]]),
+        (0.25, [0.140529, 0.182772, 0.154437], [[0.036066, 0.039754, 0.028264], [0.050301, 0.056092, 0.045288], [0.029512, 0.035974, 0.034142]]),
+        (0.625, [0.375518, 0.522794, 0.501547], [[0.089454, 0.111134, 0.094683], [0.135538, 0.154756, 0.132651], [0.080919, 0.094101, 0.079312]]),
+        (1.0, [0.60655, 0.876549, 0.902703], [[0.142447, 0.184283, 0.170087], [0.223456, 0.258164, 0.228947], [0.134378, 0.156116, 0.129874]]),
+    ] {
+        check(sky(sun), on_ground, format!("sky {sun}"));
+        for (level, wanted) in [0.0, 4.0 / 16.0, 10.0 / 16.0].into_iter().zip(many) {
+            let radius = (1.0 + (level * air.horizon).powi(2)).sqrt();
+            check(air.cloud_light(radius, sun)[1], wanted, format!("many {level} {sun}"));
+        }
+    }
+    assert!(off.is_empty(), "{off:#?}");
 }

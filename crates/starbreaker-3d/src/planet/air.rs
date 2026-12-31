@@ -17,6 +17,8 @@
 //! - `many`, the light after all further scatters, is taken as equal from all sides:
 //!   `first / (1 - part)`. `first` is the mean light of one scatter and of the ground at that point,
 //!   and `part` is how much of a light that is 1 everywhere the air scatters to that point.
+//! - On a body with `UseNewMultiscatterLut` off, `many` and the light of the sky on the ground come from the older rule of the game, which adds
+//!   the light order by order (`orders`, [`Air::add_orders`]).
 //! - The ground has the light of the sun through the air and the light of the sky.
 //! - Some bodies have a second table of `many`, with clouds in the air (`clouded`, [`Air::under`]). The light that the air
 //!   sends to a viewer or to a cloud comes from that one. The light of the sky on the ground does not (WOR-4803).
@@ -33,8 +35,10 @@ use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside};
 
 use super::{Atmosphere, VolumeClouds};
 use clouded::CloudedLayer;
+use orders::Sent;
 
 mod clouded;
+mod orders;
 
 /// The ground radius of the game's air, in kilometres. A constant of the engine: it is in the
 /// buffers of each frame that was captured on `stanton1` and `stanton4`, and not in the data of a body.
@@ -79,6 +83,8 @@ pub(super) struct Air {
     many: Option<Table>,
     /// `many` with clouds in the air, on the bodies where the game has that.
     clouded: Option<Table>,
+    /// What the air sends on by the older rule, on the bodies that have it.
+    sent: Option<Sent>,
 }
 
 /// A part of the air that gets thinner with the height.
@@ -118,6 +124,16 @@ struct Sums {
     /// How much the air scatters of a light that is 1 everywhere.
     part: DVec3,
     through: DVec3,
+}
+
+/// A step along a ray: `at` is the way to its middle, and the other places are those of its middle.
+struct Step {
+    at: f64,
+    radius: f64,
+    sun_height: f64,
+    /// How much this part of the air scatters to the start of the ray, for a light of 1.
+    rayleigh: DVec3,
+    mie: DVec3,
 }
 
 /// What a viewer outside the air sees along one ray.
@@ -161,12 +177,18 @@ impl Air {
             depths: Table { size: [0, 0], values: Vec::new() },
             many: None,
             clouded: None,
+            sent: None,
         };
         air.depths = Table::fill(DEPTH_TABLE, |place| {
             let (radius, up) = air.way_at(place);
             air.depth(&air.ray(radius, up, 0.0, 0.0))
         });
-        air.many = Some(air.many_table(|radius, sun_height| air.many_scatters(radius, sun_height)));
+        if atmosphere.new_multiscatter {
+            air.many = Some(air.many_table(|radius, sun_height| air.many_scatters(radius, sun_height)));
+        } else {
+            let (many, sent) = air.add_orders();
+            (air.many, air.sent) = (Some(many), Some(sent));
+        }
         Ok(air)
     }
 
@@ -239,15 +261,18 @@ impl Air {
                 // More directions near the zenith: their number has the cosine in it.
                 let up = (1.0 - (index as f64 + 0.5) / DIRECTIONS as f64).sqrt();
                 let ray = self.ray(radius, up, sun_height, up * sun_height + side_of(up) * side * turn(index).cos());
-                let sums = self.sums(&ray, self.ramp(ray.length), self.many.as_ref());
-                (sums.rayleigh + sums.night) * rayleigh_phase(ray.to_sun) + sums.mie * mie_phase(self.mie_g, ray.to_sun) + sums.many
+                // The older rule has no ramp, and knows from where the light comes that is scattered many times.
+                let (ramp, many) = if self.sent.is_some() { (1.0, None) } else { (self.ramp(ray.length), self.many.as_ref()) };
+                let sums = self.sums(&ray, ramp, many);
+                let many = self.sent.as_ref().map_or(sums.many, |sent| self.arriving(sent, &ray));
+                (sums.rayleigh + sums.night) * rayleigh_phase(ray.to_sun) + sums.mie * mie_phase(self.mie_g, ray.to_sun) + many
             })
             .sum();
         let [day, night] = self.sky_boost;
         light * (PI / DIRECTIONS as f64) * self.tint * (day + (night - day) * (-sun_height).clamp(0.0, 1.0))
     }
 
-    /// `many` of the rule, at a point of the air.
+    /// `many` of the newer rule, at a point of the air.
     fn many_scatters(&self, radius: f64, sun_height: f64) -> DVec3 {
         let side = side_of(sun_height);
         let (mut first, mut part) = (DVec3::ZERO, DVec3::ZERO);
@@ -312,7 +337,21 @@ impl Air {
     }
 
     fn sums(&self, ray: &Ray, ramp: f64, many: Option<&Table>) -> Sums {
-        let mut sums = Sums { through: DVec3::ONE, ..Sums::default() };
+        let mut sums = Sums::default();
+        sums.through = self.walk(ray, |Step { radius, sun_height, rayleigh, mie, .. }| {
+            let sun = self.sun_light(radius, sun_height);
+            sums.rayleigh += rayleigh * sun;
+            sums.mie += mie * ramp * sun;
+            sums.night += rayleigh * self.night * self.sun_through(radius, -sun_height);
+            sums.many += (rayleigh + mie * ramp) * self.many_at(many, radius, sun_height);
+            sums.part += rayleigh + mie;
+        });
+        sums
+    }
+
+    /// The steps along a ray. Gives back what the air lets through on the whole way.
+    fn walk(&self, ray: &Ray, mut visit: impl FnMut(Step)) -> DVec3 {
+        let mut through = DVec3::ONE;
         for (at, length) in ray.steps() {
             let radius = ray.radius_at(at);
             let sun_height = ray.sun_height_at(at, radius);
@@ -320,17 +359,11 @@ impl Air {
             let extinction = self.extinction(density);
             // The light of a step with a constant density.
             let loss = -(-extinction * length).map(f64::exp_m1);
-            let weight = sums.through * loss.map_with(extinction, |loss, extinction| if extinction > 0.0 { loss / extinction } else { length });
-            let (rayleigh, mie) = (self.rayleigh.scatter * density.x * weight, self.mie.scatter * density.y * weight);
-            let sun = self.sun_light(radius, sun_height);
-            sums.rayleigh += rayleigh * sun;
-            sums.mie += mie * ramp * sun;
-            sums.night += rayleigh * self.night * self.sun_through(radius, -sun_height);
-            sums.many += (rayleigh + mie * ramp) * self.many_at(many, radius, sun_height);
-            sums.part += rayleigh + mie;
-            sums.through *= 1.0 - loss;
+            let weight = through * loss.map_with(extinction, |loss, extinction| if extinction > 0.0 { loss / extinction } else { length });
+            visit(Step { at, radius, sun_height, rayleigh: self.rayleigh.scatter * density.x * weight, mie: self.mie.scatter * density.y * weight });
+            through *= 1.0 - loss;
         }
-        sums
+        through
     }
 
     /// The table of `many` for the light that the air sends to a viewer.
