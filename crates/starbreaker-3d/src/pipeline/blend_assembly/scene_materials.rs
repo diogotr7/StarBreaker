@@ -44,7 +44,7 @@ use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::{scene_library_blend_path, LinkedMeshInstance};
 use crate::error::Error;
-use crate::shader_graph::missing_data;
+use crate::shader_graph::{missing_data, takes_cover_with};
 
 /// The schema of `starbreaker_material_identity`.
 const IDENTITY_SCHEMA: &str = "runtime_material_v15";
@@ -591,6 +591,7 @@ impl SceneMaterials {
             (Some(template), None) => {
                 let mut translation = Translation::read(package, record, palette_record, key.ui.picture.as_deref())?;
                 translation.face = sidecar.material.as_deref().and_then(|material| package.face.as_ref()?.of_material(material, key.source_id));
+                translation.shrinks_textures = package.files.object_air.is_some() && takes_cover(record);
                 let variant = translation.variant;
                 let (graph, refused) = ReadFiles::graph(graphs, package, variant).as_ref().map_err(String::clone)?;
                 if let Some(reason) = refused {
@@ -617,6 +618,11 @@ impl SceneMaterials {
             let files = record.get("shader_graph").and_then(|graph| graph.get("textures")).and_then(Value::as_object);
             let file = |input: &str| Some(package.files.bytes(text(files?, input)?)?.into_owned());
             self.library.add_mips(ptrs, graph, &translation.textures, file)?;
+            if translation.shrinks_textures {
+                for reason in self.library.add_smaller_textures(ptrs, graph, &translation.inputs(None), file) {
+                    log::warn!("[blend] {name} has its full size at any distance: {reason}");
+                }
+            }
         }
         let scope = self.scope(package, palette);
         let mut identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
@@ -673,6 +679,13 @@ impl SceneMaterials {
         let about = About { record, sidecar: &card.sidecar.path, palette: None, scope: &scope, identity };
         Ok(SceneMaterial::translated(ptrs, tree, &translation, &card.graph, card.template, about))
     }
+}
+
+/// The material can have a cover, such as snow, that lies on it by the slope of its bumps ([`takes_cover_with`]).
+fn takes_cover(record: &Map<String, Value>) -> bool {
+    let tokens = record.get("decoded_feature_flags").and_then(|flags| flags.get("tokens")).and_then(Value::as_array);
+    let flags: String = tokens.into_iter().flatten().filter_map(Value::as_str).map(|token| format!("%{token}")).collect();
+    text(record, "shader_family").is_some_and(|family| takes_cover_with(family, &flags))
 }
 
 /// The record has a graph, and each texture that the palette gives it.

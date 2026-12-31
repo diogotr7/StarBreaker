@@ -28,8 +28,13 @@ pub(crate) fn binding_tables() -> &'static [Table] {
 
 /// Whether a second material can cover `sub` ([`SubMaterial::cover`], the rule `cover` of the table of its family).
 pub(crate) fn takes_cover(sub: &SubMaterial) -> bool {
-    let mut rules = binding_tables().iter().filter(|table| table.family.eq_ignore_ascii_case(&sub.shader)).filter_map(|table| table.cover.as_ref());
-    rules.any(|rule| rule.applies(&sub.string_gen_mask))
+    takes_cover_with(&sub.shader, &sub.string_gen_mask)
+}
+
+/// [`takes_cover`] for a material of this shader family with these flags (`%NAME%NAME`).
+pub(crate) fn takes_cover_with(family: &str, string_gen_mask: &str) -> bool {
+    let mut rules = binding_tables().iter().filter(|table| table.family.eq_ignore_ascii_case(family)).filter_map(|table| table.cover.as_ref());
+    rules.any(|rule| rule.applies(string_gen_mask))
 }
 
 /// The opacity that the pass of `sub` blends with ([`Table::pass`]): the

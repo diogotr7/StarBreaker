@@ -42,7 +42,7 @@ fn a_read_at_a_level_uses_the_mip_group_of_its_image() {
 
     let Value::Object(values) = json!({"Bias": 1.0}) else { unreachable!() };
     let tree = library.material_tree(&mut ptrs, &graph, MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
+        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
     });
     let mip_groups = library.groups().filter(|group| group.name().starts_with("SB Mip ")).count();
     assert_eq!((mip_groups, library.images().count()), (4, 4 * 4), "four textures, each with its file and three levels");

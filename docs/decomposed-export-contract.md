@@ -2697,6 +2697,13 @@ parameter `PackedVertexData`. A graph that reads them for another material is
 refused. A mesh asset of an earlier export to the same root that lacks them is
 written again. The colour itself stays in `Color`.
 
+### UV density
+
+A mesh with a first UV set and a submesh whose submaterial takes a cover (`cover` in the table of its shader family) has the point attribute
+`starbreaker_uv_density` (`FLOAT`): the area of the first UV set on one square metre of the submesh, in the mesh's own units. It is
+0 where a submesh has no area. A material works out from it which size of its textures the camera needs
+([Smaller textures far away](#smaller-textures-far-away)). A reused mesh asset without it is written again.
+
 ### UV metric (shader-graph contract version 12)
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the
@@ -3940,6 +3947,29 @@ moves, turns its lens or has an animation. The points have no distance in them. 
 | `starbreaker_radius` | The radius of the sphere, for size 1. 0: no sphere. |
 
 A package from before has no table and no switch, and opens as before.
+
+#### Smaller textures far away
+
+The game reads smaller sizes of a texture far from the camera. Blender reads the full image at any distance. Snow, sand and soil lie on a rock by
+the slope of its small bumps, so each far pixel was a mix of snow and rock: grey, where the rock of the game is white (WOR-4925).
+
+- **Which materials.** Each material of the package with the models that takes a cover (`cover` in the table of its shader family), with or without one.
+  All others, and all materials of other packages, read the full image.
+- **Which textures.** Each one that the first UV set moves over an area. Its node is the group `SB Mip <image>` with an image node for each size, not an Image
+  Texture node. The smaller sizes are packed PNG files in the `scene.blend` of the models (`starbreaker-nodes/src/mip_chain.rs`). A
+  texture whose file cannot be read this way stays full, and the export says so.
+- **Rule** (`starbreaker-nodes/src/far_texture.rs`). `level = log2(size × pixel × √density × repeats)`, not below 0: one texel is as large as one pixel.
+  `size` is the width of the exported image, `pixel` the length of one pixel of the picture on the surface in the metres of the model, `density` the
+  [UV density](#uv-density) and `repeats` how often the material repeats the texture. The game's graphics card does this: the shader reads with no
+  bias and with 16 times anisotropic filtering, which takes the short side of the pixel. The game loads one size more than that (WOR-4923), so
+  what it loads does not limit the picture.
+- **Repeats** come from the graph and the values of the material. Where the graph multiplies them by a value of the object, as the layers of a rock by
+  its `size`, the level follows that value of each object. A texture whose repeats change with the object in another way stays full, and the export says so.
+- The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
+  the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
+- **Distance.** That of each point. The game takes one distance for the object.
+- An image that the export made smaller (`_TEX2`) starts with that size.
+- A scene with no camera, and a panorama, read the full images.
 
 ### Sun, world and camera
 

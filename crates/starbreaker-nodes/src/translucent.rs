@@ -114,7 +114,7 @@ mod tests {
         let graph = parse_graph(&graph.to_string()).unwrap();
         assert_eq!(crate::refusal(&graph), None);
         Library::default().material_tree(&mut PtrAlloc::new(0x1000), &graph, MaterialInputs {
-            values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, cull_back: false,
+            values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false,
             decal: None, palette: None, slots: &FxHashMap::default(), face: None,
         })
     }

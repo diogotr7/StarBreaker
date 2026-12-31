@@ -25,7 +25,7 @@ fn the_unpacked_colour_is_read_from_the_two_attributes_of_the_mesh() {
     assert_eq!(starbreaker_nodes::refusal(&graph), None);
     let mut library = Library::default();
     library.material_tree(&mut PtrAlloc::new(0x1000), &graph, MaterialInputs {
-        values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, cull_back: false,
+        values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false,
         decal: None, palette: None, slots: &FxHashMap::default(), face: None,
     });
     let group = library.groups().find(|group| group.name().starts_with("SB Test")).unwrap();

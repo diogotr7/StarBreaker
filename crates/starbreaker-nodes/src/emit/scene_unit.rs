@@ -32,7 +32,7 @@ fn read(input: serde_json::Value, meters_per_unit: f64) -> [f64; 3] {
     assert_eq!(crate::refusal(&graph), None);
     let mut library = Library::with_meters_per_unit(meters_per_unit);
     let tree = library.material_tree(&mut PtrAlloc::new(0x1000), &graph, MaterialInputs {
-        values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, cull_back: false,
+        values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false,
         decal: None, palette: None, slots: &FxHashMap::default(), face: None,
     });
     let reader = Reader {

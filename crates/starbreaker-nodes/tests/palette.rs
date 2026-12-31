@@ -42,7 +42,7 @@ fn material(library: &mut Library, graph: &ShaderGraph, palette: Option<Palette>
     let Value::Object(values) = json!({"Tint": [0.25, 0.5, 1.0], "Tiling": 4.0}) else { unreachable!() };
     let textures: FxHashMap<_, _> = TEXTURES.into_iter().map(|name| (name, Some(format!("//{name}.png")))).collect();
     let slots = FxHashMap::default();
-    let inputs = MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, cull_back: false, decal: None, palette, slots: &slots, face: None };
+    let inputs = MaterialInputs { values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette, slots: &slots, face: None };
     match inputs.missing(graph) {
         Some(reason) => Err(reason),
         None => Ok(library.material_tree(&mut PtrAlloc::new(0x1000), graph, inputs)),

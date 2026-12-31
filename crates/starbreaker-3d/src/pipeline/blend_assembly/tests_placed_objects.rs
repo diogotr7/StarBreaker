@@ -151,6 +151,27 @@ fn the_models_of_a_planet_are_behind_its_air() {
     assert_eq!(sampling(&hazy), 2);
 }
 
+/// Only a material that takes a cover, and only on a planet: a ship keeps its files (WOR-4925).
+#[test]
+fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
+    let mut rock = record("rock", 1);
+    rock["shader_family"] = "Organic".into();
+    rock["decoded_feature_flags"]["tokens"] = serde_json::json!(["PLANET_DRIVEN_SHADING"]);
+    let mut files = package_files(GRAPH, vec![rock, record("bark", 2)]);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    files.iter_mut().filter(|file| file.relative_path.ends_with(".png")).for_each(|file| file.bytes = png.get_ref().clone());
+    let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1000.0 };
+    let groups = |air: Option<&ObjectAir>, name: &str, id: u32| {
+        let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot(name, id)])]);
+        let file = BlendFile::parse(&bytes).unwrap();
+        file.ids(b"NT").filter(|group| ["SB Mip ", "SB Texture Level"].iter().any(|start| group.id_name().starts_with(start))).count()
+    };
+    assert_eq!([groups(Some(&air), "rock", 1), groups(Some(&air), "bark", 2), groups(None, "rock", 1)], [4, 0, 0]);
+}
+
 /// The game lights a blade of grass by its normal alone. The haze changes a setting of Cycles too, and keeps this one (WOR-4917).
 #[test]
 fn grass_is_not_dimmed_by_the_angle_of_its_face() {
