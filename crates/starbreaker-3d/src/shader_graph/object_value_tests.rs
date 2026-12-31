@@ -1,4 +1,5 @@
-//! LIVE proof of the values of the object and of the cover (WOR-4771): the
+//! LIVE proof of the values of the object and of the cover (WOR-4771), and of
+//! the number that picks the tint of a plant (WOR-4780): the
 //! compiled shader of the game and the graph of the material give the same
 //! surface for the same fixed values.
 //!
@@ -37,6 +38,13 @@ const SUBJECTS: [(&str, &str, bool); 4] = [
     ("objects/planets/flora/bush/sunset_berry_01/sunset_berry_01_green.mtl", "bark", true),
     ("objects/planets/geology/scree/angular_01/bld_a/angular_01_default_bld_a.mtl", "1001", true),
 ];
+/// Plants whose tint is a column of a texture (`%LUT_TINTING`): with one row
+/// of it, and with two rows that a mask selects.
+const TINTED: [(&str, &str); 2] = [
+    ("objects/planets/flora/moss/moss_tiny_01/moss_tiny_01_green.mtl", "moss"),
+    ("objects/planets/flora/grass/cotton_grass_01/cotton_grass_01.mtl", "cotton"),
+];
+const NUMBER: &str = "object_number";
 const COVERS: &str = "Data\\Materials\\planets\\layers\\surfacegroups\\";
 const TRIALS: u64 = 48;
 
@@ -105,6 +113,10 @@ impl Pixel<'_> {
 impl Inputs for Pixel<'_> {
     fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
         if let Some(live) = self.live.get(name) {
+            // The byte with the number is also the wear.
+            if let Some(number) = self.object.get(NUMBER).filter(|_| live.live.name == "Instance Wear") {
+                return (number[0] * (1.0 / 255.0)).to_bits();
+            }
             return live.value.unwrap_or_else(|| panic!("the material has no value for {name}")).to_bits();
         }
         if let Some((attribute, component)) = starbreaker_shadergraph::bind::parse_mesh_leaf(name) {
@@ -112,6 +124,10 @@ impl Inputs for Pixel<'_> {
         }
         if let Some([a, b]) = self.binding.product(name) {
             return (f32::from_bits(self.leaf(kind, &a)) * f32::from_bits(self.leaf(kind, &b))).to_bits();
+        }
+        // The shader reads the whole word of the instance, the graph its number.
+        if let (Kind::I, Some(MeshSource::Object(value))) = (kind, self.mesh.get(&format!("{name}[0:8]"))) {
+            return self.object[value.name.as_str()][0] as u32;
         }
         match self.mesh.get(name) {
             Some(MeshSource::Attribute { attribute, component }) => return self.attribute(*attribute, *component).to_bits(),
@@ -180,15 +196,54 @@ fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel
     colours
 }
 
-fn the_graph_has_the_colour_of_the_shader_body() {
+/// The albedo of the material `sub` on an object with the values `object`,
+/// after the comparison of the shader and the graph.
+fn colours(graphs: &mut ShaderGraphs, p4k: &MappedP4k, sub: &SubMaterial, object: &Values, what: &str) -> Vec<[f32; 3]> {
+    graphs.material_graph(p4k, sub).unwrap_or_else(|why| panic!("{what}: {why}"));
+    let table = graphs.shared.table(&sub.shader).unwrap();
+    let prepared = graphs.prepare(table, sub).unwrap();
+    let (sizes, averages) = (graphs.material_texture_sizes(p4k, sub), graphs.layer_texture_averages(p4k, sub));
+    let source = graphs.shared.opened().unwrap();
+    let (variant, mesh) = graphs
+        .shared
+        .specialized(source, table, sub, &prepared, false, BTreeMap::new(), sizes.clone(), averages.clone())
+        .unwrap();
+    let mut values = graphs.shared.values(source, table, sub, false);
+    (values.mesh, values.texture_sizes, values.texture_averages) = (mesh, sizes, averages);
+    let rule = &graphs.shared.tables[table];
+    let cover_images = rule.cover.iter().flat_map(|cover| cover.textures.keys().cloned()).collect();
+    let binding = TableBinding::new(rule, &values);
+    let module = Module::parse(&prepared.selected.colour.spirv).unwrap();
+    let pixel = |seed| Pixel { seed, binding: &binding, mesh: &values.mesh, object, cover_images: &cover_images, live: &variant.live };
+    compared(&module, &variant, pixel, what)
+}
+
+fn game() -> Option<MappedP4k> {
     let path = std::env::var_os("STARBREAKER_TEST_P4K")
         .map(std::path::PathBuf::from)
         .or_else(|| starbreaker_common::discover::find_p4k().ok().map(|p| p.path));
     let Some(path) = path else {
         eprintln!("skipping: no Data.p4k installed");
-        return;
+        return None;
     };
-    let p4k = MappedP4k::open(path).unwrap();
+    Some(MappedP4k::open(path).unwrap())
+}
+
+fn a_number_picks_the_tint_body() {
+    let Some(p4k) = game() else { return };
+    let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
+    for (path, name) in TINTED {
+        let file = load_material_file(&p4k, path).unwrap();
+        let sub = file.materials.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{path} has no {name}"));
+        let [_, first, some, last] = [0.0, 1.0, 37.0, 255.0].map(|number| {
+            colours(&mut graphs, &p4k, sub, &Values::from([(NUMBER, [number, 0.0, 0.0])]), &format!("{path} {name}, number {number}"))
+        });
+        assert!(first != some && some != last && last != first, "{path} {name}: the number changes the colour");
+    }
+}
+
+fn the_graph_has_the_colour_of_the_shader_body() {
+    let Some(p4k) = game() else { return };
     let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
     let cover = p4k.entries().iter().map(|e| &e.name).find(|n| n.starts_with(COVERS) && n.ends_with(".mtl")).expect("a cover material");
     let cover = load_material_file(&p4k, cover).unwrap().materials.into_iter().next().unwrap();
@@ -197,23 +252,7 @@ fn the_graph_has_the_colour_of_the_shader_body() {
         let bare = file.materials.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{path} has no {name}"));
         let covered = SubMaterial { cover: Some(Arc::new(cover.clone())), ..bare.clone() };
         let mut run = |sub: &SubMaterial, object: Values| {
-            graphs.material_graph(&p4k, sub).unwrap_or_else(|why| panic!("{path} {name}: {why}"));
-            let table = graphs.shared.table(&sub.shader).unwrap();
-            let prepared = graphs.prepare(table, sub).unwrap();
-            let (sizes, averages) = (graphs.material_texture_sizes(&p4k, sub), graphs.layer_texture_averages(&p4k, sub));
-            let source = graphs.shared.opened().unwrap();
-            let (variant, mesh) = graphs
-                .shared
-                .specialized(source, table, sub, &prepared, false, BTreeMap::new(), sizes.clone(), averages.clone())
-                .unwrap();
-            let mut values = graphs.shared.values(source, table, sub, false);
-            (values.mesh, values.texture_sizes, values.texture_averages) = (mesh, sizes, averages);
-            let rule = &graphs.shared.tables[table];
-            let cover_images = rule.cover.iter().flat_map(|cover| cover.textures.keys().cloned()).collect();
-            let binding = TableBinding::new(rule, &values);
-            let module = Module::parse(&prepared.selected.colour.spirv).unwrap();
-            let pixel = |seed| Pixel { seed, binding: &binding, mesh: &values.mesh, object: &object, cover_images: &cover_images, live: &variant.live };
-            compared(&module, &variant, pixel, &format!("{path} {name}, cover: {}", sub.cover.is_some()))
+            colours(&mut graphs, &p4k, sub, &object, &format!("{path} {name}, cover: {}", sub.cover.is_some()))
         };
         let plain = run(bare, place(1.0));
         let snow = run(&covered, place(1.0));
@@ -225,11 +264,20 @@ fn the_graph_has_the_colour_of_the_shader_body() {
     }
 }
 
-#[test]
-fn the_graph_has_the_colour_of_the_shader_for_fixed_values_of_the_object() {
-    // The passes recurse one time for each nested construct of the shader.
-    let body = std::thread::Builder::new().stack_size(TRANSLATOR_STACK).spawn(the_graph_has_the_colour_of_the_shader_body).unwrap();
+/// The passes recurse one time for each nested construct of the shader.
+fn with_a_large_stack(body: fn()) {
+    let body = std::thread::Builder::new().stack_size(TRANSLATOR_STACK).spawn(body).unwrap();
     if let Err(panic) = body.join() {
         std::panic::resume_unwind(panic);
     }
+}
+
+#[test]
+fn the_graph_has_the_colour_of_the_shader_for_fixed_values_of_the_object() {
+    with_a_large_stack(the_graph_has_the_colour_of_the_shader_body);
+}
+
+#[test]
+fn the_graph_has_the_tint_of_the_shader_for_the_number_of_a_plant() {
+    with_a_large_stack(a_number_picks_the_tint_body);
 }

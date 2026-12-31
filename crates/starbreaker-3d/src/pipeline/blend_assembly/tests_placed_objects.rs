@@ -28,7 +28,7 @@ fn model(geometry: &str) -> ObjectModel {
 }
 
 fn object(kind: ObjectKind, model: u32, x: f64) -> PlacedObject {
-    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE }
+    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE, number: 7 }
 }
 
 const CLIMATE: [u16; 2] = [1000, 2000];
@@ -100,7 +100,7 @@ fn a_list_that_does_not_fit_the_models_is_an_error() {
 #[test]
 fn a_point_has_what_its_material_takes_from_the_ground() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()], vec!["stone".into()]] };
-    let bare = PlacedObject { climate: [3, 4], ..object(ObjectKind::Rock, 1, 0.0) };
+    let bare = PlacedObject { climate: [3, 4], number: 255, ..object(ObjectKind::Rock, 1, 0.0) };
     let mut placed = PlacedObjects {
         models: vec![model("stone.cgf"); 2], objects: vec![object(ObjectKind::Rock, 0, 0.0), bare],
         soils: [(CLIMATE, SNOW), ([3, 4], SoilLook { ground: [1.0; 4], cover: None, ..SNOW })].into(),
@@ -135,6 +135,7 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
     for (name, value) in [("smoothness", 0.2), ("slope_limit", 0.9), ("falloff", 0.05), ("faces_up", 1.0)] {
         near(&format!("starbreaker_cover_{name}"), &[value, 0.0]);
     }
+    near("starbreaker_object_number", &[7.0, 255.0]);
 
     placed.soils.remove(&[3, 4]);
     assert!(write(&placed).unwrap_err().to_string().contains("[3, 4]"));
@@ -167,6 +168,7 @@ fn spiral(count: u32, distance: f64) -> Vec<PlacedObject> {
             rotation: Quat::from_euler(EulerRot::ZYX, index as f32 * 0.7, 0.1 * (index as f32 * 0.3).sin(), 0.1 * (index as f32 * 0.9).cos()),
             size: 0.75 + 0.5 * (index % 101) as f32 / 100.0,
             climate: CLIMATE,
+            number: (index % 255 + 1) as u8,
         }
     }).collect()
 }

@@ -17,7 +17,7 @@ use glam::{DMat3, DQuat, DVec3};
 
 use super::areas::{AreaKind, KeepOut};
 use super::cells::{FACES, on_face, span};
-use super::chance::{Rolls, cover_seed, percent, table};
+use super::chance::{Rolls, cover_seed, own_number, percent, table};
 use super::presets::Group;
 use super::spawn::{size_between, upright};
 use super::{ObjectRules, TABLE_SIDE};
@@ -246,6 +246,7 @@ impl ObjectRules {
                     rotation: DQuat::from_mat3(&turn).normalize().as_quat(),
                     size: size_between(source.smallest, source.largest, table(roll)),
                     climate: stand.climate,
+                    number: own_number(roll),
                 });
             }
         }
@@ -400,6 +401,7 @@ mod tests {
             let side = DVec3::X * away(0) - DVec3::Y * away(3);
             assert_near(object.position, (DVec3::Z * RADIUS + side).normalize() * (RADIUS + 9.0) - DVec3::Z * 0.5);
             assert!((object.size - (1.0 + 2.0 * table(roll))).abs() < 1e-6);
+            assert_eq!(object.number, own_number(roll));
         }
     }
 

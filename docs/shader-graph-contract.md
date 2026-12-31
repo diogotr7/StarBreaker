@@ -193,9 +193,10 @@ model), or a custom property of an object. A `vector` is a vector attribute, a
 the name. An attribute that is not there gives 0 for `Alpha`, and the nodes
 then use the default.
 
-The names now. All but `ground_color_srgb` are from the table of `Organic` (flag
-`PLANET_DRIVEN_SHADING`). `Illum` with the flag `TERRAIN_BLENDING` has
-`ground_color_srgb` and `ground_gloss`. The colours are linear, but not
+The names now. All but `ground_color_srgb` and `object_number` are from the table
+of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
+`TERRAIN_BLENDING` has `ground_color_srgb` and `ground_gloss`, and with the flag
+`LUT_TINTING` it has `object_number`. The colours are linear, but not
 `ground_color_srgb`.
 
 | `name` | Type | Default | Value |
@@ -210,6 +211,7 @@ The names now. All but `ground_color_srgb` are from the table of `Organic` (flag
 | `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
 | `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
 | `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
+| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. |
 
 The table has where each default comes from (`why`). The `cover_*` values are in
 a graph only if the caller names a cover material (`SubMaterial::cover`): see
@@ -1365,9 +1367,13 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   texture (`Data/Textures/planets/flora/gradient_objects.dds`, 256 by 256,
   sRGB, so each index from 0 to 255 is inside). The column
   `indexLUT` is `max(word & 0xff, 1)` of the instance word
-  `wearFrostDamageInterference`: an integer, so a constant of the graph.
-  The export has no instance, so the word is 0 and the column is 1, the
-  first colour variation. The game picks the column for each instance. The
+  `wearFrostDamageInterference`. For the plants of a planet the game puts the
+  number of the object there (`matInfo.w` of the massive instance): it is
+  `max(1, seed & 255)`, where `seed` is the one that turns and sizes the object
+  (WOR-4780). So the byte is the value `object_number` of the object (rule
+  `field` in `object_values`), also in integer logic. An object without
+  the number has 0 and gets the column 1, the first colour variation. The same
+  byte as a float is the wear: that stays the input `Instance Wear`. The
   row is `GradientIndex`, or `TransmittanceGradientIndex` where the SSS mask
   is above 0.5. The hand-made shader has no LUT tint.
 - **Texel fetch.** A texel fetch at level 0 of an image of known size (an
