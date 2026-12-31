@@ -7,7 +7,7 @@ use super::areas::AreaKind;
 use super::presets::{Brush, Cover, Group, Preset};
 use super::surface::tests::surfaces;
 use super::*;
-use crate::planet::ObjectModel;
+use crate::planet::{ObjectModel, Season};
 use crate::planet::ground::tests::plain_ground;
 
 pub(super) const RADIUS: f64 = 1e6;
@@ -144,6 +144,7 @@ fn each_model_of_a_group_has_a_number_of_its_own() {
     let mut three = Group { brushes: vec![brush(|_| {}), brush(|_| {}), brush(|source| source["nNumInstances"] = json!(2))], ..group(100.0) };
     let numbers = |stand: Stand, group: &Group| spawned(stand, group, 0.0).iter().map(|object| object.number).collect::<Vec<_>>();
     assert_eq!(numbers(STAND, &three), [11, 12, 13, 14]);
+    assert!(spawned(STAND, &three, 0.0).iter().all(|object| object.season == Season::SINGLE));
     assert_eq!(numbers(Stand { seed: 0x5fe, ..STAND }, &three), [255, 1, 1, 2]);
     three.brushes[1].mask = [101, 255];
     assert_eq!(numbers(STAND, &three), [11, 13, 14]);

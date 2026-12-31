@@ -3843,7 +3843,9 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
   the object (WOR-4758). The game takes them from the climate at the point that spawned the object, so all objects of a point
   have the same. A place with no cover has 0 for the values of the cover, and its material does not read them.
   `starbreaker_object_number` is the number of the object itself, 1 to 255, as the game makes it (WOR-4780): a plant takes its
-  tint by it, so two plants of a model can have different colours.
+  tint by it, so two plants of a model can have different colours. `starbreaker_season_offset` (127 / 255) and
+  `starbreaker_health` (1 for the ground cover, 0 for all other objects) move the season of a plant and mix in the colours of a
+  dying one, as the game writes them on microTech (WOR-4833).
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
 - What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
   one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is

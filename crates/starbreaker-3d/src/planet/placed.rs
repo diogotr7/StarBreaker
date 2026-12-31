@@ -39,6 +39,26 @@ pub struct ObjectModel {
     pub cover: Option<String>,
 }
 
+/// What a plant shows of the season, as its shader reads it. A material that does not change with the season reads neither.
+///
+/// The game writes the two as bytes, the same for all objects that it places in one way: read from the program (5.0.205.33738),
+/// and all 97,676 objects of the frames on microTech have one of these two (WOR-4807). Neither is ahead of the season: the
+/// offset is 0.5, cut to a byte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Season {
+    /// How far a plant is ahead of the season at its place, of the range that its material has for it: 0.5 is not at all.
+    pub offset: f32,
+    /// 1: the colours of a healthy plant. 0: those of a dying one.
+    pub health: f32,
+}
+
+impl Season {
+    /// An object of the ground cover.
+    pub const GROUND_COVER: Self = Self { offset: 127.0 / 255.0, health: 1.0 };
+    /// A tree, a rock or a large plant.
+    pub const SINGLE: Self = Self { offset: 127.0 / 255.0, health: 0.0 };
+}
+
 /// One object at its place.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlacedObject {
@@ -55,6 +75,8 @@ pub struct PlacedObject {
     pub climate: [u16; 2],
     /// Its own number, 1 to 255. A material with several colours takes one by it, so two objects of a model can differ.
     pub number: u8,
+    /// From the rule that placed it, not from its model: the game places some models by both.
+    pub season: Season,
 }
 
 /// What the material of an object takes from the ground at its point. The colours are linear.

@@ -38,6 +38,9 @@
 //!   (`transform_quatts_pos` in the shader include `QuatCommon`: rotate by
 //!   `quatWorld`, scale by `posWorld.w`, add `posWorld.xyz`): the `w` of
 //!   `quatWorld`, `quatWorldPrev` and `posWorld` is 1 ([`INSTANCE_ONES`]).
+//!   The rotation of its zone comes after that (`ReferenceRotationToCR` in
+//!   `FXConstantDefs`), and is the identity too: the include `vertexLib` makes
+//!   the tangent frame from the matrix of the two (WOR-4833).
 //! - A uniform whose name ends in `Scale` is 1, and all other uniforms and
 //!   built-in inputs are 0. So the position passes through, and the probe is
 //!   one instance in its first state.
@@ -118,6 +121,10 @@
 //! `%OCEAN_SWAY` and `%FLOAT_OCEAN_SURFACE` move a vertex by the displacement
 //! in `WaterBuffer`, which is 0 for a point with no water region
 //! (`GetWaterBufferDisplacementFromZonePos` of the include WaterBuffer).
+//!
+//! A value that the shader makes only from uniforms and from a word that each
+//! object has for itself is no constant: a re-probe that names those bits
+//! keeps the calculation ([`Component::OfObject`], vertex_object.rs, WOR-4833).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,6 +134,9 @@ pub use affine::OBJECT_SIZE;
 #[path = "vertex_facing.rs"]
 mod facing;
 pub use facing::FacingExpr;
+#[path = "vertex_object.rs"]
+mod object;
+pub use object::{ObjectBits, ObjectExpr};
 
 use rspirv::spirv::{BuiltIn, StorageClass};
 
@@ -186,6 +196,10 @@ pub enum Component {
     /// surface seen from the side (WOR-4065). Only a re-probe gives one that
     /// reads a uniform: it needs the material's values.
     Facing(FacingExpr),
+    /// A calculation with a word that each object has for itself, and with no
+    /// mesh value (vertex_object.rs): the season of a plant. Only a re-probe
+    /// that names the bits of such words gives it ([`Probed::layout_of_object`]).
+    OfObject(ObjectExpr),
     /// A value that the vertex shader reads from these textures (variable
     /// names, sorted) for each vertex, in the last probe
     /// ([`Probed::with_vertex_textures`]): HardSurface `%TERRAIN_BLENDING`,
@@ -468,9 +482,11 @@ fn stream_of<'a>(streams: &'a [(String, Stream)], leaf: &str) -> Option<(&'a str
 }
 
 /// The members of a massive instance (`SMassiveInstanceData` in the shader
-/// include `FXConstantDefs`) that are 1 for an instance that is not moved:
-/// the `w` of the rotation quaternions, and the scale in `posWorld.w`.
-const INSTANCE_ONES: [&str; 3] = ["].quatWorld.w", "].quatWorldPrev.w", "].posWorld.w"];
+/// include `FXConstantDefs`) and of its zone (`ReferencePosition` there) that
+/// are 1 for an instance that is not moved: the `w` of the rotation
+/// quaternions, and the scale in `posWorld.w`.
+const INSTANCE_ONES: [&str; 5] =
+    ["].quatWorld.w", "].quatWorldPrev.w", "].posWorld.w", "].vZoneRotation.w", "].vPrevZoneRotation.w"];
 
 /// The bone dual quaternions of rigid skinning (`float2x4
 /// g_RigidSkinQuat_Cur[MAX_BONES]` in the shader include `FXConstantDefs`,
@@ -738,6 +754,23 @@ impl Probed {
     /// time.
     pub fn layout_with_cells(&self, uniform: UniformValue, cell: &dyn Fn(&str) -> bool) -> VertexLayout {
         layout(&self.graph, &self.outputs, &self.locations, &self.streams, uniform, cell, &self.textured)
+    }
+
+    /// [`Probed::layout_with_cells`], where a value that changes with the bits
+    /// `bits` of a leaf, and reads nothing of the mesh, stays a calculation
+    /// ([`Component::OfObject`]).
+    pub fn layout_of_object(&self, uniform: UniformValue, cell: &dyn Fn(&str) -> bool, bits: ObjectBits) -> VertexLayout {
+        let mut layout = self.layout_with_cells(uniform, cell);
+        for (name, scalars) in &self.outputs {
+            let Some(location) = self.locations.get(name) else { continue };
+            for (i, &root) in scalars.iter().enumerate() {
+                if let Some(expr) = object::of_object(&self.graph, root, &self.streams, bits) {
+                    layout.outputs.get_mut(location).expect("a located output")[i] = Component::OfObject(expr);
+                    layout.assumed.get_mut(location).expect("a located output")[i] = Vec::new();
+                }
+            }
+        }
+        layout
     }
 }
 
@@ -1132,8 +1165,9 @@ pub const NO_VERTEX_SHADER: &str = "no vertex shader of a static mesh links to t
 /// the majority does not decide (WOR-640 review). Two products of uniforms
 /// are equal only if they have the same factor and leaves. The result is that
 /// of the layout that the most vertex shaders have. A function of the view
-/// angle ([`Component::Facing`]) is a derived value here, and stays a
-/// function only if all vertex shaders have the same one.
+/// angle ([`Component::Facing`]) or a calculation of the object
+/// ([`Component::OfObject`]) is a derived value here, and stays what it is
+/// only if all vertex shaders have the same one.
 pub fn bind(
     pixel: &Module,
     layouts: &[&VertexLayout],
@@ -1160,7 +1194,7 @@ pub fn bind(
     // only with itself.
     let derived = |c: &Component| match c {
         Component::Derived(from) => Some(instance_value(from, vertex_instance)),
-        Component::Facing(_) => Some(None),
+        Component::Facing(_) | Component::OfObject(_) => Some(None),
         _ => None,
     };
     let same = |a: &Component, b: &Component| match (derived(a), derived(b)) {
@@ -1189,8 +1223,15 @@ pub fn bind(
         }
     }
     let agreed = |i: usize, component: &Component| {
-        let Component::Facing(expr) = component else { return component.clone() };
-        let other = groups.iter().map(|(g, _)| g[i]).find(|c| !matches!(c, Component::Facing(e) if e.agrees(expr)));
+        let agrees = |other: &Component| match (component, other) {
+            (Component::Facing(a), Component::Facing(b)) => b.agrees(a),
+            (Component::OfObject(a), Component::OfObject(b)) => b.agrees(a),
+            _ => false,
+        };
+        if !matches!(component, Component::Facing(_) | Component::OfObject(_)) {
+            return component.clone();
+        }
+        let other = groups.iter().map(|(g, _)| g[i]).find(|c| !agrees(c));
         match other {
             None => component.clone(),
             Some(Component::Derived(from)) => Component::Derived(from.clone()),

@@ -481,6 +481,30 @@ fn a_massive_instance_that_is_not_moved_passes_the_position_through() {
     assert_eq!(layout.outputs[&0], all(Position, 3));
 }
 
+/// The first cell of the matrix of a rotation is `2 * (w * w + x * x) - 1`:
+/// 1 for the identity, and -1 for a quaternion that is 0.
+#[test]
+fn the_zone_of_a_massive_instance_is_not_rotated() {
+    for member in ["vZoneRotation", "vPrevZoneRotation"] {
+        let mut s = Frag::new();
+        let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+        let zone = s.variable(&format!("View.g_referencePositions[*].{member}"), s.vec4, StorageClass::Uniform);
+        let turned = s.located("out.var.OUT0", s.vec3, StorageClass::Output, 0);
+        s.begin();
+        let (p, q, one, two) = (s.load(s.vec3, position), s.load(s.vec4, zone), s.f(1.0), s.f(2.0));
+        let [x, w] = [0, 3].map(|i| s.b.composite_extract(s.float, None, q, [i]).unwrap());
+        let [xx, ww] = [x, w].map(|v| s.b.f_mul(s.float, None, v, v).unwrap());
+        let sum = s.b.f_add(s.float, None, xx, ww).unwrap();
+        let double = s.b.f_mul(s.float, None, sum, two).unwrap();
+        let cell = s.b.f_sub(s.float, None, double, one).unwrap();
+        let out = s.b.vector_times_scalar(s.vec3, None, p, cell).unwrap();
+        s.store(turned, out);
+        s.b.ret().unwrap();
+        let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
+        assert_eq!(layout.outputs[&0], all(Position, 3), "{member}");
+    }
+}
+
 #[test]
 fn a_material_probe_keeps_massive_instance_assumptions_and_can_override_them() {
     let probed = Probed::new(&massive_instance_shader()).unwrap().expect("a static mesh");

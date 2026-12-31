@@ -7,7 +7,7 @@ use super::ObjectRules;
 use super::areas::{AreaKind, KeepOut};
 use super::chance::{own_number, table};
 use super::presets::{Brush, BrushSource, Group};
-use crate::planet::PlacedObject;
+use crate::planet::{PlacedObject, Season};
 
 /// How far around the place of a model an area must be, in metres.
 const ROOM: f64 = 2.0;
@@ -57,6 +57,7 @@ impl ObjectRules {
                 size: size(source, stand.climate, numbers.at(0)),
                 climate: stand.place_climate,
                 number: own_number(numbers.seed),
+                season: Season::SINGLE,
             });
         }
     }
