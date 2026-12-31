@@ -1174,6 +1174,10 @@ has no other writer. `source.translator_version` is `tidy-35` (WOR-4939: contrac
     frame before, `...Prev`): it reads 0 there, as
     the export writes the mesh at rest. The engine's own displacement is 0
     for a point with no water region;
+  - a material parameter that says how many times the pixel shader runs a loop
+    (`loop_counts`; the steps of the depth in the pictures of a plant): the
+    shader is translated once for each value in the materials, with the loop
+    written out;
   - a texture of the view that is one colour in each graph
     (`view_textures`). For `GlassPBR`, the fog volume of the scene
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is
@@ -1532,6 +1536,12 @@ has no other writer. `source.translator_version` is `tidy-35` (WOR-4939: contrac
   This is the graph-availability census, not the add-on import-decision
   inventory in `docs/retirement/`. That dated inventory still needs its
   separate `--inventory` recount before its aggregate totals are updated.
+- **Vertex stage of a grid of pictures.** The vertex shader of a table with the
+  rule `pictures` reads no position of the mesh. It makes each corner from the
+  number of the vertex. The probe runs it for its links and constants
+  (`Probed::of_pictures`). A pixel input that comes from the number of the vertex
+  gets its value from the table (`{"picture": ...}`), and a graph that reads one with
+  no rule is refused.
 - **Families with no flag file.** `Layer` has no flag file, and its cached
   shaders have no generation flag. Each `Layer` material then has the
   shader with no flag.

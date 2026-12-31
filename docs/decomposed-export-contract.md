@@ -2714,6 +2714,12 @@ mesh says where those axes are:
 The box is that of the packed positions of the mesh (`MeshInvBounds` of the shader). The material draws only the side where a ray comes
 in. The image of a texture array has the pictures in one grid, along each row from the top left, with the name `<texture>_atlas.png`.
 
+The pictures are as the game has them. Some materials draw the plant smaller than its full model (`OctImpostorCaptureScale` below 1), and the
+pictures of a bare tree have few of its twigs. Two pictures can show at the same time between two directions, as in the game.
+
+Known difference: where the normal in a picture points away from the viewer, Cycles leaves out the light of the sky from behind the side of the
+box. These points are too dark. The light of the sun is right there.
+
 ### UV metric (shader-graph contract version 12)
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the
