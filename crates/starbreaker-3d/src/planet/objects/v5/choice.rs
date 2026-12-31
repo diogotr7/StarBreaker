@@ -7,7 +7,7 @@
 use half::f16;
 
 use super::points::{DEPTHS, Point, chance, first_number};
-use super::rows::{HistoryMode, PlantRow, RockRow, Taste};
+use super::rows::{Climate, HistoryMode, PlantRow, RockRow, Taste};
 use super::site::Site;
 use super::{Asset, ObjectRulesV5, Spot};
 
@@ -85,7 +85,11 @@ fn smooth(from: f64, to: f64, at: f64) -> f64 {
 }
 
 fn power(part: f64, power: f64) -> f64 {
-    if part > 0.0 { part.powf(power) } else { 0.0 }
+    match power {
+        _ if part <= 0.0 => 0.0,
+        1.0 => part,
+        _ => part.powf(power),
+    }
 }
 
 impl Taste {
@@ -202,20 +206,27 @@ impl ObjectRulesV5 {
     }
 
     fn candidates(&self, seat: &Seat, cover: bool, light: f64) -> Vec<Candidate> {
-        let (rows, parent) = if cover { (self.rows.cover_start..self.rows.plants.len(), seat.parent.cover) } else { (0..self.rows.cover_start, seat.parent.large) };
+        let parent = if cover { seat.parent.cover } else { seat.parent.large };
+        let rows = &self.plants_at[(seat.depth - DEPTHS.start()) as usize][usize::from(cover)];
         let [factor, shift] = if cover { [359, 13] } else { [277, 7] };
         let mut found: Vec<Candidate> = Vec::new();
         let mut viable = 0;
-        for index in rows {
+        // Rows of one species often follow each other, and the place is the same for all of them.
+        let (mut species, mut possible, mut suited) = (None, false, None);
+        for &index in rows {
             let row = &self.rows.plants[index];
-            if row.size > 2.0 * seat.space() || row.size < 0.5 * seat.space() {
+            if species != Some(row.species) {
+                (species, possible, suited) = (Some(row.species), can_grow(row, seat.site), None);
+            }
+            if !possible {
                 continue;
             }
             let share = seat.share(Asset::Plant(index), row.size, row.share, parent);
             if share == 0.0 {
                 continue;
             }
-            let Some(growth) = grow(row, seat.site, light) else { continue };
+            let Some(suited) = suited.get_or_insert_with(|| suits(&row.climate, seat.site, light)) else { continue };
+            let growth = grow(row, suited);
             let chance = in_16_bits(growth.chance * share);
             let useless = if cover { chance == 0.0 || viable == COVER_ROWS } else { growth.in_the_sun == 0.0 };
             if useless {
@@ -307,24 +318,35 @@ fn shade(row: &PlantRow, vitality: f64) -> f64 {
 }
 
 /// The part of the ground around with a soil that the species takes.
-fn good_soil(row: &PlantRow, site: &Site) -> f64 {
-    let bad: f64 = site.ground.soils.iter().enumerate().filter(|(soil, _)| row.climate.bad_soils >> soil & 1 == 1).map(|(_, part)| part).sum();
+fn good_soil(needs: &Climate, site: &Site) -> f64 {
+    let bad: f64 = site.ground.soils.iter().enumerate().filter(|(soil, _)| needs.bad_soils >> soil & 1 == 1).map(|(_, part)| part).sum();
     (1.0 - bad).clamp(0.0, 1.0)
 }
 
-/// `None` where the row cannot stand. The vitality is a product of one part for each need, then of the history.
-fn grow(row: &PlantRow, site: &Site, light: f64) -> Option<Growth> {
+/// How a place is for a species.
+struct Suits {
+    /// 0 to 1, without the light.
+    vitality: f64,
+    light: f64,
+}
+
+/// Whether the place is in all ranges of the row.
+fn can_grow(row: &PlantRow, site: &Site) -> bool {
     let (needs, ground) = (&row.climate, &site.ground);
+    let ([least_soil, ..], [lowest, highest, ..]) = (needs.soil, needs.elevation);
+    within(needs.slope, ground.slope) && site.soil_depth >= least_soil && within([lowest, highest], ground.stand)
+        && needs.temperature.allows(site.temperature) && needs.rain.allows(site.rain) && needs.stones.allows(ground.stones)
+        && needs.bad_seeds & site.seeds == 0 && !(needs.hates_snow && site.snow)
+}
+
+/// How the place is for a species that [`can_grow`]. `None` where it still cannot stand. The vitality is a product of one part for each
+/// need, then of the history.
+fn suits(needs: &Climate, site: &Site, light: f64) -> Option<Suits> {
+    let ground = &site.ground;
     let [least_soil, most_soil, soil_power] = needs.soil;
     let [lowest, highest, low_power, high_power] = needs.elevation;
-    let possible = within(needs.slope, ground.slope) && site.soil_depth >= least_soil && within([lowest, highest], ground.stand)
-        && needs.temperature.allows(site.temperature) && needs.rain.allows(site.rain) && needs.stones.allows(ground.stones)
-        && needs.bad_seeds & site.seeds == 0 && !(needs.hates_snow && site.snow);
-    if !possible {
-        return None;
-    }
     let half_way = (lowest + highest) / 2.0;
-    let mut vitality = good_soil(row, site)
+    let mut vitality = good_soil(needs, site)
         * needs.temperature.of(site.temperature)
         * needs.rain.of(site.rain)
         * power(smooth(least_soil, (least_soil + most_soil) / 2.0, site.soil_depth), soil_power)
@@ -344,20 +366,24 @@ fn grow(row: &PlantRow, site: &Site, light: f64) -> Option<Growth> {
             vitality = (vitality * factor).clamp(0.0, 1.0);
         }
     }
+    Some(Suits { vitality, light: needs.light.of(light) })
+}
+
+fn grow(row: &PlantRow, place: &Suits) -> Growth {
+    let (needs, mut vitality) = (&row.climate, place.vitality);
     if !needs.shade.is_empty() {
         let (stage, [first, last]) = (needs.shade.len() as f64 * vitality, row.stages);
         vitality *= smooth(first - 1.0, first, stage) * smooth(last + 2.0, last + 1.0, stage);
     }
     let in_the_sun = if vitality > LEAST { vitality } else { 0.0 };
-    let bright = needs.light.of(light);
-    vitality *= if bright > LEAST { bright } else { 0.0 };
+    vitality *= if place.light > LEAST { place.light } else { 0.0 };
     let chance = if row.covers_all { smooth(0.0, FULL_COVER, vitality) } else { needs.sparsity * vitality };
-    Some(Growth { vitality, in_the_sun, chance })
+    Growth { vitality, in_the_sun, chance }
 }
 
 /// How healthy a plant is by its place, 0 to 1.
 fn health(row: &PlantRow, site: &Site) -> f64 {
-    if good_soil(row, site) <= 0.0 {
+    if good_soil(&row.climate, site) <= 0.0 {
         return 0.0;
     }
     let rain = row.climate.rain.of(site.rain);

@@ -128,6 +128,12 @@ impl ObjectRules {
             .collect()
     }
 
+    /// The direction of the middle of a patch, and an angle from it that no object of it is beyond.
+    pub(super) fn patch_circle(&self, (grid, patch): &(Grid, Patch)) -> (DVec3, f64) {
+        let middle = on_face(self.radius, patch.face, patch.place.map(|place| grid.middle(place)));
+        (middle, (f64::from(grid.size) * std::f64::consts::FRAC_1_SQRT_2 + f64::from(CELL) + self.presets.cover_reach()) / self.radius)
+    }
+
     /// Gives the objects of a patch that stand in `area` to `add`.
     pub(super) fn fill_patch(&self, ground: &Ground, area: &Area, (grid, patch): &(Grid, Patch), add: &mut dyn FnMut(PlacedObject)) {
         let reach = self.presets.cover_reach();

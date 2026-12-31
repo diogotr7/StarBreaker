@@ -124,4 +124,5 @@ pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_
 pub use support::{card_refusal, refusal};
 pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
 pub use surface_use::{SurfaceUse, SurfaceUses};
+pub use translucent::lit_by_normal_alone;
 pub use view::{radius_around, write_sphere, Camera, Sun};

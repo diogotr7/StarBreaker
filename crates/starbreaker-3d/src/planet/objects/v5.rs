@@ -2,8 +2,10 @@
 //!
 //! The rule has no presets as that of an older body. Each species has a climate that it likes, and each rock a ground.
 //! `rows` reads them, `points` has the places and the random numbers, `site` the ground and the climate of a place, `choice`
-//! picks what stands there, `stand` turns it, and `cover` says what lies on it. The large objects shade the plants on the finer levels below them, and take the
-//! place of others, so a base cell of 122 m is worked out level by level.
+//! picks what stands there, `stand` turns it, and `cover` says what lies on it. The large objects shade the plants on the finer
+//! levels below them, and take the place of others, so a base cell of 122 m is worked out level by level. The game takes many points
+//! away, which costs nothing to know, so the ground is read only at the points that stay and at those above them
+//! ([`ObjectRulesV5::find`]).
 //!
 //! The rule was read from the shaders `PlanetScattering` and `Planet_SpawnPointPopulator` and compared with the objects of two frames of
 //! the game on Nyx I, one by one (WOR-4841): `tests` has a part of them. Not in it are animals, the rocks and plants that
@@ -20,15 +22,15 @@ mod stand;
 #[cfg(test)]
 mod tests;
 
-use glam::{DVec3, Quat};
+use glam::{DVec2, DVec3, Quat};
 use rayon::prelude::*;
 use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
-use self::choice::Seat;
+use self::choice::{Picked, Plants, Seat};
 use self::cover::Surfaces;
 pub(super) use self::points::Cell;
-use self::points::{DEPTHS, Lattice, cell_size, cells_near, chance};
+use self::points::{DEPTHS, Lattice, Point, cell_size, cells_near, chance};
 use self::rows::{Names, Rows};
 use self::stand::Place;
 use super::surface;
@@ -50,7 +52,7 @@ const SUN_PART: f64 = 0.4;
 /// The rule and the data for the objects of a tech v5 body.
 #[derive(Debug)]
 pub struct ObjectRulesV5 {
-    radius: f64,
+    pub(super) radius: f64,
     has_objects: bool,
     pub(super) has_cover: bool,
     has_snow: bool,
@@ -58,6 +60,8 @@ pub struct ObjectRulesV5 {
     surfaces: Surfaces,
     /// Each model of `rows` under each cover.
     models: Vec<ObjectModel>,
+    /// For each level the plants whose size fits its free space: the large ones, and those of the ground cover.
+    plants_at: Vec<[Vec<usize>; 2]>,
     /// Degrees Celsius and millimetres in a year at the ends of the climate map.
     temperature: [f64; 2],
     rain: [f64; 2],
@@ -112,6 +116,63 @@ impl From<ScatteredObject> for PlacedObject {
 enum Asset {
     Plant(usize),
     Rock(usize),
+}
+
+/// A point of a base cell on the ground.
+struct Seen {
+    point: Point,
+    /// Its direction, the number of an object there, and the same place on the side of the cube in metres.
+    up: DVec3,
+    number: f64,
+    at: DVec2,
+    /// Its object stays.
+    stays: bool,
+    /// It stays, or a point below it does.
+    needed: bool,
+}
+
+/// An object that was found, before it stands: that takes more time, and who only counts does not need it.
+pub(super) struct Found<'a> {
+    rules: &'a ObjectRulesV5,
+    ground: &'a GroundV5,
+    seat: &'a Seat<'a>,
+    cell: Cell,
+    row: Row,
+    pub cover: bool,
+    /// The direction of its place from the centre of the body.
+    pub up: DVec3,
+    /// The number of an object there, 0 to 255.
+    number: f64,
+    /// Its point has a rock: this object or the other one.
+    has_rock: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Row {
+    Plant(Picked),
+    Rock(usize),
+}
+
+impl Found<'_> {
+    pub(super) fn kind(&self) -> ObjectKind {
+        let rows = &self.rules.rows;
+        match self.row {
+            Row::Plant(plant) => rows.plants[plant.row].models[plant.model].figure.kind,
+            Row::Rock(row) => rows.rocks[row].figure.kind,
+        }
+    }
+
+    pub(super) fn stand(&self) -> ScatteredObject {
+        let Self { rules, ground, seat, cell, row, cover, up, number, has_rock } = *self;
+        let height = if cover { ground.height(up.to_array(), 0.0) } else { seat.site.ground.stand };
+        // The tint is that of the point: a plant at the point of a rock has it too. White is none.
+        let tint = if has_rock { ground.rock_tint(&seat.site.ground, seat.point.random_part()) } else { [u8::MAX; 3] };
+        let place = Place { cell, up, number, tint, height };
+        match row {
+            Row::Plant(plant) => rules.stand_plant(ground, seat, plant, cover, place),
+            Row::Rock(row) => rules.stand_rock(ground, seat, &rules.rows.rocks[row], cover, place),
+        }
+    }
 }
 
 /// What stands at a point, for the four points below it.
@@ -185,6 +246,7 @@ impl ObjectRulesV5 {
         let rows = Rows::load(p4k, &file, &general.names, unit)?;
         let surfaces = Surfaces::load(p4k, &file, surfaces, settings, &rows.models)?;
         Ok(Self {
+            plants_at: DEPTHS.map(|depth| rows.plants_with_space(2.0 * cell_size(radius) / f64::from(1_u32 << depth))).collect(),
             radius,
             has_objects: general.sphere.has_objects,
             has_cover: !general.no_ground_cover,
@@ -214,9 +276,9 @@ impl ObjectRulesV5 {
         self.cells(area).into_par_iter()
             .flat_map_iter(|cell| {
                 let mut objects = Vec::new();
-                self.fill(ground, cell, &mut |object| {
-                    if area.contains(object.position.normalize(), 0.0) {
-                        objects.push(object);
+                self.find(ground, cell, true, &mut |found| {
+                    if area.contains(found.up, 0.0) {
+                        objects.push(found.stand());
                     }
                 });
                 objects
@@ -229,31 +291,60 @@ impl ObjectRulesV5 {
         if self.has_objects { cells_near(self.radius, area.centre().into(), area.corner()) } else { Vec::new() }
     }
 
-    /// Gives the objects of a base cell to `add`, from the largest free space to the smallest.
-    pub(super) fn fill(&self, ground: &GroundV5, cell: Cell, add: &mut dyn FnMut(ScatteredObject)) {
+    /// Gives the objects of a base cell to `add`, from the largest free space to the smallest. Without `cover` the ground cover is left
+    /// out. That is for a count only: where a large object stands does not depend on it, but the tint of a plant does.
+    pub(super) fn find(&self, ground: &GroundV5, cell: Cell, cover: bool, add: &mut dyn FnMut(Found)) {
         let centre = cell.patch_centre(self.radius);
         let lattice = Lattice::new(centre, self.radius, ground.soil_height(centre));
-        let mut parents: Vec<(Spot, points::Point)> = Vec::new();
-        for depth in DEPTHS {
-            parents = cell.points(self.radius, depth)
-                .map(|point| (self.fill_point(ground, cell, &lattice, depth, &point, parents.get(point.square as usize / 4), add), point))
+        let mut parents: Vec<(Spot, Seen)> = Vec::new();
+        for (depth, points) in DEPTHS.zip(self.points(cell, &lattice)) {
+            parents = points.into_iter()
+                .map(|seen| {
+                    let parent = parents.get(seen.point.square as usize / 4);
+                    (if seen.needed { self.find_at(ground, cell, &lattice, depth, &seen, parent, cover, add) } else { Spot::default() }, seen)
+                })
                 .collect();
         }
     }
 
+    /// The points of a base cell, level by level.
+    fn points(&self, cell: Cell, lattice: &Lattice) -> Vec<Vec<Seen>> {
+        let mut levels: Vec<Vec<Seen>> = DEPTHS
+            .map(|depth| {
+                cell.points(self.radius, depth)
+                    .map(|point| {
+                        let (up, number) = self.on_lattice(cell, lattice, point.large);
+                        let at = cell.on_side(self.radius, up);
+                        let stays = cell.keeps(self.radius, &point, depth, at);
+                        Seen { point, up, number, at, stays, needed: stays }
+                    })
+                    .collect()
+            })
+            .collect();
+        for level in (1..levels.len()).rev() {
+            let (above, below) = levels.split_at_mut(level);
+            for (parent, four) in above[level - 1].iter_mut().zip(below[0].as_chunks::<4>().0) {
+                parent.needed |= four.iter().any(|seen| seen.needed);
+            }
+        }
+        levels
+    }
+
+    fn on_lattice(&self, cell: Cell, lattice: &Lattice, at: DVec2) -> (DVec3, f64) {
+        lattice.snap(super::cells::on_face(self.radius, cell.side, at.to_array()))
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn fill_point(
-        &self, ground: &GroundV5, cell: Cell, lattice: &Lattice, depth: u32, point: &points::Point, parent: Option<&(Spot, points::Point)>, add: &mut dyn FnMut(ScatteredObject),
+    fn find_at(
+        &self, ground: &GroundV5, cell: Cell, lattice: &Lattice, depth: u32, seen: &Seen, parent: Option<&(Spot, Seen)>, cover: bool, add: &mut dyn FnMut(Found),
     ) -> Spot {
-        let on_lattice = |at: glam::DVec2| lattice.snap(super::cells::on_face(self.radius, cell.side, at.to_array()));
-        let (up, number) = on_lattice(point.large);
-        let at = cell.on_side(self.radius, up);
-        let site = self.site(ground, cell, depth, up, at);
+        let Seen { point, up, number, at, .. } = seen;
+        let site = self.site(ground, cell, depth, *up, *at);
         if site.ground.bare_rock || (site.ground.covered_rock && 2.0 * point.size >= SPACE_OVER_ROCK) {
             return Spot::default();
         }
         let blocked = parent.is_some_and(|(spot, parent)| {
-            let from = parent.large - point.corner;
+            let from = parent.point.large - point.corner;
             spot.large.is_some() && from.min_element() >= 0.0 && from.max_element() < point.size
         });
         let parent = parent.map_or(Spot::default(), |(spot, _)| *spot);
@@ -261,29 +352,22 @@ impl ObjectRulesV5 {
         let light = 100.0 * (1.0 - shade) * (1.0 + (site.aspect - 1.0) * SUN_PART);
         let seat = Seat { site: &site, point, depth, parent, blocked };
 
-        let has_cover = self.has_cover && COVER_DEPTHS.contains(&depth);
+        let has_cover = cover && self.has_cover && COVER_DEPTHS.contains(&depth);
         let rock = self.pick_rock(&seat, false);
         let cover_rock = has_cover.then(|| self.pick_rock(&seat, true)).flatten();
         let cover_plant = if has_cover && !blocked && cover_rock.is_none() { self.pick_plants(&seat, true, light, true).chosen } else { None };
-        let plants = self.pick_plants(&seat, false, light, !blocked && rock.is_none());
+        let free = !blocked && rock.is_none();
+        // No point is below the finest level, so there the shade of plants that cannot stand is for nobody.
+        let plants = if free || depth < *DEPTHS.end() { self.pick_plants(&seat, false, light, free) } else { Plants::default() };
 
-        if cell.keeps(self.radius, point, depth, at) {
-            // The tint is that of the point: a plant at the point of a rock has it too. White is none.
-            let tint = if rock.is_some() || cover_rock.is_some() { ground.rock_tint(&site.ground, point.random_part()) } else { [u8::MAX; 3] };
-            let large = Place { cell, up, number, tint, height: site.ground.stand };
-            if let Some(row) = rock {
-                add(self.stand_rock(ground, &seat, &self.rows.rocks[row], false, large));
-            } else if let Some(plant) = plants.chosen {
-                add(self.stand_plant(ground, &seat, plant, false, large));
+        if seen.stays {
+            let has_rock = rock.is_some() || cover_rock.is_some();
+            let found = |row, cover, (up, number)| Found { rules: self, ground, seat: &seat, cell, row, cover, up, number, has_rock };
+            if let Some(row) = rock.map(Row::Rock).or(plants.chosen.map(Row::Plant)) {
+                add(found(row, false, (*up, *number)));
             }
-            if cover_rock.is_some() || cover_plant.is_some() {
-                let (up, number) = on_lattice(point.cover);
-                let small = Place { cell, up, number, tint, height: ground.height(up.to_array(), 0.0) };
-                if let Some(row) = cover_rock {
-                    add(self.stand_rock(ground, &seat, &self.rows.rocks[row], true, small));
-                } else if let Some(plant) = cover_plant {
-                    add(self.stand_plant(ground, &seat, plant, true, small));
-                }
+            if let Some(row) = cover_rock.map(Row::Rock).or(cover_plant.map(Row::Plant)) {
+                add(found(row, true, self.on_lattice(cell, lattice, point.cover)));
             }
         }
         // What the game takes away for the corners of the cube still shades and blocks.

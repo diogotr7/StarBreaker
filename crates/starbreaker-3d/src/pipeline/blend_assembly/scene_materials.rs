@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{to_python_json, AirInside, Canvas, Library, Palette};
+use starbreaker_nodes::{lit_by_normal_alone, to_python_json, AirInside, Canvas, Library, Palette};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
@@ -132,13 +132,27 @@ impl SceneMaterial {
             properties.push((MATERIAL_MODE.to_string(), IdPropValue::String(MULTIPLY_MODE.to_string())));
         }
         let properties = Properties::new(ptrs, properties);
-        Self { properties, role, cull_back: translation.cull_back, blended: template.blended, ..Self::plain(ptrs, tree) }
+        let mut material = Self { properties, role, cull_back: translation.cull_back, blended: template.blended, ..Self::plain(ptrs, tree) };
+        if lit_by_normal_alone(graph) {
+            material.set_in_cycles(ptrs, "use_bump_map_correction", IdPropValue::Bool(false));
+        }
+        material
     }
 
     /// Cycles does not send light samples to the glow.
     pub(super) fn hide_from_light_samples(&mut self, ptrs: &mut PtrAlloc) {
-        let sampling = ("emission_sampling".to_string(), IdPropValue::Int(NO_EMISSION_SAMPLING));
-        self.cycles = Properties::new(ptrs, vec![("cycles".to_string(), IdPropValue::Group(vec![sampling]))]);
+        self.set_in_cycles(ptrs, "emission_sampling", IdPropValue::Int(NO_EMISSION_SAMPLING));
+    }
+
+    /// Change one setting of Cycles, and keep the others.
+    fn set_in_cycles(&mut self, ptrs: &mut PtrAlloc, name: &str, value: IdPropValue) {
+        let mut settings = match self.cycles.values() {
+            [(_, IdPropValue::Group(settings))] => settings.clone(),
+            _ => Vec::new(),
+        };
+        settings.retain(|(own, _)| own != name);
+        settings.push((name.to_string(), value));
+        self.cycles = Properties::new(ptrs, vec![("cycles".to_string(), IdPropValue::Group(settings))]);
     }
 
     pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, name: &str, ptr: u64) -> Result<(), Error> {
@@ -247,7 +261,8 @@ impl SceneMaterials {
     /// Build the material of each slot that the exporter can finish, in the paint that the ship
     /// has in the export.
     pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> Self {
-        let mut made = Self::default();
+        let library = package.files.object_air.map_or_else(Library::default, |scene| Library::with_meters_per_unit(scene.meters_per_unit));
+        let mut made = Self { library, ..Self::default() };
         made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), None, instances);
         made.log_planned(0);
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());

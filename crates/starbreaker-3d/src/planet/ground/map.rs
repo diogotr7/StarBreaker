@@ -85,42 +85,46 @@ impl<const N: usize> Map<N> {
 
     /// The value at `uv` for points that are `spacing` texels apart.
     pub(super) fn read_average(&self, uv: [f64; 2], spacing: f64) -> [f64; N] {
-        self.read(uv, spacing.log2())
+        self.read(uv, if spacing > 1.0 { spacing.log2() } else { 0.0 })
     }
 
     /// The value at `uv`, 0 to 1 over the image. A `level` between two levels is a mix of them.
     pub(super) fn read(&self, uv: [f64; 2], level: f64) -> [f64; N] {
-        let level = level.clamp(0.0, (self.levels.len() - 1) as f64);
-        let fine = self.read_level(uv, level.floor());
+        if level <= 0.0 {
+            return self.read_level(uv, 0);
+        }
+        let level = level.min((self.levels.len() - 1) as f64);
+        let index = level as usize;
+        let fine = self.read_level(uv, index);
         let part = level.fract();
         if part == 0.0 {
             return fine;
         }
-        mix(fine, self.read_level(uv, level.floor() + 1.0), part)
+        mix(fine, self.read_level(uv, index + 1), part)
     }
 
-    fn read_level(&self, uv: [f64; 2], index: f64) -> [f64; N] {
+    /// The objects of a large area read the images billions of times, so this has no slow function of the C library.
+    fn read_level(&self, uv: [f64; 2], index: usize) -> [f64; N] {
         let first = &self.levels[0];
-        let level = &self.levels[index as usize];
-        let texels = index.exp2();
+        let level = &self.levels[index];
+        let texels = f64::from(1_u32 << index);
         // The centre of a coarse texel is the middle of the texels that it is the average of.
         let place = |at: f64, size: usize| (at * size as f64 - self.first_texel + 0.5) / texels - 0.5;
         let (x, y) = (place(uv[0], first.width), place(uv[1], first.height()));
         let inside = |texel: f64, size: usize| match self.edge {
-            Edge::Wrap => texel.rem_euclid(size as f64) as usize,
+            // The size is a power of two: `Self::repeating`.
+            Edge::Wrap => (texel as i64 & (size as i64 - 1)) as usize,
             Edge::Clamp => texel.clamp(0.0, (size - 1) as f64) as usize,
         };
-        let texel = |right: f64, down: f64| {
-            let column = inside(x.floor() + right, level.width);
-            let row = inside(y.floor() + down, level.height());
-            level.texels[row * level.width + column].map(f64::from)
-        };
-        let across = x - x.floor();
-        mix(
-            mix(texel(0.0, 0.0), texel(1.0, 0.0), across),
-            mix(texel(0.0, 1.0), texel(1.0, 1.0), across),
-            y - y.floor(),
-        )
+        let (left, top) = (x.floor(), y.floor());
+        let (first, second) = (inside(left, level.width), inside(left + 1.0, level.width));
+        let (above, below) = (inside(top, level.height()) * level.width, inside(top + 1.0, level.height()) * level.width);
+        let four = [&level.texels[above + first], &level.texels[above + second], &level.texels[below + first], &level.texels[below + second]];
+        let between = |from: f64, to: f64, part: f64| from + (to - from) * part;
+        std::array::from_fn(|channel| {
+            let value = |corner: usize| f64::from(four[corner][channel]);
+            between(between(value(0), value(1), x - left), between(value(2), value(3), x - left), y - top)
+        })
     }
 }
 

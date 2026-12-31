@@ -289,6 +289,17 @@ fn a_point_says_which_width_has_it() {
         assert!((area.width_to(point) - wanted).abs() < 1e-6, "{}", area.width_to(point));
     }
     assert_eq!(area.width_to(-up(0.0, 0.0)), f64::INFINITY);
+    // No point of a circle of 700 m needs less than the least width, and the nearest one not much more.
+    for (east, north) in [(0.0, 0.0), (900.0, -300.0), (4000.0, 4000.0), (-20_000.0, 90_000.0), (250_000.0, 200_000.0)] {
+        let (middle, angle) = (up(east, north), 700.0 / 295_000.0);
+        let least = area.least_width_to(middle, angle);
+        let (first, second) = middle.any_orthonormal_pair();
+        let needed = (0..720).map(|turn| {
+            let (sine, cosine) = (f64::from(turn) / 720.0 * std::f64::consts::TAU).sin_cos();
+            area.width_to(middle * angle.cos() + (first * cosine + second * sine) * angle.sin())
+        }).fold(f64::INFINITY, f64::min);
+        assert!(least <= needed + 1e-6 && (needed - least < 1000.0), "{east} {north}: {least} {needed}");
+    }
 
     let point = up(1200.0, 0.0);
     assert_eq!([0.0, 199.0, 201.0].map(|margin| area.contains(point, margin)), [false, false, true]);

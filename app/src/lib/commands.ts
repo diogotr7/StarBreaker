@@ -364,7 +364,7 @@ export interface PlanetAreaCost {
   blocked: string | null;
 }
 
-/** How many objects the export of an area has. */
+/** How many objects the export of an area has. If they are blocked, the count stopped early and there are more. */
 export interface PlanetObjectCount {
   /** The number for each chosen kind, by its name. */
   kinds: Record<string, number>;

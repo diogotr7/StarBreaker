@@ -101,6 +101,8 @@ function Rows({ rows }: { rows: string[][] }) {
 function ObjectCount({ count, error }: { count: PlanetObjectCount | null; error: string | null }) {
   if (error) return <p className="text-[11px] text-danger leading-relaxed break-words">{error}</p>;
   if (!count) return <p className="text-[11px] text-text-dim">Counting the objects...</p>;
+  // The count stopped early, so its numbers are too small. The reason is under the page.
+  if (count.blocked) return null;
   const rows = [...Object.entries(count.kinds), ["All objects", count.objects] as const].map(([name, number]) => [name, number.toLocaleString("en")]);
   return <Rows rows={[...rows, ["Memory in Blender", `about ${gigabytes(count.memory)} more`]]} />;
 }

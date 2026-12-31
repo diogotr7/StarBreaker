@@ -145,6 +145,12 @@ impl Cell {
         on_face(radius, self.side, self.place.map(|at| (f64::from(at >> (BASE_LEVEL - PATCH_LEVEL)) + 0.5) * patch))
     }
 
+    /// The direction of its middle, and an angle from it that no point of it is beyond.
+    pub(in super::super) fn circle(self, radius: f64) -> (DVec3, f64) {
+        let size = cell_size(radius);
+        (on_face(radius, self.side, self.place.map(|at| (f64::from(at) + 0.5) * size)), (size * std::f64::consts::FRAC_1_SQRT_2 + LATTICE_STEP) / radius)
+    }
+
     /// The place of a direction on the side of the cube, in metres.
     pub(super) fn on_side(self, radius: f64, up: DVec3) -> DVec2 {
         let (first, second, axis, _) = FACES[self.side];

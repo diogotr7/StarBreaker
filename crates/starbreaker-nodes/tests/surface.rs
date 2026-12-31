@@ -123,6 +123,25 @@ fn a_relief_is_on_top_of_the_normal_map() {
     assert_eq!(source(&made(Some(None)), "Normal"), from("ShaderNodeBump", "Normal"));
 }
 
+/// The fades are in metres, and Blender gives the distance in its own unit.
+#[test]
+fn a_glow_fades_over_metres_in_a_scene_of_another_unit() {
+    let mut parameters: FxHashMap<_, _> = GlowKind::VfxTransparent { is_additive: true }.parameters().iter().copied().collect();
+    parameters.insert("DistFadeCloseEnd", 5.0);
+    let surface = GlowSurface {
+        kind: GlowKind::VfxTransparent { is_additive: true }, parameters, diffuse: None, specular: None, emissive: None, opacity: None, glow: None,
+        textures: FxHashMap::default(), casts_no_shadow: false, cull_back: false,
+    };
+    let factors = |mut library: Library| -> Vec<SocketValue> {
+        let tree = library.glow_surface_tree(&mut PtrAlloc::new(0x1000), &surface);
+        let camera = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeCameraData").expect("a fade");
+        let readers = tree.links().filter(|((from, _), _)| *from == camera).map(|(_, (to, _))| tree.node_ref(to));
+        readers.filter(|node| node.label == "Metres").map(|node| node.inputs().nth(1).unwrap().value).collect()
+    };
+    assert_eq!(factors(Library::default()), []);
+    assert_eq!(factors(Library::with_meters_per_unit(1000.0)), [SocketValue::Float(1000.0)]);
+}
+
 /// The Realistic lighting mode samples a glow by its textures.
 #[test]
 fn a_glow_has_the_gate_and_its_textures_are_found() {
