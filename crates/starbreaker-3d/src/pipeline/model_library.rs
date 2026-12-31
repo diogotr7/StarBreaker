@@ -52,6 +52,9 @@ pub fn export_models(
         let path = datacore_path_to_p4k(&model.geometry);
         let file = crate::socpak::read_geometry_file(p4k, &path);
         let materials = resolve_material(p4k, model.material.as_deref().unwrap_or_default(), &path, file.as_deref());
+        if materials.is_none() {
+            log::warn!("the material of {} is not in the game data", model.geometry);
+        }
         materials.is_some_and(|set| set.materials.iter().any(takes_cover))
     });
     let covers = covers(p4k, &models)?;

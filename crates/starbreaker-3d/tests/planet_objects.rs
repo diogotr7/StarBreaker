@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use glam::{DVec3, Quat};
 use starbreaker_3d::planet::{Area, Ground, ObjectKind, ObjectRules, PlacedObjects, find_planet};
+use starbreaker_3d::resolve_material;
+use starbreaker_common::archive_path::datacore_path_to_p4k;
 use starbreaker_p4k::MappedP4k;
 
 const TREES_AND_ROCKS: &str = include_str!("fixtures/planet_objects_microtech_forest.tsv");
@@ -83,12 +85,17 @@ fn a_rock_has_the_climate_and_the_cover_of_the_game() {
 
             let look = placed.soils[&object.climate];
             let cover = look.cover.unwrap();
-            let material = placed.models[object.model as usize].cover.as_deref().unwrap();
+            let model = &placed.models[object.model as usize];
+            let material = model.cover.as_deref().unwrap();
             assert!(covers.contains(&(cover.slope_limit, cover.falloff)), "{row:?}: {cover:?}");
             // Snow has a colour of its own.
             let color = if place == "0" { [look.ground[0], look.ground[1], look.ground[2]] } else { [0.8; 3] };
             assert_eq!((cover.color, cover.smoothness, cover.faces_up), (color, 0.2, true), "{row:?}");
             assert!(p4k.entry_case_insensitive(material).is_some(), "{material}");
+            // Some of these files name their material from the root (`/Objects/...`).
+            let path = datacore_path_to_p4k(&model.geometry);
+            let file = p4k.read_file(&p4k.entry_case_insensitive(&path).unwrap().name).unwrap();
+            assert!(resolve_material(&p4k, model.material.as_deref().unwrap_or_default(), &path, Some(&file)).is_some(), "{} has no material", model.geometry);
             seen.push((cover.slope_limit, cover.falloff));
         }
         assert!(covers.iter().all(|cover| seen.contains(cover)), "{place}: {seen:?}");
