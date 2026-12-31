@@ -145,7 +145,7 @@ impl<'a> Reader<'a> {
             "ShaderNodeAttribute" if has_setting(data, "attribute_type", "INSTANCER") => {
                 let there = self.instance.iter().find(|(name, _)| Some(*name) == text_setting(data, "attribute_name"));
                 match &*data.outputs().nth(output).unwrap().name {
-                    "Vector" => there.map_or([0.0; 3], |(_, value)| *value),
+                    "Vector" | "Factor" => there.map_or([0.0; 3], |(_, value)| *value),
                     "Alpha" => [f64::from(there.is_some()); 3],
                     name => panic!("{name}"),
                 }

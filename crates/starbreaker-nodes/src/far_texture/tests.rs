@@ -14,8 +14,23 @@ use crate::planet::tests::Reader;
 const PERSPECTIVE: &str = "Pixel Size (persp, X)";
 const ORTHOGRAPHIC: &str = "Pixel Size (ortho, X)";
 
+const FIXTURE: &str = include_str!("../../tests/fixtures/two_stages.json");
+
 fn graph() -> ShaderGraph {
-    parse_graph(include_str!("../../tests/fixtures/two_stages.json")).unwrap()
+    parse_graph(FIXTURE).unwrap()
+}
+
+/// The graph, where `Colour` and `Bumps` repeat `size` times more, as the layers of a rock do on a large one: `change` makes the number that
+/// the place on the UV set is multiplied by from `size`.
+fn graph_of_an_object(change: Value) -> ShaderGraph {
+    let mut graph: Value = serde_json::from_str(FIXTURE).unwrap();
+    graph["inputs"].as_array_mut().unwrap().push(json!({"name": "size", "class": "object_value", "type": "float", "default": 1.0}));
+    let ops = graph["ops"].as_array_mut().unwrap();
+    let tiled = ops.iter().position(|op| op["id"] == "tiled").unwrap();
+    ops[tiled]["args"][0] = json!({"op": "sized"});
+    ops.insert(tiled, json!({"id": "sized", "op": "scale", "args": [{"input": "uv"}, {"op": "factor"}]}));
+    ops.insert(tiled, change);
+    parse_graph(&graph.to_string()).unwrap()
 }
 
 fn png() -> Vec<u8> {
@@ -26,15 +41,19 @@ fn png() -> Vec<u8> {
 
 /// The tree of a material whose textures `has_file` can be read, and the reasons for the others.
 fn tree(shrinks_textures: bool, has_file: impl Fn(&str) -> bool) -> (Library, NodeTree, Vec<String>) {
-    let (graph, mut library, mut ptrs) = (graph(), Library::default(), PtrAlloc::new(0x1000));
+    tree_of(&graph(), shrinks_textures, has_file)
+}
+
+fn tree_of(graph: &ShaderGraph, shrinks_textures: bool, has_file: impl Fn(&str) -> bool) -> (Library, NodeTree, Vec<String>) {
+    let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));
     let textures: FxHashMap<&str, Option<String>> = ["Mask", "Colour", "Bumps", "Table"].map(|name| (name, Some(format!("//{name}.png")))).into_iter().collect();
     let Value::Object(values) = json!({"Tint": [0.25, 0.5, 1.0], "Tiling": 4.0}) else { unreachable!() };
     let material = MaterialInputs {
         values: &values, textures: &textures, instance_wear: 0.0, shrinks_textures, casts_no_shadow: false, cull_back: false, decal: None, palette: None,
         slots: &FxHashMap::default(), face: None,
     };
-    let refused = if shrinks_textures { library.add_smaller_textures(&mut ptrs, &graph, &material, |name| has_file(name).then(png)) } else { Vec::new() };
-    let tree = library.material_tree(&mut ptrs, &graph, material);
+    let refused = if shrinks_textures { library.add_smaller_textures(&mut ptrs, graph, &material, |name| has_file(name).then(png)) } else { Vec::new() };
+    let tree = library.material_tree(&mut ptrs, graph, material);
     (library, tree, refused)
 }
 
@@ -46,10 +65,10 @@ fn node(tree: &NodeTree, label: &str) -> usize {
 fn a_texture_has_the_scale_of_its_place_on_the_uv_set() {
     let (graph, textures, slots, mut values) = (graph(), FxHashMap::default(), FxHashMap::default(), Map::new());
     values.insert("Tiling".into(), json!(4.0));
-    let mut scales = |values: &Map<String, Value>| {
-        let mut scales: Vec<_> = uv_scales(&graph, &MaterialInputs {
+    let scales = |values: &Map<String, Value>| {
+        let mut scales: Vec<_> = uv_repeats(&graph, &MaterialInputs {
             values, textures: &textures, instance_wear: 0.0, shrinks_textures: true, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &slots, face: None,
-        }).into_iter().collect();
+        }).into_iter().map(|(name, repeats)| (name, repeats.scale)).collect();
         scales.sort_by_key(|(name, _)| *name);
         scales
     };
@@ -67,12 +86,40 @@ fn each_texture_reads_the_level_of_its_scale() {
     let values = [(PERSPECTIVE, [1.0; 3]), (ORTHOGRAPHIC, [0.0; 3]), (UV_DENSITY_ATTRIBUTE, [1.0 / 16.0; 3])];
     let reader = Reader { library: Some(&library), instance: &values, view_distance: 1.0, ..Reader::of_body(&tree, [0.0; 3], &[]) };
     let level = |label: &str| reader.input(node(&tree, label), 1)[0];
-    let wanted = (1.1547f64 / 4.0).log2() - 1.0;
+    let wanted = (1.0f64 / 4.0).log2();
     for (label, wanted) in [("Mask", wanted), ("Base colour", wanted + 2.0), ("Bumps", wanted + 2.0)] {
         assert!((level(label) - wanted).abs() < 1e-6, "{label}: {} and not {wanted}", level(label));
     }
     let groups: Vec<_> = library.groups().map(|group| group.name()).filter(|name| name.starts_with("SB Mip ")).collect();
     assert_eq!(groups, ["SB Mip Mask.png (stored)", "SB Mip Colour.png (stored)", "SB Mip Bumps.png (stored)"], "not the table of the engine");
+}
+
+/// The layers of a rock keep their size in the world, so they repeat more often on a larger rock.
+#[test]
+fn a_texture_that_repeats_with_the_size_of_the_object_has_the_level_of_that_size() {
+    let (library, tree, refused) = tree_of(&graph_of_an_object(json!({"id": "factor", "op": "mul", "args": [{"input": "size"}, 1.0]})), true, |_| true);
+    assert!(refused.is_empty(), "{refused:?}");
+    let level = |label: &str, size: Option<f64>| {
+        let mut values = vec![(PERSPECTIVE, [1.0; 3]), (ORTHOGRAPHIC, [0.0; 3]), (UV_DENSITY_ATTRIBUTE, [1.0 / 16.0; 3])];
+        values.extend(size.map(|size| ("starbreaker_size", [size; 3])));
+        Reader { library: Some(&library), instance: &values, view_distance: 1.0, ..Reader::of_body(&tree, [0.0; 3], &[]) }.input(node(&tree, label), 1)[0]
+    };
+    for (size, levels) in [(Some(1.0), 0.0), (Some(4.0), 2.0), (Some(0.5), -1.0), (None, 0.0)] {
+        assert_eq!(level("Mask", size), level("Mask", None), "it lies on the UV set as it is");
+        for label in ["Base colour", "Bumps"] {
+            let more = level(label, size) - level("Mask", size);
+            assert!((more - 2.0 - levels).abs() < 1e-6, "{label} of size {size:?}: {more}");
+        }
+    }
+}
+
+/// `size + 1` is no multiplication: the export says so, and does not guess.
+#[test]
+fn a_texture_that_the_object_changes_in_another_way_keeps_its_node_and_has_a_reason() {
+    let (_, tree, refused) = tree_of(&graph_of_an_object(json!({"id": "factor", "op": "add", "args": [{"input": "size"}, 1.0]})), true, |_| true);
+    assert_eq!(refused, ["Colour", "Bumps"].map(|name| format!("texture `{name}`: how often it repeats on the UV set is not known")));
+    let types = ["Mask", "Base colour", "Bumps"].map(|label| tree.node_ref(node(&tree, label)).idname().to_string());
+    assert_eq!(types, ["ShaderNodeGroup", "ShaderNodeTexImage", "ShaderNodeTexImage"]);
 }
 
 /// A distance two times as far, or a lens or picture with pixels two times as large, is one level more.

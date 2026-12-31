@@ -8,10 +8,10 @@
 use rustc_hash::FxHashMap;
 use starbreaker_blend::node_tree::{NodeGroup, SocketValue};
 use starbreaker_blend::{IdPropValue, PtrAlloc};
-use starbreaker_shadergraph::{GraphInput, OpKind, ShaderGraph};
+use starbreaker_shadergraph::{GraphInput, InputClass, OpKind, ShaderGraph};
 
 use crate::builder::{Builder, Constant, Setting};
-use crate::far_texture::uv_scales;
+use crate::far_texture::uv_repeats;
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::material::MaterialInputs;
@@ -55,10 +55,17 @@ impl Library {
     pub fn add_smaller_textures(
         &mut self, ptrs: &mut PtrAlloc, graph: &ShaderGraph, material: &MaterialInputs, read: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Vec<String> {
-        let scales = uv_scales(graph, material);
-        let names: Vec<_> = graph.ops.iter().filter(|op| scales.contains_key(&*op.id)).filter_map(|op| op.texture.as_deref()).collect();
+        let repeats = uv_repeats(graph, material);
+        let (shrunk, full): (Vec<_>, Vec<_>) = graph.ops.iter().filter(|op| op.op == OpKind::Sample).partition(|op| repeats.contains_key(&*op.id));
+        let [shrunk, full] = [shrunk, full].map(|ops| ops.into_iter().filter_map(|op| op.texture.as_deref()).collect::<Vec<_>>());
         let mut refused = Vec::new();
-        for input in graph.inputs.iter().filter(|input| names.contains(&&*input.name)) {
+        for input in graph.inputs.iter().filter(|input| input.class == InputClass::Texture) {
+            if full.contains(&&*input.name) {
+                refused.push(format!("texture `{}`: how often it repeats on the UV set is not known", input.name));
+            }
+            if !shrunk.contains(&&*input.name) {
+                continue;
+            }
             let Some(path) = material.textures[&*input.name].as_deref().filter(|path| !self.has_mips(path, input)) else { continue };
             match read(&input.name).ok_or_else(|| "it cannot be read".to_string()).and_then(|file| read_png(&file)) {
                 Ok(image) => self.make_mips(ptrs, path, input, &image),

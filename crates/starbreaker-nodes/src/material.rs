@@ -14,7 +14,7 @@ use starbreaker_shadergraph::{GraphInput, InputClass, LightingType, OpKind, Shad
 use crate::builder::{group_node_name, Builder, Constant, Setting};
 use crate::controls::{MaterialControls, NODE_NAME as CONTROLS_NODE};
 use crate::emit::{label, sample_node, stage_groups, uv_layer};
-use crate::far_texture::{uv_scales, Levels};
+use crate::far_texture::{uv_repeats, Levels, Repeats};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::palette::{palette_node, palette_output, Palette};
@@ -171,13 +171,13 @@ impl Library {
         let controls = material.face.map(|face| self.controls_group(ptrs, face.all));
 
         // Texture read -> how often it repeats on the UV set, and its mip group.
-        let mut smaller: FxHashMap<&str, (f64, usize)> = FxHashMap::default();
+        let mut smaller: FxHashMap<&str, (Repeats, usize)> = FxHashMap::default();
         if material.shrinks_textures {
-            let scales = uv_scales(graph, &material);
+            let mut repeats = uv_repeats(graph, &material);
             smaller.extend(plan.samples.iter().filter_map(|sample| {
                 let texture = inputs[sample.op.texture.as_deref()?];
                 let group = self.find_mips(material.textures[&*texture.name].as_deref()?, texture)?;
-                Some((&*sample.op.id, (*scales.get(&*sample.op.id)?, group)))
+                Some((&*sample.op.id, (repeats.remove(&*sample.op.id)?, group)))
             }));
         }
         let level_group = (!smaller.is_empty()).then(|| self.texture_level_group(ptrs));
@@ -225,8 +225,8 @@ impl Library {
             if let Some(level) = sample.level {
                 body.connect(self, level, (node, 1));
             }
-            if let (Some((scale, _)), Some(group)) = (smaller.get(&*sample.op.id), level_group) {
-                let level = levels.of(&mut body.builder, *scale, |builder| {
+            if let (Some((repeats, _)), Some(group)) = (smaller.get(&*sample.op.id), level_group) {
+                let level = levels.of(&mut body.builder, repeats, |builder| {
                     (builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[group], [0.0; 2]), 0)
                 });
                 body.builder.link(level, (node, 1));

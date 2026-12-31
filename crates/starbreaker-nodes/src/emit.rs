@@ -22,6 +22,7 @@ mod steps;
 mod view;
 
 pub use attributes::{COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE, VERTEX_COLOR};
+pub(crate) use object_value::object_value;
 pub use object_value::object_value_attribute;
 pub(crate) use pixel::pixel_angle;
 pub use view::View;
@@ -235,7 +236,7 @@ impl<'g> Body<'_, 'g> {
         }
         let input = self.inputs[name];
         if input.class == InputClass::ObjectValue {
-            let socket = self.object_value(input);
+            let socket = object_value(&mut self.builder, input);
             self.sockets.insert(name, socket);
             return socket;
         }
