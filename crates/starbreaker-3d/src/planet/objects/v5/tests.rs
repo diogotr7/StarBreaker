@@ -217,6 +217,19 @@ fn a_plan_has_the_objects_of_the_rule_in_their_squares() {
             assert_eq!(PlacedObject { model: object.model, ..*found }, PlacedObject::from(*object));
         }
     }
+    // With fewer objects allowed the area is refused, and the two widths in the answer are the largest that fit.
+    let most = all.len() / 4 * 3;
+    let refused = plan(every).counted(&area, most as u64, &AtomicBool::new(false));
+    println!("{:?}", refused.blocked);
+    assert_eq!(refused.objects, all.len() as u64);
+    assert!(refused.blocked.is_some());
+    let fits = |large: f64, cover: f64| {
+        let inside = |object: &&ScatteredObject| area.with_width(if object.cover { cover } else { large }).contains(object.position.normalize(), 0.0);
+        all.iter().filter(inside).count() <= most
+    };
+    let (width, cover_width) = (refused.largest_width.unwrap(), refused.largest_ground_cover_width.unwrap());
+    assert!(width > 0.0 && fits(width, width) && !fits(width + 10.0, width + 10.0), "{width}");
+    assert!(cover_width > 0.0 && fits(area.width(), cover_width) && !fits(area.width(), cover_width + 10.0), "{cover_width}");
     // Both layers are there, and the cover is by far the denser one.
     let cover = all.iter().filter(|object| object.cover).count();
     assert!(cover > all.len() / 2 && cover < all.len(), "{cover} of {}", all.len());

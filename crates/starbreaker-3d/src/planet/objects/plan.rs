@@ -118,7 +118,7 @@ pub fn plan_objects(p4k: &MappedP4k, planet: &Planet, area: &Area, choice: Objec
     let squares = Squares { large: Some(area.clone()), cover };
     let empty = ObjectCount { kinds: BTreeMap::new(), objects: 0, memory: 0, blocked: None, largest_width: None, largest_ground_cover_width: None };
     let mut plan = ObjectPlan { container: planet.container.clone(), choice, squares, body, count: empty };
-    plan.count = plan.counted(area, stop);
+    plan.count = plan.counted(area, MOST_OBJECTS, stop);
     if stop.load(Ordering::Relaxed) {
         return Err(planet_error(&planet.container, "the count of its objects was stopped"));
     }
@@ -152,8 +152,9 @@ impl ObjectPlan {
         self.body.fill(squares, part, &mut |layer, object| if self.choice.has(object.kind) { add(layer, object) });
     }
 
-    /// After `stop` is set, the parts that are left have no objects, so the numbers are too small.
-    fn counted(&self, area: &Area, stop: &AtomicBool) -> ObjectCount {
+    /// More than `most` objects are blocked. After `stop` is set, the parts that are left have no objects, so the numbers are too
+    /// small.
+    pub(super) fn counted(&self, area: &Area, most: u64, stop: &AtomicBool) -> ObjectCount {
         let numbers = tally(self.body.parts(&self.squares), |part, add| {
             if !stop.load(Ordering::Relaxed) {
                 self.fill(&self.squares, part, &mut |layer, object| add((layer, object.kind)));
@@ -168,18 +169,18 @@ impl ObjectPlan {
         let [large, cover] = [of(Layer::Large), of(Layer::Cover)];
         let objects = large + cover;
         let (mut blocked, mut largest_width, mut largest_ground_cover_width) = (None, None, None);
-        if objects > MOST_OBJECTS {
-            let widest_area = widest(MOST_OBJECTS as usize, area.width(), |width| {
+        if objects > most {
+            let widest_area = widest(most as usize, area.width(), |width| {
                 let cover = self.squares.cover.as_ref().map(|cover| cover.with_width(width.min(cover.width())));
                 self.widths(area, &Squares { large: Some(area.with_width(width)), cover }, stop)
             });
-            let square = self.squares.cover.as_ref().filter(|_| large < MOST_OBJECTS);
+            let square = self.squares.cover.as_ref().filter(|_| large < most);
             largest_ground_cover_width = square.map(|cover| {
-                widest((MOST_OBJECTS - large) as usize, cover.width(), |width| self.widths(area, &Squares { large: None, cover: Some(cover.with_width(width)) }, stop))
+                widest((most - large) as usize, cover.width(), |width| self.widths(area, &Squares { large: None, cover: Some(cover.with_width(width)) }, stop))
             });
             largest_width = Some(widest_area);
             let cover = self.ground_cover_width().map(|width| (cover, width));
-            blocked = Some(too_many(large, area.width(), cover, widest_area, largest_ground_cover_width));
+            blocked = Some(too_many(large, area.width(), cover, most, widest_area, largest_ground_cover_width));
         }
         ObjectCount { kinds, objects, memory, blocked, largest_width, largest_ground_cover_width }
     }
@@ -218,7 +219,7 @@ fn widest(most: usize, width: f64, widths_in: impl Fn(f64) -> Vec<f64>) -> f64 {
 }
 
 /// Widths are in metres. `cover` has the number and the width of the ground cover.
-fn too_many(large: u64, width: f64, cover: Option<(u64, f64)>, largest_width: f64, largest_cover: Option<f64>) -> String {
+fn too_many(large: u64, width: f64, cover: Option<(u64, f64)>, most: u64, largest_width: f64, largest_cover: Option<f64>) -> String {
     let km = |metres: f64| metres / 1000.0;
     let (all, parts) = match cover {
         Some((cover, cover_width)) => (large + cover, format!(" ({large} large ones and {cover} of the ground cover, which is {} km wide)", km(cover_width))),
@@ -227,7 +228,7 @@ fn too_many(large: u64, width: f64, cover: Option<(u64, f64)>, largest_width: f6
     let area = largest_cover.map(|width| format!(". Or keep the area and take a ground cover at most {} km wide", km(width))).unwrap_or_default();
     format!(
         "an area {} km wide has {all} objects{parts}, and at most {} million fit. The largest width that fits is {} km{area}",
-        km(width), MOST_OBJECTS / 1_000_000, km(largest_width),
+        km(width), most as f64 / 1e6, km(largest_width),
     )
 }
 
@@ -289,10 +290,10 @@ mod tests {
     #[test]
     fn too_many_objects_say_how_many_and_what_fits() {
         assert_eq!(
-            too_many(3_000_000, 10_000.0, Some((9_000_000, 9000.0)), 6420.0, Some(4100.0)),
+            too_many(3_000_000, 10_000.0, Some((9_000_000, 9000.0)), MOST_OBJECTS, 6420.0, Some(4100.0)),
             "an area 10 km wide has 12000000 objects (3000000 large ones and 9000000 of the ground cover, which is 9 km wide), and at most 5 million fit. \
              The largest width that fits is 6.42 km. Or keep the area and take a ground cover at most 4.1 km wide",
         );
-        assert_eq!(too_many(6_000_000, 10_000.0, None, 9000.0, None), "an area 10 km wide has 6000000 objects, and at most 5 million fit. The largest width that fits is 9 km");
+        assert_eq!(too_many(6_000_000, 10_000.0, None, MOST_OBJECTS, 9000.0, None), "an area 10 km wide has 6000000 objects, and at most 5 million fit. The largest width that fits is 9 km");
     }
 }
