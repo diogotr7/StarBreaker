@@ -17,6 +17,7 @@ use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
 use super::blend_assembly::interior_parent_empty_name;
+use super::entity_export::read_metadata;
 use super::palette::{load_mtl_with_reason, resolve_material};
 use super::{
     DecomposedExport, ExportOptions, InteriorCgfEntry, InteriorContainerData, LoadedInteriors, check_socpak_decomposed_options, datacore_path_to_p4k,
@@ -68,7 +69,7 @@ pub fn export_models(
 /// The materials of `model`. `None`: they are not in the game data.
 pub(crate) fn model_materials(p4k: &MappedP4k, model: &ObjectModel) -> Option<MtlFile> {
     let path = datacore_path_to_p4k(&model.geometry);
-    let file = crate::socpak::read_geometry_file(p4k, &path);
+    let file = read_metadata(p4k, &path);
     resolve_material(p4k, model.material.as_deref().unwrap_or_default(), &path, file.as_deref())
 }
 

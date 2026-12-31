@@ -1,6 +1,7 @@
 //! The simpler levels of the models of placed objects, and how far from the camera each starts: [`Detail::of`].
 //!
-//! A level is a file of its own beside the model, `<model>_lod<n>.cgf`. The model has a distance for each in its `LODDistance` chunk.
+//! A level is a file of its own beside the model, `<model>_lod<n>.cgf`, with a mesh only: the
+//! rest is that of the model (`read_metadata`). The model has a distance for each in its `LODDistance` chunk.
 //! The game multiplies it by the size of the object, by the percentage of the rule that places the object ([`DetailRule`]) and by
 //! its settings for the graphics quality. These are those of the highest quality, read from the game's own setting files. The rule
 //! gives the level that the game drew for 45,705 of 45,719 objects on microTech and 4,487 of 4,493 on Nyx I (WOR-4923).
@@ -153,6 +154,7 @@ fn highest(text: &str, name: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::model_materials;
 
     #[test]
     fn a_setting_is_that_of_the_highest_quality() {
@@ -195,5 +197,12 @@ mod tests {
         assert_eq!(detail.levels.iter().map(|model| (model.first, model.from.len())).collect::<Vec<_>>(), [(4, 4), (8, 2), (4, 4), (0, 0)]);
         assert!(detail.models.len() == 10 && detail.models[5].geometry.ends_with("clf_a_lod2.cgf"), "{:?}", detail.models[5]);
         assert_eq!(detail.record(1)[1]["geometry"], format!("Objects/planets/{tree}_lod2.cgf"));
+        // The file of a level names no material: a level has that of the full model.
+        let material = |model: &ObjectModel| model_materials(p4k, model).and_then(|set| set.source_path);
+        for (number, model) in detail.levels.iter().enumerate() {
+            let full = material(&detail.models[number]);
+            assert!(full.is_some());
+            assert!((0..model.from.len()).all(|level| material(&detail.models[model.first as usize + level]) == full), "{:?}", detail.models[number]);
+        }
     }
 }
