@@ -5,7 +5,8 @@
 //! 32 bits are enough for them.
 //!
 //! The mesh of the area and of the rings around it has the height and the colours of the game ([`BodyGround`]). The colour depends on
-//! the distance from the camera, so there are three, and the material mixes them ([`GroundFades`]). At the end of the
+//! the distance from the camera, so there are three, and the material mixes them ([`GroundFades`]). A tech v4 body also has the textures of its ground
+//! ([`AreaTextures`]), with the colour under them and what says which one a point has. At the end of the
 //! rings height and colour go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
 //!
 //! The system file has a body as it stands at one hour of its day, and most places are then in the dark or in a low
@@ -15,18 +16,26 @@
 use glam::{DMat3, DQuat, DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
-use starbreaker_nodes::{GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer};
+use starbreaker_nodes::{
+    AreaColors, GROUND_CLIMATE, GROUND_COLOR, GROUND_COLOR_BARE, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer,
+};
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, AreaMesh, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
+use super::ground::{Area, AreaMesh, AreaTextures, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
 use super::shot::Shot;
 use super::sun::Sky;
-use super::{Planet, planet_error};
+use super::export::package_file;
+use super::{Planet, PlanetTech, planet_error};
 use crate::Error;
+use crate::decomposed::{OutputFiles, insert_binary_file};
 use crate::pipeline::blend_assembly::{METERS_PER_UNIT, Place, units};
 
 /// How far east of the area the sun stands, in degrees of longitude: half-way between sunrise and noon.
 const MORNING: f64 = 45.0;
+
+/// Steps of the climate and of the bedrock of a point from 0 to 1. Chosen.
+const CLIMATE_STEPS: f32 = 16384.0;
+const BEDROCK_STEPS: f32 = 256.0;
 
 /// The place of the scene on the body, in the axes of the body and in metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,6 +55,8 @@ pub(super) struct AreaGround<'a> {
     day_turn: f64,
     /// The metres from the camera between which the middle colour table comes in.
     middle_fade: [f64; 2],
+    /// The ground textures and the paths of their two images in the export.
+    textures: Option<(AreaTextures, [String; 2])>,
     /// From the axes of the scene to those of the star system.
     to_system: DQuat,
     /// To the sun, in the axes of the scene.
@@ -83,8 +94,8 @@ pub(super) fn area_package(planet: &Planet, area: &Area) -> String {
 
 impl<'a> AreaGround<'a> {
     /// `sea_level` is in the values of the height map. It fails for a body whose ground is not known and for an area over
-    /// the limit.
-    pub(super) fn of(p4k: &MappedP4k, planet: &Planet, sky: &Sky, area: &'a Area, sea_level: Option<f64>) -> Result<Self, Error> {
+    /// the limit. It writes the images of the textures to `files`.
+    pub(super) fn of(p4k: &MappedP4k, planet: &Planet, sky: &Sky, area: &'a Area, sea_level: Option<f64>, files: &mut OutputFiles) -> Result<Self, Error> {
         if let Some(reason) = area.blocked() {
             return Err(planet_error(&planet.container, reason));
         }
@@ -98,19 +109,36 @@ impl<'a> AreaGround<'a> {
         let points = mesh.collect(|point| {
             let (height, colors) = ground.point(point.up, point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
-            let colors = [colors.far, colors.close, colors.middle].map(|color| {
+            let soil = in_steps(colors.soil);
+            let colors = [colors.far, colors.close, colors.middle, colors.bare].map(|color| {
                 let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
                 [red, green, blue, to_byte(point.relief as f32)]
             });
-            (place.to_array().map(units), colors, (height / scale + offset) as f32)
+            (place.to_array().map(units), colors, (height / scale + offset) as f32, soil)
         });
-        let mut layers: Vec<_> = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().enumerate()
-            .map(|(index, name)| (name, VertexLayer::Color(points.iter().map(|(_, colors, _)| colors[index]).collect())))
+        let soils: Vec<_> = points.iter().map(|(.., soil)| *soil).collect();
+        let textures = match planet.tech {
+            // The points of the square come first.
+            PlanetTech::V4 => AreaTextures::of(p4k, planet, &soils[..(area.side() as usize).pow(2)])?,
+            PlanetTech::V5 => None,
+        };
+        let textures = textures.map(|textures| {
+            let package = area_package(planet, area);
+            let paths = [("ground_textures.png", &textures.image), ("ground_types.png", &textures.table)]
+                .map(|(name, image)| insert_binary_file(files, package_file(&package, name), image.clone()));
+            (textures, paths)
+        });
+        let names = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().chain(textures.is_some().then_some(GROUND_COLOR_BARE));
+        let mut layers: Vec<_> = names.enumerate()
+            .map(|(index, name)| (name, VertexLayer::Color(points.iter().map(|(_, colors, ..)| colors[index]).collect())))
             .collect();
-        if sea_level.is_some() {
-            layers.push((GROUND_HEIGHT, VertexLayer::Number(points.iter().map(|(_, _, height)| *height).collect())));
+        if textures.is_some() {
+            layers.push((GROUND_CLIMATE, VertexLayer::Vector(soils)));
         }
-        let vertices = points.into_iter().map(|(place, _, _)| place).collect();
+        if sea_level.is_some() {
+            layers.push((GROUND_HEIGHT, VertexLayer::Number(points.iter().map(|(_, _, height, _)| *height).collect())));
+        }
+        let vertices = points.into_iter().map(|(place, ..)| place).collect();
         let rest = mesh.rest.iter().map(|up| (*up * surface.radius).to_array().map(units)).collect();
         let with = |vertices, Faces { corners, offsets }: Faces, layers| MeshData { vertices, corners, offsets, layers };
 
@@ -124,6 +152,7 @@ impl<'a> AreaGround<'a> {
             height: origin.length() - surface.radius,
             day_turn: day_turn.rem_euclid(360.0),
             middle_fade: planet.surface.middle_colors_fade(),
+            textures,
             to_system,
             sun: to_system.inverse() * sky.sun.direction,
             shot: Shot::of_area(surface.radius, area.width(), |south| {
@@ -146,10 +175,14 @@ impl<'a> AreaGround<'a> {
         self.frame.origin
     }
 
-    /// Where the colours of the ground go over to each other, in Blender units.
-    pub(super) fn color_fades(&self) -> GroundFades {
+    /// The colours of the ground, with lengths in Blender units and paths from the export root.
+    pub(super) fn colors(&self) -> AreaColors<'_> {
         let units = |fade: [f64; 2]| fade.map(|metres| metres / METERS_PER_UNIT);
-        GroundFades { middle: units(self.middle_fade), far: units(TEXTURE_FADE) }
+        let origin = self.frame.origin / METERS_PER_UNIT;
+        AreaColors {
+            fades: GroundFades { middle: units(self.middle_fade), far: units(TEXTURE_FADE) },
+            textures: self.textures.as_ref().map(|(textures, [image, table])| textures.nodes(image, table, origin.to_array())),
+        }
     }
 
     /// The XYZ Euler angles from the axes of the scene to those of the sky.
@@ -161,7 +194,7 @@ impl<'a> AreaGround<'a> {
     pub(super) fn record(&self, name: &str) -> Json {
         let [latitude, longitude] = self.area.place();
         let DMat3 { x_axis: east, y_axis: north, z_axis: up } = self.frame.axes;
-        json!({
+        let mut record = json!({
             "object": name,
             "latitude": latitude,
             "longitude": longitude,
@@ -183,8 +216,19 @@ impl<'a> AreaGround<'a> {
                 "close_to_middle": self.middle_fade,
                 "to_far": TEXTURE_FADE,
             },
-        })
+        });
+        if let Some((textures, [image, table])) = &self.textures {
+            record["textures"] = textures.record(image, table);
+        }
+        record
     }
+}
+
+/// The climate and the bedrock of a point with fewer digits, for a smaller file. A step of the climate is 1/128 of an entry of the table of the ground
+/// textures: finer than the strip at its edge where the types mix. It goes down, so the point stays in its entry and on its side of the edge of bedrock.
+fn in_steps([humidity, temperature, bedrock]: [f32; 3]) -> [f32; 3] {
+    let down = |value: f32, steps: f32| (value * steps).floor() / steps;
+    [down(humidity, CLIMATE_STEPS), down(temperature, CLIMATE_STEPS), down(bedrock, BEDROCK_STEPS)]
 }
 
 /// XYZ Euler angles in radians, as Blender has them.
@@ -195,4 +239,20 @@ pub(super) fn euler(turn: DQuat) -> [f64; 3] {
 
 fn to_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_keeps_its_entry_and_its_side_of_the_edge_of_bedrock() {
+        for soil in [[0.123_456, 0.499_999, -0.000_1], [0.5, 0.503_9, 0.0], [1.0, 0.0, 0.000_1], [0.007_812_4, 0.007_812_5, -0.7]] {
+            let [humidity, temperature, bedrock] = in_steps(soil);
+            for (value, before) in [(humidity, soil[0]), (temperature, soil[1])] {
+                assert!((value * 128.0).floor() == (before * 128.0).floor() && before - value < 1.0 / 16384.0, "{soil:?}: {value}");
+            }
+            assert_eq!(bedrock >= 0.0, soil[2] >= 0.0, "{soil:?}: {bedrock}");
+        }
+    }
 }
