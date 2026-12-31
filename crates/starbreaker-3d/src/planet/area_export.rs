@@ -6,7 +6,7 @@
 //!
 //! The mesh of the area and of the rings around it has the height and the colours of the game ([`BodyGround`]). The colour depends on
 //! the distance from the camera, so there are three, and the material mixes them ([`GroundFades`]). A tech v4 body also has the textures of its ground
-//! ([`AreaTextures`]), with the colour under them and what says which one a point has. At the end of the
+//! ([`AreaTextures`]), with the colour and the smoothness under them and what says which one a point has. At the end of the
 //! rings height and colour go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
 //!
 //! The system file has a body as it stands at one hour of its day, and most places are then in the dark or in a low
@@ -17,7 +17,7 @@ use glam::{DMat3, DQuat, DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_nodes::{
-    AreaColors, GROUND_CLIMATE, GROUND_COLOR, GROUND_COLOR_BARE, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer,
+    AreaColors, GROUND_CLIMATE, GROUND_COLOR, GROUND_COLOR_BARE, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_GLOSS, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer,
 };
 use starbreaker_p4k::MappedP4k;
 
@@ -55,8 +55,8 @@ pub(super) struct AreaGround<'a> {
     day_turn: f64,
     /// The metres from the camera between which the middle colour table comes in.
     middle_fade: [f64; 2],
-    /// The ground textures and the paths of their two images in the export.
-    textures: Option<(AreaTextures, [String; 2])>,
+    /// The ground textures and the paths of their three images in the export.
+    textures: Option<(AreaTextures, [String; 3])>,
     /// From the axes of the scene to those of the star system.
     to_system: DQuat,
     /// To the sun, in the axes of the scene.
@@ -110,7 +110,7 @@ impl<'a> AreaGround<'a> {
             let (height, colors) = ground.point(point.up, point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
             let soil = in_steps(colors.soil);
-            let colors = [colors.far, colors.close, colors.middle, colors.bare].map(|color| {
+            let colors = [colors.far, colors.close, colors.middle, colors.bare, colors.gloss].map(|color| {
                 let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
                 [red, green, blue, to_byte(point.relief as f32)]
             });
@@ -124,11 +124,11 @@ impl<'a> AreaGround<'a> {
         };
         let textures = textures.map(|textures| {
             let package = area_package(planet, area);
-            let paths = [("ground_textures.png", &textures.image), ("ground_types.png", &textures.table)]
+            let paths = [("ground_textures.png", &textures.image), ("ground_bumps.png", &textures.bumps), ("ground_types.png", &textures.table)]
                 .map(|(name, image)| insert_binary_file(files, package_file(&package, name), image.clone()));
             (textures, paths)
         });
-        let names = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().chain(textures.is_some().then_some(GROUND_COLOR_BARE));
+        let names = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().chain(textures.iter().flat_map(|_| [GROUND_COLOR_BARE, GROUND_GLOSS]));
         let mut layers: Vec<_> = names.enumerate()
             .map(|(index, name)| (name, VertexLayer::Color(points.iter().map(|(_, colors, ..)| colors[index]).collect())))
             .collect();
@@ -181,7 +181,7 @@ impl<'a> AreaGround<'a> {
         let origin = self.frame.origin / METERS_PER_UNIT;
         AreaColors {
             fades: GroundFades { middle: units(self.middle_fade), far: units(TEXTURE_FADE) },
-            textures: self.textures.as_ref().map(|(textures, [image, table])| textures.nodes(image, table, origin.to_array())),
+            textures: self.textures.as_ref().map(|(textures, images)| textures.nodes(images.each_ref().map(String::as_str), origin.to_array())),
         }
     }
 
@@ -217,8 +217,8 @@ impl<'a> AreaGround<'a> {
                 "to_far": TEXTURE_FADE,
             },
         });
-        if let Some((textures, [image, table])) = &self.textures {
-            record["textures"] = textures.record(image, table);
+        if let Some((textures, images)) = &self.textures {
+            record["textures"] = textures.record(images);
         }
         record
     }

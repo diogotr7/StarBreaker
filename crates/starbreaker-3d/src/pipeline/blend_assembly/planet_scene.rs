@@ -250,8 +250,8 @@ impl PlanetScene<'_> {
             // The water needs the sight in the axes of the body, so the area has the turn of the body.
             let place = Place { rotation: self.body_rotation, ..Place::default() };
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
-            let paths = area.colors.textures.map(|textures| [textures.image, textures.table].map(|path| self.from_package(path)));
-            let textures = area.colors.textures.zip(paths.as_ref()).map(|(textures, [image, table])| GroundTextures { image, table, ..textures });
+            let paths = area.colors.textures.map(|textures| [textures.image, textures.bumps, textures.table].map(|path| self.from_package(path)));
+            let textures = area.colors.textures.zip(paths.as_ref()).map(|(textures, [image, bumps, table])| GroundTextures { image, bumps, table, ..textures });
             let tree = library.area_tree(ptrs, &surface, &AreaColors { textures, ..area.colors }, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
             // The ground gives the light of the haze. Cycles would take each of its millions of faces for a lamp, which
@@ -509,12 +509,12 @@ mod tests {
         has_images(&on_ground, &["climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
         // The images of the ground textures are in the package of the area.
         let textures = GroundTextures {
-            image: "Data/x/textures.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,
+            image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,
             origin: [0.0, 0.0, 295.5], repeats: 1000.0,
         };
         let textured = AreaScene { colors: AreaColors { textures: Some(textures), ..area.colors }, ..area };
         let textured = BlendFile::parse(&PlanetScene { area: Some(textured), ..scene.clone() }.write().unwrap()).unwrap();
-        has_images(&textured, &["climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
+        has_images(&textured, &["bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
         assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);

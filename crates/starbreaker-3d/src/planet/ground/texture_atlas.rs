@@ -1,14 +1,15 @@
 //! The images of the ground textures of an area, for its package: [`AreaTextures::of`].
 //!
-//! The package has the colour textures that the points of the area have, and no others, in one image with their smaller levels as the game has them
-//! ([`TextureAtlas`] says where). A second image is the table of the game that gives each climate its texture, with the numbers of that image.
+//! The package has the textures that the points of the area have, and no others, in one image with their smaller levels as the game has them
+//! ([`TextureAtlas`] says where). A second image has their normals and their smoothness at the same places. A third one is the table of the game that gives each climate its texture, with the numbers of that image.
 //! A ring around the area can have a type that the area has not. It then keeps its mean colour.
 
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use rayon::prelude::*;
 use serde_json::{Value as Json, json};
-use starbreaker_nodes::{self as nodes, GROUND_CLIMATE, GROUND_COLOR_BARE, NO_TEXTURE, TextureAtlas};
+use starbreaker_dds::DdsFile;
+use starbreaker_nodes::{self as nodes, GROUND_CLIMATE, GROUND_COLOR_BARE, GROUND_GLOSS, NO_TEXTURE, TextureAtlas};
 use starbreaker_p4k::MappedP4k;
 
 use super::textures::{TEXTURE_FADE, TextureTypes, texture_repeats};
@@ -23,13 +24,14 @@ const TEXTURE_SIZE: u32 = 1024;
 /// The textures of an area as files.
 pub(in crate::planet) struct AreaTextures {
     pub atlas: TextureAtlas,
-    /// The PNG files of the textures and of the table.
+    /// The PNG files of the colours, of the bumps and of the table.
     pub image: Vec<u8>,
+    pub bumps: Vec<u8>,
     pub table: Vec<u8>,
     table_size: u32,
     bedrock: Option<u32>,
-    /// The files of the game, in the order of the image.
-    sources: Vec<String>,
+    /// The files of the game with the colour and with the bumps, in the order of the image.
+    sources: Vec<[String; 2]>,
     repeats: f64,
 }
 
@@ -42,10 +44,16 @@ impl AreaTextures {
         if sources.is_empty() {
             return Ok(None);
         }
-        let textures = sources.par_iter().map(|file| read_levels(p4k, file)).collect::<Result<Vec<_>, Error>>()?;
+        let sources = sources.into_iter().map(|file| Ok([file.clone(), bump_path(p4k, file)?])).collect::<Result<Vec<_>, Error>>()?;
+        let read = |[color, bumps]: &[String; 2]| Ok((read_levels(p4k, color, color_texels)?, read_levels(p4k, bumps, bump_texels)?));
+        let (colors, bumps): (Vec<_>, Vec<_>) = sources.par_iter().map(read).collect::<Result<Vec<_>, Error>>()?.into_iter().unzip();
         let numbers = numbers(&used);
         let table: Vec<u8> = types.table.iter().map(|place| numbers[usize::from(*place)]).collect();
-        let (atlas, texels) = draw(&textures);
+        let (atlas, texels) = draw(&colors);
+        let (atlas_of_bumps, bumps) = draw(&bumps);
+        if atlas != atlas_of_bumps {
+            return Err(planet_error(&planet.container, format!("the levels of the ground textures are {atlas:?}, and those of their bumps {atlas_of_bumps:?}")));
+        }
         let bad = |what| planet_error(&planet.container, format!("the {what} of the ground textures could not be written as PNG"));
         let [width, height] = atlas.dimensions();
         let table_size = types.size() as u32;
@@ -53,27 +61,29 @@ impl AreaTextures {
         Ok(Some(Self {
             atlas,
             image: png(&texels, [width, height], ExtendedColorType::Rgb8).ok_or_else(|| bad("image"))?,
+            bumps: png(&bumps, [width, height], ExtendedColorType::Rgb8).ok_or_else(|| bad("bumps"))?,
             table: png(&table, [table_size; 2], ExtendedColorType::L8).ok_or_else(|| bad("table"))?,
             table_size,
             bedrock: (bedrock != NO_TEXTURE).then_some(bedrock.into()),
-            sources: sources.into_iter().map(|file| normalize_source_path(p4k, file)).collect(),
+            sources: sources.into_iter().map(|files| files.map(|file| normalize_source_path(p4k, &file))).collect(),
             repeats: texture_repeats(planet.radius.into()),
         }))
     }
 
-    /// For the material. `origin` is that of the scene from the centre of the body, in its axes and in units of the scene.
-    pub(in crate::planet) fn nodes<'a>(&self, image: &'a str, table: &'a str, origin: [f64; 3]) -> nodes::GroundTextures<'a> {
-        nodes::GroundTextures { image, atlas: self.atlas, table, table_size: self.table_size, bedrock: self.bedrock, origin, repeats: self.repeats }
+    /// For the material. `images` are the paths of the colours, the bumps and the table. `origin` is that of the scene from the centre of the body, in its axes and in units of the scene.
+    pub(in crate::planet) fn nodes<'a>(&self, [image, bumps, table]: [&'a str; 3], origin: [f64; 3]) -> nodes::GroundTextures<'a> {
+        nodes::GroundTextures { image, bumps, atlas: self.atlas, table, table_size: self.table_size, bedrock: self.bedrock, origin, repeats: self.repeats }
     }
 
     /// The record `area.textures`.
-    pub(in crate::planet) fn record(&self, image: &str, table: &str) -> Json {
+    pub(in crate::planet) fn record(&self, [image, bumps, table]: &[String; 3]) -> Json {
         let TextureAtlas { size, levels, textures } = self.atlas;
         let types: Vec<Json> = self.sources.iter().zip(0..textures)
-            .map(|(source, texture)| json!({ "source": source, "places": (0..levels).map(|level| self.atlas.place(texture, level).0).collect::<Vec<_>>() }))
+            .map(|([source, bumps], texture)| json!({ "source": source, "bumps": bumps, "places": (0..levels).map(|level| self.atlas.place(texture, level).0).collect::<Vec<_>>() }))
             .collect();
         json!({
             "image": image,
+            "bumps": bumps,
             "size": size,
             "levels": levels,
             "types": types,
@@ -81,7 +91,7 @@ impl AreaTextures {
             "bedrock": self.bedrock,
             "repeats": self.repeats,
             "fade": TEXTURE_FADE,
-            "layers": { "under": GROUND_COLOR_BARE, "climate": GROUND_CLIMATE },
+            "layers": { "under": GROUND_COLOR_BARE, "gloss": GROUND_GLOSS, "climate": GROUND_CLIMATE },
         })
     }
 }
@@ -104,17 +114,39 @@ fn numbers(used: &[bool]) -> Vec<u8> {
     used.iter().map(|used| if *used { next += 1; next - 1 } else { NO_TEXTURE }).collect()
 }
 
-/// The levels of a texture from [`TEXTURE_SIZE`] on, as sRGB texels.
-fn read_levels(p4k: &MappedP4k, path: &str) -> Result<Vec<Vec<u8>>, Error> {
+/// The image with the normals and the smoothness of the texture `color`: the game names the two by one rule, `x_diff` and `x_ddna`.
+fn bump_path(p4k: &MappedP4k, color: &str) -> Result<String, Error> {
+    let end = color.len().checked_sub("_diff.dds".len()).filter(|end| color.is_char_boundary(*end) && color[*end..].eq_ignore_ascii_case("_diff.dds"));
+    let path = end.map(|end| format!("{}_ddna.dds", &color[..end])).filter(|path| p4k.entry_case_insensitive(path).is_some());
+    path.ok_or_else(|| planet_error(color, "the ground texture has no image `_ddna.dds` beside its `_diff.dds`"))
+}
+
+/// A level of a colour texture as sRGB texels.
+fn color_texels(image: &DdsFile, level: usize) -> Result<Vec<u8>, String> {
+    let rgba = image.decode_rgba(level).map_err(|error| error.to_string())?;
+    Ok(rgba.as_chunks::<4>().0.iter().flat_map(|[red, green, blue, _]| [*red, *green, *blue]).collect())
+}
+
+/// A level of a bump image as the texels of [`pack_bumps`].
+fn bump_texels(image: &DdsFile, level: usize) -> Result<Vec<u8>, String> {
+    let normals = image.decode_signed_bc5_to_float_rg(level).map_err(|error| error.to_string())?.ok_or("the normals are not signed BC5")?;
+    let gloss = image.decode_alpha_mip(level).map_err(|error| error.to_string())?;
+    Ok(pack_bumps(&normals, &gloss))
+}
+
+/// The normal along `u` and `v` of the texture, from -1 to 1 in 127 steps to each side of 128, and the smoothness. The game has the part along `v` first
+/// (`UnpackNormalMap`).
+fn pack_bumps(normals: &[f32], gloss: &[u8]) -> Vec<u8> {
+    let byte = |lean: f32| (128.0 + 127.0 * lean).round() as u8;
+    normals.as_chunks::<2>().0.iter().zip(gloss).flat_map(|([along_v, along_u], gloss)| [byte(*along_u), byte(*along_v), *gloss]).collect()
+}
+
+/// The levels of an image from [`TEXTURE_SIZE`] on, with 3 bytes for each texel.
+fn read_levels(p4k: &MappedP4k, path: &str, texels: impl Fn(&DdsFile, usize) -> Result<Vec<u8>, String>) -> Result<Vec<Vec<u8>>, Error> {
     let image = read_dds(p4k, path)?;
     let first = (0..image.mip_count()).find(|level| image.dimensions(*level) == (TEXTURE_SIZE, TEXTURE_SIZE))
         .ok_or_else(|| planet_error(path, format!("the ground texture has no level of {TEXTURE_SIZE} x {TEXTURE_SIZE}")))?;
-    (first..image.mip_count())
-        .map(|level| {
-            let rgba = image.decode_rgba(level).map_err(|error| planet_error(path, error))?;
-            Ok(rgba.as_chunks::<4>().0.iter().flat_map(|[red, green, blue, _]| [*red, *green, *blue]).collect())
-        })
-        .collect()
+    (first..image.mip_count()).map(|level| texels(&image, level).map_err(|error| planet_error(path, error))).collect()
 }
 
 /// One image with the levels that all textures have. The rest of it is black, and the material reads none of it.
@@ -180,7 +212,7 @@ mod tests {
             let under = sum.map(|sum| sum / count);
             let climate = types.table.iter().position(|kind| usize::from(*kind) == place).unwrap();
             let before = srgb(textures.soil([climate % size, climate / size].map(|at| (at as f64 + 0.5) / size as f64)).over(under));
-            let levels = read_levels(&p4k, file).unwrap();
+            let levels = read_levels(&p4k, file, color_texels).unwrap();
             // A pixel of the scene camera is as large as a texel at 7 m, and at two times that for each level.
             let apart: Vec<[f64; 3]> = levels[..4].par_iter()
                 .map(|level| {
@@ -209,6 +241,11 @@ mod tests {
         }
         assert_eq!(used_types(&types, &[[0.9, 0.1, -0.01], [1.0, 1.0, -0.01]]), [false, false, true, true]);
         assert_eq!(numbers(&[false, true, false, true]), [NO_TEXTURE, 0, NO_TEXTURE, 1]);
+    }
+
+    #[test]
+    fn a_bump_has_the_lean_along_u_first() {
+        assert_eq!(pack_bumps(&[1.0, 0.0, 0.0, -1.0, 0.5, 0.25], &[7, 8, 9]), [128, 255, 7, 1, 128, 8, 160, 192, 9]);
     }
 
     #[test]

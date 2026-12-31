@@ -10,7 +10,7 @@ use crate::{AreaColors, Ground, GroundFades, PlanetSurface};
 /// Three textures of 4 x 4 texels with the levels of 4, 2 and 1.
 const ATLAS: TextureAtlas = TextureAtlas { size: 4, levels: 3, textures: 3 };
 const TEXTURES: GroundTextures = GroundTextures {
-    image: "//textures.png", atlas: ATLAS, table: "//types.png", table_size: 2, bedrock: Some(2), origin: [100.0, -200.0, 250.0], repeats: 240_000.0,
+    image: "//textures.png", bumps: "//bumps.png", atlas: ATLAS, table: "//types.png", table_size: 2, bedrock: Some(2), origin: [100.0, -200.0, 250.0], repeats: 240_000.0,
 };
 const FAR: [f64; 3] = [0.1, 0.2, 0.3];
 const BARE: [f64; 3] = [0.4, 0.3, 0.05];
