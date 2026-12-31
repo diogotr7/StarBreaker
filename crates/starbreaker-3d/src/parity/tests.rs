@@ -17,11 +17,30 @@ fn names_drop_lod_and_blender_suffixes() {
 }
 
 #[test]
-fn position_hash_ignores_order_but_not_values() {
+fn positions_match_in_any_order_and_not_with_another_value() {
     let a = [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]];
-    let b = [[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]];
-    assert_eq!(position_hash(a.into_iter()), position_hash(b.into_iter()));
-    assert_ne!(position_hash(a.into_iter()), position_hash([[0.0, 0.0, 0.0], [1.0, 2.0, 3.001]].into_iter()));
+    assert!(same_positions(&a, &[[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]]));
+    assert!(same_positions(&a, &[[1.0, 2.0, 2.999_999_8], [0.0, -1e-7, 0.0]]), "rounding, also over the side of a cell");
+    assert!(!same_positions(&a, &[[0.0, 0.0, 0.0], [1.0, 2.0, 3.000_01]]), "the least decal lift");
+    assert!(!same_positions(&a, &[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]), "each vertex has its own");
+}
+
+/// WOR-4888: the modifier of the object lifts its decals, so the summary has them lifted, as a GLB does.
+#[test]
+fn a_decal_is_where_the_modifier_puts_it() {
+    use crate::pipeline::{blend_assembly::VertexGroup, mesh_to_blend};
+    let mut mesh = synthetic().0;
+    mesh.positions.truncate(3);
+    mesh.indices.truncate(3);
+    mesh.submeshes[0].num_indices = 3;
+    mesh.submeshes[0].num_vertices = 3;
+    (mesh.normals, mesh.uvs, mesh.colors, mesh.skin) = (None, None, None, None);
+    mesh.morph_targets.clear();
+    let decals = vec![VertexGroup { name: "starbreaker_decal_offset".into(), vertex_indices: vec![0, 1], weights: [(1, 0.5)].into_iter().collect() }];
+    let blend = mesh_to_blend("print", &mesh, &None, None, Some(&decals), &[], &[]).unwrap();
+    let shown = &from_blend(&blend, "print.blend", &|_| None).unwrap().meshes["print"].positions;
+    // 5 mm along the normal of the flat triangle, by weight; the vertex outside the group stays.
+    assert!(same_positions(shown, &[[0.0, 0.0, 0.005], [1.0, 0.0, 0.0025], [0.0, 1.0, 0.0]]), "{shown:?}");
 }
 
 fn summary(vertices: usize) -> Summary {

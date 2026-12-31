@@ -4,7 +4,7 @@
 //! name; weights split per morph target; material parameters from the
 //! animation's extras).
 
-use super::{Channel, ClipSummary, MeshSummary, Summary, insert_unique, normalize_name, position_hash};
+use super::{Channel, ClipSummary, MeshSummary, Summary, insert_unique, normalize_name};
 
 fn json_chunk(glb: &[u8]) -> Result<serde_json::Value, String> {
     if glb.len() < 20 || &glb[..4] != b"glTF" {
@@ -81,7 +81,7 @@ pub fn from_glb(glb: &[u8]) -> Result<Summary, String> {
             }
         }
         m.vertices = positions.len();
-        m.positions = position_hash(positions.into_iter());
+        m.positions = positions;
         m.material_slots = materials.len();
         let mut morphs: Vec<String> = json["meshes"][mesh.index()]["extras"]["targetNames"]
             .as_array()
