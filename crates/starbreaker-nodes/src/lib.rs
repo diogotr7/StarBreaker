@@ -103,7 +103,7 @@ pub use placed_objects::{placed_objects_group, write_points, Point, PointValue, 
 pub use planet::{Ground, PlanetSurface, GROUND_COLOR, GROUND_HEIGHT};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use planet_air_inside::{AirInside, AirInsideLayout, AirLayer, AirPart, LightInside};
-pub use planet_clouds::{CloudPhases, CloudShell};
+pub use planet_clouds::{CloudPhases, CloudShell, extinction_to_sun};
 pub use planet_sea::{Ice, Sea, SeaLook, SeaPart};
 pub use planet_water::Water;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
