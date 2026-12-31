@@ -646,6 +646,7 @@ impl SubMaterial {
     /// placeholder because they derive per-pixel smoothness from the `_ddna` alpha
     /// channel. Without per-pixel smoothness texture data, the literal 0.0 roughness
     /// creates an unrealistic mirror finish. Use a default of 0.5 for these shaders.
+    /// Glass has its own rule ([`crate::glass::roughness`]).
     pub fn roughness(&self) -> f32 {
         let smoothness = (self.shininess / 255.0).clamp(0.0, 1.0);
         let roughness = 1.0 - smoothness;
@@ -666,7 +667,6 @@ impl SubMaterial {
         s.contains("hardsurface")
             || s.contains("layerblend")
             || s == "illum"
-            || self.shader_family() == ShaderFamily::GlassPbr
     }
 
     /// glTF metallic factor derived from authored response data.
@@ -1830,16 +1830,6 @@ mod tests {
                 TextureSemanticRole::NormalGloss,
             ]
         );
-    }
-
-    #[test]
-    fn scope_pbr_uses_per_pixel_smoothness_for_roughness() {
-        // ScopePBR is glass-family; with the per-pixel smoothness placeholder
-        // (Shininess = 255 -> roughness 0) it must fall back to the glass default
-        // rather than rendering an unrealistic mirror finish.
-        let mut material = dummy_submaterial("ScopePBR", "");
-        material.shininess = 255.0;
-        assert_eq!(material.roughness(), 0.5);
     }
 
     #[test]
