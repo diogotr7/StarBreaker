@@ -80,6 +80,8 @@ fn below(width: f64) -> f64 {
 pub(super) fn count_outward<T: Send + Sync>(
     most: usize, area_width: f64, mut parts: Vec<(f64, T)>, find: impl Fn(&T, bool, &mut dyn FnMut(Layer, ObjectKind, f64)) + Sync,
 ) -> Counted {
+    // They come from a circle around the area, so some lie outside it.
+    parts.retain(|(least, _)| *least <= area_width);
     parts.sort_by(|(one, _), (other, _)| one.total_cmp(other));
     // The threads take the parts in their order until more than `enough` objects are there. No thread waits for another one. The number
     // is how many parts they took.
@@ -111,9 +113,8 @@ pub(super) fn count_outward<T: Send + Sync>(
     let too_many = limit.map(|limit| {
         // The ground cover that fits beside all of the large objects is not wider than the limit, so only the large ones are missing.
         // To count them can take longer than all until here, so an estimate comes first.
-        let widest = parts.last().map_or(0.0, |(least, _)| *least);
         let within = tally.large.iter().filter(|width| **width <= limit).count();
-        let mut large = tally.large.len().max((within as f64 * (widest / limit).powi(2)) as usize);
+        let mut large = tally.large.len().max((within as f64 * (area_width / limit).powi(2)) as usize);
         if large < most {
             large = tally.large.len() + count(rest, most - tally.large.len(), false).0.large.len();
         }
