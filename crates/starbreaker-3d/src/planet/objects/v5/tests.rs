@@ -136,9 +136,11 @@ fn the_objects_of_nyx1_stand_where_the_game_has_them() {
         let (count, all) = (found.len(), wanted.len());
         let (mut missing, mut off) = (HashMap::<_, u32>::new(), Vec::new());
         for object in &wanted {
-            // The frame keeps a place in steps of 16 cm along the ground.
-            let same = |(name, other): &(String, ScatteredObject)| name == object.model && other.position.distance(object.at) < 0.4;
-            let Some(place) = found.iter().position(same) else {
+            // The frame keeps a place in steps of 16 cm along the ground. Two objects of a model can stand 36 cm apart, so the nearest counts.
+            let near = found.iter().enumerate().filter(|(_, (name, _))| name == object.model)
+                .map(|(place, (_, other))| (place, other.position.distance(object.at)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((place, _)) = near.filter(|(_, distance)| *distance < 0.4) else {
                 *missing.entry(object.model).or_default() += 1;
                 continue;
             };
@@ -161,7 +163,8 @@ fn the_objects_of_nyx1_stand_where_the_game_has_them() {
         // The frame has a few objects that this ground, which is off by some centimetres, just gives or does not give.
         assert!(off.len() * 100 >= all * 97 && found.len() * 100 <= all * 3, "{missing:?}");
         assert!(good.iter().all(|share| *share > 0.97), "{good:?}");
-        assert!(off.iter().all(|off| off.2 <= 1 && off.3 <= 1 && off.4 <= 1), "size, health and season are at most a step off");
+        let far: Vec<_> = off.iter().filter(|off| off.2 > 1 || off.3 > 1 || off.4 > 1).collect();
+        assert!(far.is_empty(), "size, health and season are at most a step off: {far:?}");
     }
 }
 
