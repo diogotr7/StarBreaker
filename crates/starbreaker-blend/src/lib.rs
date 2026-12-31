@@ -187,6 +187,8 @@ pub const ATTR_TYPE_FLOAT3: i16 = 7;
 pub const ATTR_TYPE_BYTE_COLOR: i16 = 9;
 /// `AttrType::ColorFloat` (`FLOAT_COLOR`): four floats, stored as written.
 pub const ATTR_TYPE_FLOAT_COLOR: i16 = 10;
+/// Four numbers: w, x, y, z.
+pub const ATTR_TYPE_QUATERNION: i16 = 11;
 pub const ATTR_STORAGE_ARRAY: u8 = 0;
 
 // ── IDProperty type codes ─────────────────────────────────────────────────────

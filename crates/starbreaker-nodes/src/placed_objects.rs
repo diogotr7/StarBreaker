@@ -1,0 +1,185 @@
+//! Many placed objects as the points of one mesh: [`write_points`] writes the points, and
+//! [`placed_objects_group`] is the node group of the modifier that puts a model on each point.
+//!
+//! The nodes choose nothing: a point has the position, the rotation, the size and the number of its model. A model is a
+//! child of one collection. `Collection Info` sorts the children by name, with a number in the name as a number, so the
+//! caller starts the names with the number of the model.
+//!
+//! The viewport shows a box for each object, the render shows the model: a view of a million trees is slow (WOR-4696).
+
+use starbreaker_blend::node_tree::{NodeGroup, SocketValue, TreeKind};
+use starbreaker_blend::{PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, ATTR_TYPE_QUATERNION};
+
+use crate::builder::{Builder, Setting};
+use crate::mesh_object::{new_mesh, write_attributes, Attribute};
+
+/// The name of the modifier and of its node group.
+pub const PLACED_OBJECTS_MODIFIER: &str = "StarBreaker Placed Objects";
+/// The point attributes: the rotation (w, x, y, z), the size as a factor, and the number of the model.
+const ROTATION: &str = "starbreaker_rotation";
+const SIZE: &str = "starbreaker_size";
+const MODEL: &str = "starbreaker_model";
+
+/// One placed object.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub position: [f32; 3],
+    /// A unit quaternion: w, x, y, z.
+    pub rotation: [f32; 4],
+    pub size: f32,
+    pub model: i32,
+}
+
+/// Write a mesh of points, with no edge and no face, at `ptr`.
+pub fn write_points(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, points: &[Point]) {
+    fn column<const N: usize>(points: &[Point], of: impl Fn(&Point) -> [[u8; 4]; N]) -> Vec<u8> {
+        points.iter().flat_map(|point| of(point).into_iter().flatten()).collect()
+    }
+    let attribute = |name, data_type, data| Attribute { name, data_type, domain: ATTR_DOMAIN_POINT, count: points.len(), data };
+    let attributes = [
+        attribute("position", ATTR_TYPE_FLOAT3, column(points, |point| point.position.map(f32::to_le_bytes))),
+        attribute(ROTATION, ATTR_TYPE_QUATERNION, column(points, |point| point.rotation.map(f32::to_le_bytes))),
+        attribute(SIZE, ATTR_TYPE_FLOAT, column(points, |point| [point.size.to_le_bytes()])),
+        attribute(MODEL, ATTR_TYPE_INT, column(points, |point| [point.model.to_le_bytes()])),
+    ];
+    let attributes_ptr = ptrs.alloc();
+    new_mesh()
+        .text("id.name", &format!("ME{name}"))
+        .i32("totvert", i32::try_from(points.len()).expect("Blender counts the points of a mesh in 32 bits"))
+        .ptr("attribute_storage.dna_attributes", attributes_ptr)
+        .i32("attribute_storage.dna_attributes_num", attributes.len() as i32)
+        .write(out, b"ME\0\0", ptr);
+    write_attributes(ptrs, out, attributes_ptr, &attributes, Vec::new());
+}
+
+/// The group that puts a child of the collection at the address `models` on each point.
+pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64) -> NodeGroup {
+    let geometry = [("Geometry", SocketValue::Geometry)];
+    let mut group = NodeGroup::new(ptrs, PLACED_OBJECTS_MODIFIER, &geometry, &geometry);
+    group.kind = TreeKind::Geometry;
+    let input = group.input_node(ptrs, [600.0, 200.0]);
+    let output = group.output_node(ptrs, [1000.0, 0.0]);
+    let mut builder = Builder { ptrs, tree: &mut group.tree };
+    let set = |builder: &mut Builder, node: usize, name: &str, value: SocketValue| {
+        let socket = builder.input(node, name);
+        builder.tree.set_input(socket, value).expect("node_catalogue.json has the types of the sockets");
+    };
+
+    // The children keep their own transforms: a model can have more than one object.
+    let children = builder.add("GeometryNodeCollectionInfo");
+    set(&mut builder, children, "Collection", SocketValue::Collection(models));
+    set(&mut builder, children, "Separate Children", SocketValue::Bool(true));
+    let model = builder.output(children, "Instances");
+    let boxes = builder.add("GeometryNodeBoundBox");
+    builder.tree.node_mut(boxes).location = [200.0, -150.0];
+    builder.link(model, builder.input(boxes, "Geometry"));
+    let in_view = builder.add("GeometryNodeIsViewport");
+    builder.tree.node_mut(in_view).location = [200.0, 100.0];
+    let shown = builder.add("GeometryNodeSwitch");
+    builder.set(shown, "input_type", Setting::Text("GEOMETRY"));
+    let [choice, off, on] = ["Switch", "False", "True"].map(|name| builder.input(shown, name));
+    let node = builder.tree.node_mut(shown);
+    node.location = [400.0, 0.0];
+    node.retype_input(off.1, SocketValue::Geometry);
+    node.retype_input(on.1, SocketValue::Geometry);
+    node.retype_output(0, SocketValue::Geometry);
+    builder.link((in_view, 0), choice);
+    builder.link(model, off);
+    builder.link(builder.output(boxes, "Bounding Box"), on);
+
+    let instances = builder.add("GeometryNodeInstanceOnPoints");
+    builder.tree.node_mut(instances).location = [800.0, 0.0];
+    set(&mut builder, instances, "Pick Instance", SocketValue::Bool(true));
+    builder.link((input, 0), builder.input(instances, "Points"));
+    builder.link((shown, 0), builder.input(instances, "Instance"));
+    let attributes = [
+        (MODEL, "INT", SocketValue::Int(0), "Instance Index"),
+        (ROTATION, "QUATERNION", SocketValue::Rotation([0.0; 3]), "Rotation"),
+        (SIZE, "FLOAT", SocketValue::Float(0.0), "Scale"),
+    ];
+    for (row, (name, data_type, value, socket)) in (1u8..).zip(attributes) {
+        let read = builder.add("GeometryNodeInputNamedAttribute");
+        builder.set(read, "data_type", Setting::Text(data_type));
+        set(&mut builder, read, "Name", SocketValue::Text(name));
+        let number = builder.output(read, "Attribute");
+        let node = builder.tree.node_mut(read);
+        node.location = [600.0, -150.0 * f32::from(row)];
+        node.retype_output(number.1, value);
+        builder.link(number, builder.input(instances, socket));
+    }
+    builder.link((instances, 0), (output, 0));
+    group
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh_object::{SceneObject, Shows};
+    use starbreaker_blend::dna::layout;
+    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
+    use starbreaker_blend::{NodesModifier, BLEND_MAGIC};
+
+    #[test]
+    fn a_point_has_its_position_rotation_size_and_model() {
+        let points = [
+            Point { position: [1.0, 2.0, 3.0], rotation: [1.0, 0.0, 0.0, 0.0], size: 0.5, model: 0 },
+            Point { position: [-4.0, 5.0, 6.0], rotation: [0.5, 0.5, -0.5, 0.5], size: 1.25, model: 7 },
+        ];
+        let mut out = BLEND_MAGIC.to_vec();
+        write_points(&mut PtrAlloc::new(0x1000), &mut out, 0x99, "things", &points);
+        let file = BlendFile::parse(&out).unwrap();
+        let mesh = file.ids(b"ME").next().unwrap();
+        let count = |field: &str| i32_at(mesh.data, layout("Mesh").offset(field));
+        assert_eq!(["totvert", "totedge", "totpoly", "totloop"].map(count), [2, 0, 0, 0]);
+        assert_eq!(ptr_at(mesh.data, layout("Mesh").offset("poly_offset_indices")), 0, "a mesh with no face has no list of them");
+
+        let heads = file.block(ptr_at(mesh.data, layout("Mesh").offset("attribute_storage.dna_attributes"))).unwrap();
+        let data = |ptr: u64| file.block(ptr).unwrap().data;
+        let read: Vec<_> = heads.data.chunks(layout("Attribute").size).map(|head| {
+            let (name, array) = (data(ptr_at(head, 0)), data(ptr_at(head, 16)));
+            assert_eq!((head[10], ptr_at(array, 16)), (ATTR_DOMAIN_POINT, 2));
+            (cstr(name, 0, name.len()), i16_at(head, 8), data(ptr_at(array, 0)))
+        }).collect();
+        let floats = |data: &[u8]| (0..data.len() / 4).map(|index| f32_at(data, 4 * index)).collect::<Vec<_>>();
+        assert_eq!(read.iter().map(|(name, kind, _)| (*name, *kind)).collect::<Vec<_>>(), [("position", 7), (ROTATION, 11), (SIZE, 5), (MODEL, 3)]);
+        assert_eq!(floats(read[0].2), [1.0, 2.0, 3.0, -4.0, 5.0, 6.0]);
+        assert_eq!(floats(read[1].2), [1.0, 0.0, 0.0, 0.0, 0.5, 0.5, -0.5, 0.5]);
+        assert_eq!(floats(read[2].2), [0.5, 1.25]);
+        assert_eq!([0, 4].map(|at| i32_at(read[3].2, at)), [0, 7]);
+    }
+
+    #[test]
+    fn the_modifier_puts_the_picked_model_on_each_point_and_a_box_in_the_view() {
+        let mut ptrs = PtrAlloc::new(0x1000);
+        let group = placed_objects_group(&mut ptrs, 0x77);
+        let tree = &group.tree;
+        let node = |idname: &str| tree.nodes().iter().position(|node| node.idname() == idname).unwrap();
+        let (instances, shown) = (node("GeometryNodeInstanceOnPoints"), node("GeometryNodeSwitch"));
+        let source = |to: usize, socket: &str| tree.source(tree.input(to, socket).unwrap()).unwrap().0;
+        let children = node("GeometryNodeCollectionInfo");
+        let value = |node: usize, socket: &str| tree.node_ref(node).inputs().nth(tree.input(node, socket).unwrap().1).unwrap().value;
+        assert_eq!(value(children, "Collection"), SocketValue::Collection(0x77));
+        assert_eq!(["Separate Children", "Reset Children"].map(|socket| value(children, socket)), [SocketValue::Bool(true), SocketValue::Bool(false)]);
+        assert_eq!(value(instances, "Pick Instance"), SocketValue::Bool(true));
+        assert_eq!([source(instances, "Instance"), source(shown, "Switch")], [shown, node("GeometryNodeIsViewport")]);
+        assert_eq!([source(shown, "False"), source(shown, "True")], [children, node("GeometryNodeBoundBox")]);
+        for (socket, name) in [("Instance Index", MODEL), ("Rotation", ROTATION), ("Scale", SIZE)] {
+            assert_eq!(value(source(instances, socket), "Name"), SocketValue::Text(name));
+        }
+        assert!(tree.nodes().iter().all(|node| !node.idname().contains("Random") && !node.idname().contains("Distribute")));
+
+        let modifier = NodesModifier::new(&mut ptrs, group.ptr());
+        let object = SceneObject {
+            name: "things", shows: Shows::Modified { ptr: 0x99, name: PLACED_OBJECTS_MODIFIER, modifier }, parent: 0, location: [0.0; 3],
+            rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false, properties: Vec::new(),
+        };
+        let mut out = BLEND_MAGIC.to_vec();
+        object.write(&mut ptrs, &mut out);
+        group.write(&mut out).unwrap();
+        let file = BlendFile::parse(&out).unwrap();
+        let object = file.ids(b"OB").next().unwrap();
+        assert_eq!(ptr_at(object.data, layout("Object").offset("data")), 0x99);
+        let [stored] = file.list(object.data, layout("Object").offset("modifiers"))[..] else { panic!("one modifier") };
+        assert_eq!(ptr_at(stored.data, layout("NodesModifierData").offset("node_group")), file.ids(b"NT").next().unwrap().old_ptr);
+    }
+}

@@ -79,13 +79,18 @@ impl PlanetScene<'_> {
     }
 }
 
-/// A collection with the `objects` at `ptr`.
-pub(super) fn write_collection(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, objects: &[u64]) {
-    let entries: Vec<(u64, u64)> = objects.iter().map(|object| (ptrs.alloc(), *object)).collect();
+/// A collection with the `objects` and the collections `children` at `ptr`.
+pub(super) fn write_collection(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, objects: &[u64], children: &[u64]) {
+    let [entries, children] = [objects, children].map(|list| list.iter().map(|of| (ptrs.alloc(), *of)).collect::<Vec<(u64, u64)>>());
+    let addresses = |entries: &[(u64, u64)]| entries.iter().map(|(entry, _)| *entry).collect::<Vec<_>>();
     let mut block = Record::from_bytes("Collection", build_collection(name, 0, 0, 0, 0));
-    block.list("gobject", &entries.iter().map(|(entry, _)| *entry).collect::<Vec<_>>()).i8("color_tag", NO_COLOR);
+    block.list("gobject", &addresses(&entries)).list("children", &addresses(&children)).i8("color_tag", NO_COLOR);
     block.write(out, b"GR\0\0", ptr);
     for (entry, data) in linked_collection_object_data(&entries) {
         write_block(out, b"DATA", SDNA_IDX_COLLECTION_OBJECT, entry, 1, &data);
+    }
+    // The entry of a child collection has the layout of that of an object.
+    for (entry, data) in linked_collection_object_data(&children) {
+        write_block(out, b"DATA", SDNA_IDX_COLLECTION_CHILD, entry, 1, &data);
     }
 }

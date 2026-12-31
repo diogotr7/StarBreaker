@@ -16,6 +16,7 @@
 //! - [`probe_tree`]: the material of an environment probe box, for the Game match lighting mode.
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
+//! - [`write_points`], [`placed_objects_group`]: many placed objects as the points of one mesh, and the modifier that puts a model on each.
 //! - [`zones_group`]: the modifier that takes the covered zones out of a character's body or garment.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
@@ -59,6 +60,7 @@ mod mip;
 mod mip_chain;
 mod names;
 mod palette;
+mod placed_objects;
 pub mod plan;
 mod planet;
 mod planet_air;
@@ -93,6 +95,7 @@ pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
+pub use placed_objects::{placed_objects_group, write_points, Point, PLACED_OBJECTS_MODIFIER};
 pub use planet::{Ground, PlanetSurface};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use planet_clouds::{CloudPhases, CloudShell};

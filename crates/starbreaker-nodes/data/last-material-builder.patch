@@ -1,3 +1,27 @@
+diff --git a/blender_addon/scripts/dump_node_data.py b/blender_addon/scripts/dump_node_data.py
+index 222dc8e3d..40dcebffd 100644
+--- a/blender_addon/scripts/dump_node_data.py
++++ b/blender_addon/scripts/dump_node_data.py
+@@ -53,6 +53,8 @@ FORMAT = (5, 1)
+ DATA = ADDON_ROOT.parent / "crates" / "starbreaker-nodes" / "data"
+ LINE_WIDTH = 240  # one socket is one line
+ _NODE_TYPE = re.compile(r"(Shader|Geometry|Function)Node(?!Tree$)\w+|NodeGroupInput|NodeGroupOutput|NodeFrame|NodeReroute")
++#: Types that only the exporter uses: the points that carry the placed objects of a planet (WOR-4757).
++_EXPORTER_NODE_TYPES = {"GeometryNodeBoundBox", "GeometryNodeCollectionInfo", "GeometryNodeInstanceOnPoints", "GeometryNodeIsViewport"}
+ _CATALOGUE_TREES = {"ShaderNodeTree": "shader", "GeometryNodeTree": "geometry"}
+ 
+ 
+@@ -77,8 +79,8 @@ def build_fixed_groups() -> None:
+ 
+ 
+ def used_node_types() -> list[str]:
+-    """Each node type that the add-on's code names in a string."""
+-    found = set()
++    """Each node type that the add-on's code names in a string, and those of the exporter."""
++    found = set(_EXPORTER_NODE_TYPES)
+     for path in sorted((ADDON_ROOT / "starbreaker_addon").rglob("*.py")):
+         for item in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+             if isinstance(item, ast.Constant) and isinstance(item.value, str) and _NODE_TYPE.fullmatch(item.value):
 diff --git a/blender_addon/starbreaker_addon/runtime/importer/to_principled.py b/blender_addon/starbreaker_addon/runtime/importer/to_principled.py
 index 36164ca4d..09ea75ceb 100644
 --- a/blender_addon/starbreaker_addon/runtime/importer/to_principled.py

@@ -95,6 +95,53 @@
    ],
    "outputs": [{"identifier": "Result", "name": "Result", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
   },
+  "GeometryNodeBoundBox": {
+   "name": "Bounding Box",
+   "width": 140.0,
+   "type": 1042,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Use Radius", "name": "Use Radius", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 1}}
+   ],
+   "outputs": [
+    {"identifier": "Bounding Box", "name": "Bounding Box", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null},
+    {
+     "identifier": "Min",
+     "name": "Min",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {
+     "identifier": "Max",
+     "name": "Max",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ]
+  },
+  "GeometryNodeCollectionInfo": {
+   "name": "Collection Info",
+   "width": 140.0,
+   "type": 1023,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": {"struct": "NodeGeometryCollectionInfo", "transform_space": 0},
+   "settings": {"transform_space": {"type": "ENUM", "default": "ORIGINAL", "values": {"ORIGINAL": 0, "RELATIVE": 1}}},
+   "inputs": [
+    {"identifier": "Collection", "name": "Collection", "idname": "NodeSocketCollection", "type": 11, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueCollection", "value": null}},
+    {"identifier": "Separate Children", "name": "Separate Children", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}},
+    {"identifier": "Reset Children", "name": "Reset Children", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}
+   ],
+   "outputs": [{"identifier": "Instances", "name": "Instances", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
   "GeometryNodeDeleteGeometry": {
    "name": "Delete Geometry",
    "width": 140.0,
@@ -182,6 +229,42 @@
      "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
     }
    ]
+  },
+  "GeometryNodeInstanceOnPoints": {
+   "name": "Instance on Points",
+   "width": 140.0,
+   "type": 1092,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Points", "name": "Points", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Selection", "name": "Selection", "idname": "NodeSocketBool", "type": 4, "flag": 192, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 1}},
+    {"identifier": "Instance", "name": "Instance", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Pick Instance", "name": "Pick Instance", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}},
+    {"identifier": "Instance Index", "name": "Instance Index", "idname": "NodeSocketInt", "type": 6, "flag": 192, "limit": 1, "default": {"struct": "bNodeSocketValueInt", "subtype": 0, "value": 0, "min": -2147483648, "max": 2147483647}},
+    {"identifier": "Rotation", "name": "Rotation", "idname": "NodeSocketRotation", "type": 14, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRotation", "value_euler": [0.0, 0.0, 0.0]}},
+    {
+     "identifier": "Scale",
+     "name": "Scale",
+     "idname": "NodeSocketVectorXYZ",
+     "type": 1,
+     "flag": 64,
+     "limit": 1,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 29, "value": [1.0, 1.0, 1.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ],
+   "outputs": [{"identifier": "Instances", "name": "Instances", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
+  "GeometryNodeIsViewport": {
+   "name": "Is Viewport",
+   "width": 140.0,
+   "type": 1024,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [],
+   "outputs": [{"identifier": "Is Viewport", "name": "Is Viewport", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
   },
   "GeometryNodeJoinGeometry": {
    "name": "Join Geometry",

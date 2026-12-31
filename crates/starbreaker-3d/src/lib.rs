@@ -59,6 +59,7 @@ pub use pipeline::{
     ExportedFileKind, MaterialMode,
     DecalPart, take_lod1_decal_uvs,
     archive_entity_index, assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
+    ModelLibrary, export_models,
     dump_hierarchy, inspect_socpak_hierarchy, load_invisible_ports, query_animation_controller_source,
     add_built_in_loadout_repairs, find_archive_mesh, resolve_archive_loadout, resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_reusing_assets, socpaks_to_decomposed_blend_with_progress,

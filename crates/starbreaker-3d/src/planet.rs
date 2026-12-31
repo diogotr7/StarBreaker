@@ -20,6 +20,8 @@
 //! [`Ground`] answers the height and the colour of the ground near the surface, with the ground tiles
 //! of the game. [`area_cost`] says what an [`Area`] of it costs, and [`named_places`] lists the places on it.
 //!
+//! [`PlacedObjects`] lists the rocks, trees and plants of an area for the scene. No rule makes it yet.
+//!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
 //!
@@ -41,6 +43,7 @@ mod far_colors;
 mod ground;
 mod images;
 mod material;
+mod placed;
 mod places;
 mod sea;
 mod sea_snow;
@@ -61,6 +64,7 @@ pub use export::{export_planet, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors};
 pub use ground::{Area, AreaCost, Ground, GroundSettings, area_cost};
 pub use material::SurfaceMaterial;
+pub use placed::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
 pub use places::{NamedPlace, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
