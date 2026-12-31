@@ -222,6 +222,7 @@ pub(super) fn volume_clouds() -> Value {
         "Scattering": {
             "Beta": [0.4, 0.8, 1.2], "Albedo": 0.8, "FwdEccentricity": 0.8, "BwdEccentricity": -0.3, "PreferredScatteringDirection": 0.5,
             "NumOctaves": 5, "OctaveAttenuation": 0.5, "OctaveContribution": 0.6, "OctaveEccentricityAttenuation": 0.7,
+            "LocalAsymmetryEstimateUnitLength": 0.1, "UseSunlightOctaveAttenuation": false, "Ao": { "Strength": 4.0, "LocalInfluence": 0.25 },
             "EdgeAlbedoControl": {
                 "Amplitude": 0.02, "DensityRamp": 0.5, "DensityFalloff": 2.0, "OpticalDepthFalloff": 0.3, "AmbientOcclusionInfluence": 0.25,
             },
@@ -270,11 +271,18 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     part["Textures"]["TintGradientMap"] = "textures/moon/tint.dds".into();
     part["Animation"]["EnableDynamicGlobalPropertyMap"] = false.into();
     let first = clouds.scattering.coefficients().unwrap();
+    // The shader has 4 octaves, and none is dimmed less than it is weakened.
+    assert_eq!((clouds.scattering.drawn_octaves(), clouds.scattering.drawn_attenuation()), (4, 0.6));
+    assert_eq!((clouds.scattering.air_octaves, &clouds.scattering.occlusion), (false, &CloudOcclusion { strength: 4.0, local: 0.25 }));
     let scattering = part["Scattering"].as_object_mut().unwrap();
     scattering.remove("Beta");
+    // Most files do not have these two.
+    scattering.remove("UseSunlightOctaveAttenuation");
+    scattering.remove("Ao");
     scattering.insert("BetaEx".into(), json!([0.5, 1.0, 1.5]));
     let clouds = read(&json).unwrap().volume_clouds.unwrap();
     assert_eq!((clouds.tint_gradient.as_deref(), clouds.stencil), (Some(r"Data\Textures\Moon\tint.dds"), None));
+    assert_eq!((clouds.scattering.air_octaves, &clouds.scattering.occlusion), (true, &CloudOcclusion { strength: 5.0, local: 0.5 }));
     let near = |got: glam::DVec3, wanted: [f64; 3]| assert!(got.abs_diff_eq(wanted.into(), 1e-6), "{got}");
     for coefficients in [first, clouds.scattering.coefficients().unwrap()] {
         near(coefficients[0], [0.4, 0.8, 1.2]);

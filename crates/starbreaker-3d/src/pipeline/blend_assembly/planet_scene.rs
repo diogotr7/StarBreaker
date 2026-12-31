@@ -433,11 +433,12 @@ mod tests {
         // The clouds have a collection of their own, and the air has one before it. Their shell is a child of the body and casts shadows, and it is around the air.
         let tables = PlanetAir { rayleigh: "Data/x/cr.exr", mie: "Data/x/cm.exr", light: "Data/x/cl.exr", top: 1.01, mie_g: 0.5 };
         let phases = starbreaker_nodes::CloudPhases {
-            forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7,
+            forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7, air_octaves: true,
+            forward_through: [0.9; 3],
         };
         let clouds = PlanetClouds {
             layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005,
-            scatter: [0.9; 3], extinction: [1.0; 3], phases,
+            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], phases,
         };
         let surface = BodySurface::Planet(PlanetBody { clouds: Some(clouds), ..planet });
         let cloudy = BlendFile::parse(&PlanetScene { surface, ..scene.clone() }.write().unwrap()).unwrap();

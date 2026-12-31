@@ -35,6 +35,7 @@ fn rule(clouds: &VolumeClouds) -> CloudRule<'_> {
         erosion_noise: Volume::even([0.3; 2]),
         layer: LAYER,
         levels: [0.0; 2],
+        local_length: 7.0,
     }
 }
 
@@ -47,19 +48,28 @@ fn the_layer_has_the_sums_and_the_heights_of_the_rule() {
     let clouds = clouds();
     let rule = rule(&clouds);
     // At 0.3 of the way down.
-    for (u, wanted) in [(0.25, [0.040_725, 0.94]), (0.75, [0.009_522, 0.56])] {
+    for (u, wanted) in [(0.25, [0.040_725, 0.859_159]), (0.75, [0.009_522, 0.363_330])] {
         let got = rule.density(&rule.place([u, 0.5]), DVec3::Z, LAYER[1] - 0.3 * (LAYER[1] - LAYER[0]));
         near(got[0], wanted[0]);
         near(got[1], wanted[1]);
     }
     let map = CloudMap::of(&rule, None).unwrap();
     assert_eq!((map.size, map.tints.is_none()), ([2, 1], true));
-    for (got, wanted) in map.sums.iter().zip([[4.865_696, 0.336_343, 0.995_375], [0.604_570, 0.419_839, 0.586_817]]) {
+    for (got, wanted) in map.sums.iter().zip([[4.865_696, 0.335_424, 0.988_930], [0.604_570, 0.396_761, 0.389_582]]) {
         got.iter().zip(wanted).for_each(|(got, wanted)| near(f64::from(*got), wanted));
     }
-    near(map.radius, 1.026_995_1);
-    near(map.seen_radius, 1.026_960_9);
-    near(map.cover(0.05), (0.439_893 + 0.362_415) / 2.0);
+    near(map.radius, 1.026_998_0);
+    near(map.seen_radius, 1.026_964_6);
+    near(map.cover(0.05), (0.439_378 + 0.347_530) / 2.0);
+    map.forward_through.into_iter().zip([0.912871, 0.91875, 0.924691]).for_each(|(got, wanted)| near(got, wanted));
+}
+
+/// No cloud lets all the light of the sky through, whatever the type map has there.
+#[test]
+fn a_place_with_no_cloud_has_no_occlusion() {
+    let clouds = clouds();
+    let rule = CloudRule { stencil: Some(map([1, 1], &[[0.0; 4]], true)), ..rule(&clouds) };
+    assert_eq!(rule.density(&rule.place([0.75, 0.5]), DVec3::Z, LAYER[0]), [0.0, 1.0]);
 }
 
 #[test]

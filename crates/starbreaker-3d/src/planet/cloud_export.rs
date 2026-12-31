@@ -37,6 +37,10 @@ pub(super) struct CloudImages<'a> {
     /// Per kilometre of the game.
     scatter: [f64; 3],
     extinction: [f64; 3],
+    /// See [`CloudMap`].
+    forward_through: [f64; 3],
+    /// `InscatterTint` of the air, which the game gives the light of the clouds too.
+    light_tint: [f64; 3],
     /// The part of the body that they hide.
     cover: f64,
 }
@@ -74,6 +78,8 @@ impl<'a> CloudImages<'a> {
             thickness: (rule.layer[1] - rule.layer[0]) / GAME_RADIUS,
             scatter: scatter.to_array(),
             extinction: extinction.to_array(),
+            forward_through: map.forward_through,
+            light_tint: planet.atmosphere.shading.inscatter_tint.map(f64::from),
             cover: map.cover(extinction.element_sum() / 3.0),
         }))
     }
@@ -91,14 +97,17 @@ impl<'a> CloudImages<'a> {
             thickness: self.thickness,
             scatter: self.scatter,
             extinction: self.extinction,
+            light_tint: self.light_tint,
             phases: CloudPhases {
                 forward: scattering.forward.into(),
                 backward: scattering.backward.into(),
                 preferred: scattering.preferred.into(),
                 octaves: scattering.drawn_octaves(),
-                attenuation: scattering.octave_attenuation.into(),
+                attenuation: scattering.drawn_attenuation().into(),
                 contribution: scattering.octave_contribution.into(),
                 eccentricity: scattering.octave_eccentricity.into(),
+                air_octaves: scattering.air_octaves,
+                forward_through: self.forward_through,
             },
         }
     }
@@ -131,7 +140,9 @@ impl<'a> CloudImages<'a> {
             "cover": self.cover,
             "scatter": self.scatter,
             "extinction": self.extinction,
-            "octaves": { "game_data": clouds.scattering.octaves, "drawn": clouds.scattering.drawn_octaves() },
+            "forward_through": self.forward_through,
+            "light_tint": self.light_tint,
+            "octaves": { "game_data": clouds.scattering.octaves, "drawn": clouds.scattering.drawn_octaves(), "attenuation": clouds.scattering.drawn_attenuation() },
             "air": { "rayleigh": rayleigh, "mie": mie, "light": light },
         })
     }
@@ -146,6 +157,6 @@ fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64) -> Result<Cl
     let types: Map = read_map(p4k, &clouds.type_map, false)?;
     Ok(CloudRule {
         clouds, property, types, stencil: changed(&clouds.stencil)?, type_offset: changed(&clouds.type_offset)?, shape_noise, erosion_noise,
-        layer: CloudRule::layer(clouds, radius), levels,
+        layer: CloudRule::layer(clouds, radius), levels, local_length: CloudRule::game_length(clouds.scattering.local_length, radius),
     })
 }
