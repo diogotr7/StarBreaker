@@ -70,7 +70,7 @@ fn each_texel_has_the_gloss_of_the_layer_and_of_the_palette() {
         let (material, texels) = written(&game, palette_gloss);
         assert_roughness(texels, factor);
         let pbr = &material["pbrMetallicRoughness"];
-        assert!(pbr["roughnessFactor"].is_null(), "1 is the default: the texture holds all of it");
+        assert_eq!(pbr["roughnessFactor"].as_f64(), Some(1.0), "the texture holds all of it");
         assert_eq!(pbr["metallicFactor"].as_f64(), Some(0.0));
         let repeat = &pbr["metallicRoughnessTexture"]["extensions"]["KHR_texture_transform"]["scale"];
         assert_eq!(*repeat, serde_json::json!([6.0, 6.0]));

@@ -1591,7 +1591,7 @@ mod tests {
     fn a_layered_texture_has_its_roughness_in_a_texture() {
         let textured = painted_layer_pbr(Some(named_palette()), true);
         assert!(textured["metallicRoughnessTexture"]["index"].is_u64(), "{textured}");
-        assert!(textured["roughnessFactor"].is_null(), "1 is the default");
+        assert_eq!(textured["roughnessFactor"].as_f64(), Some(1.0));
         let flat = painted_layer_pbr(Some(named_palette()), false);
         assert!(flat["metallicRoughnessTexture"].is_null());
         assert_eq!(flat["roughnessFactor"].as_f64().unwrap() as f32, layered_material_file().materials[0].roughness());
