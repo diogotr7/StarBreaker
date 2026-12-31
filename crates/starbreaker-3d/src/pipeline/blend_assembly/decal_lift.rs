@@ -28,6 +28,21 @@ pub(super) fn hull_decal_lift(vehicle_length: Option<f32>) -> f64 {
     }
 }
 
+/// Whether a material file (or its sidecar) is one of the outside of a ship: under `/ships/`, with no `_int_`.
+pub(super) fn is_hull_material(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.contains("/ships/") && !lower.contains("_int_")
+}
+
+/// The most that the decals of an object of a character go up. `size`: the box of its mesh.
+pub(super) fn item_lift_limit(size: [f32; 3], scale: [f32; 3]) -> f64 {
+    // As `Object.dimensions` of Blender. A flat side does not count.
+    let sides = size.iter().zip(scale).map(|(side, scale)| side * scale.abs());
+    let thinnest = sides.filter(|side| *side > 0.0).min_by(f32::total_cmp);
+    let (least, most) = ITEM_LIFT_RANGE;
+    thinnest.map_or(most, |side| (f64::from(side) * ITEM_LIFT_PER_THICKNESS).clamp(least, most))
+}
+
 /// The decal lift of each object of a package.
 pub(super) struct DecalLifts {
     hull: f64,
@@ -43,13 +58,7 @@ impl DecalLifts {
 
     /// A character with these objects.
     pub(super) fn of_character(refs_by_asset: &HashMap<String, Vec<LinkedMeshRef>>) -> Self {
-        let limit = |mesh_ref: &LinkedMeshRef| {
-            // As `Object.dimensions` of Blender. A flat side does not count.
-            let sides = mesh_ref.size.iter().zip(mesh_ref.object_scale).map(|(side, scale)| side * scale.abs());
-            let thinnest = sides.filter(|side| *side > 0.0).min_by(f32::total_cmp);
-            let (least, most) = ITEM_LIFT_RANGE;
-            thinnest.map_or(most, |side| (f64::from(side) * ITEM_LIFT_PER_THICKNESS).clamp(least, most))
-        };
+        let limit = |mesh_ref: &LinkedMeshRef| item_lift_limit(mesh_ref.size, mesh_ref.object_scale);
         let limits = refs_by_asset.iter().flat_map(|(asset, refs)| {
             refs.iter().map(move |mesh_ref| ((asset.to_ascii_lowercase(), mesh_ref.object_name.clone()), limit(mesh_ref)))
         });
@@ -59,11 +68,7 @@ impl DecalLifts {
     /// The strength of the modifier on this object (metres): the lift of the hull for the outside of a ship (a
     /// material file under `/ships/` with no `_int_`), else 1 mm, and no more than the limit of the object.
     pub(super) fn strength(&self, instance: &LinkedMeshInstance) -> f64 {
-        let is_hull = !instance.is_interior
-            && instance.material_sidecar.as_ref().is_some_and(|sidecar| {
-                let lower = sidecar.to_lowercase();
-                lower.contains("/ships/") && !lower.contains("_int_")
-            });
+        let is_hull = !instance.is_interior && instance.material_sidecar.as_deref().is_some_and(is_hull_material);
         let lift = if is_hull { self.hull } else { MIN_DECAL_OFFSET_STRENGTH };
         let limit = self.limits.get(&(instance.mesh_asset.to_ascii_lowercase(), instance.source_object_name.clone()));
         limit.map_or(lift, |limit| lift.min(*limit))

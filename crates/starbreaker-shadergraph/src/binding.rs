@@ -27,9 +27,9 @@
 //! wrong value without a message.
 //! Numeric lookup and packing in `values` distinguish invalid authored values
 //! from absent sources before applying any binding defaults.
-//! `engine_slots` is the engine's default texture of an empty slot, by the
-//! slot name of the texture declaration ([`slot_default`]), or by its
-//! `TexUsage` for a Star Engine slot ([`declaration_default`]).
+//! `engine_slots` is the engine's default texture of a slot with no picture,
+//! by the `TexUsage` of the texture declaration ([`declaration_default`]), and
+//! of a slot whose file does not load ([`failed_load_default`]).
 //! `object` has the rules for the values that the object gives and for the
 //! cover of a second material ([`ObjectRule`], [`CoverRule`]).
 
@@ -37,7 +37,7 @@ mod engine_slots;
 mod object;
 mod values;
 
-pub use engine_slots::{NO_TEXTURE, SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
+pub use engine_slots::{NO_TEXTURE, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, failed_load_default};
 pub use object::{BitsAs, CoverRule, ObjectRule, ObjectValue, PlacedBuild, WordBits};
 
 use values::{Source, pack, source};

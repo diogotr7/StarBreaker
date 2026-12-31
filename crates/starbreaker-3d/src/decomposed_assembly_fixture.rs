@@ -2,13 +2,14 @@
 use starbreaker_datacore::dcb_builder::DcbBuilder;
 use starbreaker_datacore::loadout::LoadoutNode;
 use starbreaker_datacore::types::{
-    CigGuid, DataMapping, Pointer, PropertyDefinition, Record, StringId2, StructDefinition,
+    CigGuid, DataMapping, Pointer, PropertyDefinition, Record, StringId, StringId2, StructDefinition,
 };
 
 pub(super) const GEOMETRY: &str = "Test/synthetic.cgf";
 pub(super) const MATERIAL: &str = "Test/synthetic.mtl";
 
-pub(super) fn database_bytes() -> Vec<u8> {
+/// `picture`: the `decalTexture` of a palette tree with the name of the root entity.
+pub(super) fn database_bytes(picture: Option<&str>) -> Vec<u8> {
     let mut b = DcbBuilder::new();
     let filename = b.add_string1("synthetic.xml");
     let geometry = b.add_string1(GEOMETRY);
@@ -87,7 +88,51 @@ pub(super) fn database_bytes() -> Vec<u8> {
     });
     b.instance_data.extend_from_slice(&geometry.0.to_le_bytes());
     b.instance_data.extend_from_slice(&material.0.to_le_bytes());
+    if let Some(picture) = picture {
+        add_palette_tree(&mut b, filename, picture);
+    }
     b.build()
+}
+
+/// TintPaletteTree.root -> TintPalette, with a `decalTexture` and the red of its
+/// `entryA.tintColor`: a tree without that is no palette to the exporter.
+fn add_palette_tree(b: &mut DcbBuilder, file_name_offset: StringId, picture: &str) {
+    let tree = b.struct_defs.len() as u16;
+    // The structs are in this order. A property: name, struct of its class, data type.
+    let structs: [(&str, u32, &[(&str, u16, u16)]); 4] = [
+        ("TintPaletteTree", 5, &[("root", tree + 1, 0x10)]),
+        ("TintPalette", 5, &[("decalTexture", 0, 0x0a), ("entryA", tree + 2, 0x10)]),
+        ("TintPaletteEntry", 1, &[("tintColor", tree + 3, 0x10)]),
+        ("SRGB8", 1, &[("r", 0, 0x06)]),
+    ];
+    for (index, (name, struct_size, properties)) in structs.into_iter().enumerate() {
+        let name_offset = b.add_string2(name);
+        b.struct_defs.push(StructDefinition {
+            name_offset,
+            parent_type_index: -1,
+            attribute_count: properties.len() as u16,
+            first_attribute_index: b.property_defs.len() as u16,
+            struct_size,
+        });
+        for &(name, struct_index, data_type) in properties {
+            let name_offset = b.add_string2(name);
+            b.property_defs.push(PropertyDefinition { name_offset, struct_index, data_type, conversion_type: 0, _padding: 0 });
+        }
+        b.data_mappings.push(DataMapping { struct_count: u32::from(index == 0), struct_index: i32::from(tree) + index as i32 });
+    }
+    let name_offset = b.add_string2("TintPaletteTree.synthetic_fps_weapon");
+    b.records.push(Record {
+        name_offset,
+        file_name_offset,
+        tag_offset: StringId2(-1),
+        struct_index: i32::from(tree),
+        id: CigGuid::from_bytes([9; 16]),
+        instance_index: 0,
+        struct_size: 5,
+    });
+    let picture = b.add_string1(picture);
+    b.instance_data.extend_from_slice(&picture.0.to_le_bytes());
+    b.instance_data.push(128);
 }
 
 pub(super) fn node(record: Record, name: &str) -> LoadoutNode {

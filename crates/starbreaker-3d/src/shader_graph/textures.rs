@@ -187,7 +187,7 @@ pub(crate) enum NotOneValue {
 /// What the engine binds to the empty slot of one shader texture.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EmptySlot {
-    /// The default texture of the slot (`starbreaker_shadergraph::binding::slot_default`).
+    /// The default texture of the slot (`starbreaker_shadergraph::binding::declaration_default`).
     Default(DefaultTexel),
     /// The slot's default texture is not one constant: its file, from the
     /// root of the game data, which the slot reads as an image (WOR-1287).
@@ -319,9 +319,10 @@ fn resolve(
                 && text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(PALETTE_DECAL_TEXTURE))
         });
     if palette_decal {
-        // The palette decal textures are one-channel stencil masks with
-        // linear values (R8_UNORM); the encoding is fixed, as the image
-        // differs between objects.
+        // The palette decal textures are stencil masks with linear values. The
+        // encoding and the channels are fixed, as the image differs between
+        // objects: the image has 0 in a channel that its file does not have
+        // (`decomposed::palette_decal`).
         let input = TextureInput {
             unorm: false,
             name: name.clone(),

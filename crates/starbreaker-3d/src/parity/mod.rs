@@ -4,8 +4,8 @@
 //! and check the keys against an [`Allowlist`] of known gaps.
 //!
 //! A summary holds, per mesh (by name, `_LOD<n>` / `.NNN` suffixes dropped):
-//! vertex and triangle counts, an order-independent hash of the positions
-//! (0.1 mm grid), normals, UV set count, colours, material slot count,
+//! vertex and triangle counts, the positions as drawn (compared in any order,
+//! [`same_positions`]), normals, UV set count, colours, material slot count,
 //! per-joint weight mass and morph target names; the skin joints' bind heads
 //! (CryEngine space); and per clip, each channel's key times (and morph
 //! weight values). Difference keys read `fixture/area/name/field`.
@@ -23,7 +23,8 @@ pub use glb::from_glb;
 pub struct MeshSummary {
     pub vertices: usize,
     pub triangles: usize,
-    pub positions: u64,
+    /// As drawn: a `.blend` lifts its decals with a modifier, a GLB holds them lifted.
+    pub positions: Vec<[f32; 3]>,
     pub normals: bool,
     pub uv_sets: usize,
     pub colors: bool,
@@ -72,16 +73,31 @@ pub fn normalize_name(name: &str) -> String {
     name.to_string()
 }
 
-/// Order-independent hash of positions on a 0.1 mm grid.
-pub(crate) fn position_hash(positions: impl Iterator<Item = [f32; 3]>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    positions
-        .map(|p| {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            p.map(|x| (x as f64 * 1e4).round() as i64).hash(&mut h);
-            h.finish()
+/// How far apart (metres, on each axis) one vertex may be in the two files: rounding, as the two
+/// files hold a mesh in other axes. Under the least lift that an export writes (`decal_lift::ITEM_LIFT_RANGE`).
+const POSITION_TOLERANCE: f32 = 5e-6;
+
+/// Whether each vertex of `a` has its own one of `b` at the same place, in any order.
+pub(crate) fn same_positions(a: &[[f32; 3]], b: &[[f32; 3]]) -> bool {
+    use std::collections::HashMap;
+    // Wider than the tolerance: a match is in the cell of the vertex or in one next to it.
+    let cell = |p: &[f32; 3]| p.map(|x| (f64::from(x) * 1e4).floor() as i64);
+    let mut left: HashMap<[i64; 3], Vec<[f32; 3]>> = HashMap::new();
+    for p in b {
+        left.entry(cell(p)).or_default().push(*p);
+    }
+    let apart = |p: &[f32; 3], q: &[f32; 3]| (0..3).map(|k| (p[k] - q[k]).abs()).fold(0.0, f32::max);
+    a.len() == b.len()
+        && a.iter().all(|p| {
+            let at = cell(p);
+            let near = (0..27).map(|n| [at[0] + n % 3 - 1, at[1] + n / 3 % 3 - 1, at[2] + n / 9 - 1]);
+            let nearest = near
+                .flat_map(|key| left.get(&key).into_iter().flatten().enumerate().map(move |(i, q)| (apart(p, q), key, i)))
+                .min_by(|x, y| x.0.total_cmp(&y.0));
+            let Some((_, key, i)) = nearest.filter(|(distance, ..)| *distance <= POSITION_TOLERANCE) else { return false };
+            left.get_mut(&key).expect("the cell of the match").swap_remove(i);
+            true
         })
-        .fold(0u64, u64::wrapping_add)
 }
 
 /// Insert under a unique key (`name`, then `name#2`, …).
@@ -128,7 +144,7 @@ pub fn diff(fixture: &str, glb: &Summary, blend: &Summary) -> Vec<String> {
         let fields: [(&str, bool); 7] = [
             ("vertices", g.vertices == b.vertices),
             ("triangles", g.triangles == b.triangles),
-            ("positions", g.positions == b.positions),
+            ("positions", same_positions(&g.positions, &b.positions)),
             ("normals", g.normals == b.normals),
             ("uv_sets", g.uv_sets == b.uv_sets),
             ("colors", g.colors == b.colors),

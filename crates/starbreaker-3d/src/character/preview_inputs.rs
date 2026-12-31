@@ -16,7 +16,7 @@ use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadercache::defaults::{TextureDeclarations, param_defaults, texture_declarations};
 use starbreaker_shadercache::{ShaderPak, cfxb, hlsl};
-use starbreaker_shadergraph::binding::{Table, declaration_default, tables};
+use starbreaker_shadergraph::binding::{Table, declaration_default, failed_load_default, tables};
 
 use super::preview_tint::{Params, saturate};
 use crate::mtl::SubMaterial;
@@ -183,18 +183,23 @@ impl ShaderFacts {
 
     /// What the shader texture `name` of `sub` reads: the file in its
     /// material slot (binding table), else the engine's default texture of
-    /// the declaration, else the table's assumed channels of an empty slot
-    /// (the order of the shader graph export, `shader_graph::textures`).
+    /// the declaration (of a failed load, for an entry with no file), else
+    /// the table's assumed channels of an empty slot (the order of the shader graph
+    /// export, `shader_graph::textures`).
     fn texture_source(&mut self, sub: &SubMaterial, flags: &BTreeSet<String>, name: &str) -> Option<Source> {
         let rule = self.tables.iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader))?.material_textures.get(name)?.clone();
         if let Some(t) = sub.texture_slots.iter().find(|t| t.slot.eq_ignore_ascii_case(&rule.slot) && !t.path.is_empty() && !t.is_virtual) {
             return Some(Source::File { path: t.path.clone(), attached: rule.attached, absent: rule.absent.map(|a| a.channels) });
         }
+        let has_entry = sub.authored_textures.iter().any(|t| t.slot.eq_ignore_ascii_case(&rule.slot));
         let declarations = &self.family(&sub.shader, flags).1;
         let default = declarations
             .slots
             .get(name)
-            .and_then(|slot| declaration_default(slot, declarations.usages.get(name).map(String::as_str)))
+            .map(|slot| {
+                let usage = declarations.usages.get(name).map(String::as_str);
+                if has_entry { failed_load_default(slot, usage) } else { declaration_default(usage) }
+            })
             .map(|d| Source::File { path: d.file.to_owned(), attached: rule.attached, absent: rule.absent.as_ref().map(|a| a.channels) });
         default.or_else(|| rule.absent.map(|a| Source::Constant(a.channels)))
     }

@@ -686,6 +686,24 @@ pub struct TextureTransformInfo {
     pub tex_coord: u32,
 }
 
+/// The gloss texture of the layer of a layered paint.
+#[derive(Debug, Clone)]
+pub enum LayerGlossMap {
+    /// The texture: a greyscale PNG of perceptual roughness.
+    Picture(Vec<u8>),
+    /// Its mean smoothness (0 to 1), for a GLB with no normal and gloss maps.
+    Mean(f32),
+}
+
+/// The gloss of a layered paint, before the gloss of the layer and of the palette.
+#[derive(Debug, Clone)]
+pub struct LayerGloss {
+    pub map: LayerGlossMap,
+    /// The mean smoothness (0 to 1) in the large normal map of the material, by
+    /// which the shader multiplies that of the layer. 1 with no such map.
+    pub large_map: f32,
+}
+
 /// Loaded texture data for glTF embedding, indexed by submaterial.
 #[derive(Debug, Clone)]
 pub struct MaterialTextures {
@@ -707,6 +725,15 @@ pub struct MaterialTextures {
     pub roughness_transform: Vec<Option<TextureTransformInfo>>,
     pub emissive_transform: Vec<Option<TextureTransformInfo>>,
     pub occlusion_transform: Vec<Option<TextureTransformInfo>>,
+    /// Per-submaterial: the diffuse texture is made from the material's layers
+    /// and holds their own colours, but not the palette's (`layer_paint`).
+    pub layered_base: Vec<bool>,
+    /// Per-submaterial: the gloss of the first layer, when `layered_base` is true
+    /// and the layer has a gloss texture. Its repeat is `roughness_transform`.
+    /// `roughness` is then `None`: the palette of the instance is a part of it.
+    pub layer_gloss: Vec<Option<LayerGloss>>,
+    /// Per-submaterial: the means of the textures of a glass material.
+    pub glass_maps: Vec<Option<crate::glass::GlassMaps>>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
     /// Per-submaterial alpha mode that replaces the material's own

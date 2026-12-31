@@ -98,9 +98,16 @@ class ArgumentTests(unittest.TestCase):
             cli_command.build_arguments("sb", "/root", "Me", gender="male", attach=["rifle"])
 
     def test_a_text_that_no_program_can_take_is_refused(self) -> None:
-        for name in ("a\0b", "\ud800"):
+        def arguments(name: str) -> list[str]:
+            return cli_command.build_arguments("sb", "/root", "Me", gender="male", wear=[name])
+
+        with self.assertRaises(cli_command.InvalidRequest):
+            arguments("a\0b")
+        if sys.platform == "win32":  # an argument is UTF-16 there, and a file name can hold half a pair
+            self.assertIn("--wear=\ud800", arguments("\ud800"))
+        else:
             with self.assertRaises(cli_command.InvalidRequest):
-                cli_command.build_arguments("sb", "/root", "Me", gender="male", wear=[name])
+                arguments("\ud800")
 
     def test_face_choices_go_with_choices_and_each_style(self) -> None:
         args = cli_command.build_arguments("sb", "/root", "Me", gender="male", choices="selected",
@@ -151,12 +158,15 @@ class FindProgramTests(unittest.TestCase):
 
     def test_empty_preference_searches_path(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            program = Path(folder) / "starbreaker"
+            windows = sys.platform == "win32"
+            program = Path(folder) / ("starbreaker.exe" if windows else "starbreaker")
             program.write_text("synthetic")
-            with self.assertRaises(cli_command.ProgramNotFound):  # not a program yet
-                cli_command.find_program("  ", folder)
-            program.chmod(0o755)
-            self.assertEqual(cli_command.find_program("", f"/no/such:{folder}"), str(program))
+            if not windows:  # Windows has no execute bit: there `.exe` makes it a program
+                with self.assertRaises(cli_command.ProgramNotFound):  # not a program yet
+                    cli_command.find_program("  ", folder)
+                program.chmod(0o755)
+            search_path = os.pathsep.join([str(Path(folder) / "none"), folder])
+            self.assertEqual(cli_command.find_program("  ", search_path), str(program))
             with mock.patch.dict(os.environ, {"PATH": folder}):
                 self.assertEqual(cli_command.find_program(""), str(program))
 
@@ -238,14 +248,13 @@ class PopenOptionTests(unittest.TestCase):
         self.assertNotIn("creationflags", linux)
 
     def test_the_program_runs_in_its_own_folder(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            program = Path(folder).resolve() / "starbreaker"
-            program.write_text(f"#!{sys.executable}\nimport os, sys\nprint(os.getcwd(), file=sys.stderr)\n")
-            program.chmod(0o755)
-            job = cli_job.CliJob.start([str(program)])
-            while job.poll() is None:
-                time.sleep(0.02)
-            self.assertEqual(job.last_log_line, str(program.parent))
+        # The interpreter is the program: Windows cannot start a `#!` script.
+        folder = os.path.dirname(sys.executable)
+        self.assertFalse(os.path.samefile(folder, os.getcwd()))
+        job = cli_job.CliJob.start([sys.executable, "-c", "import os, sys; print(os.getcwd(), file=sys.stderr)"])
+        while job.poll() is None:
+            time.sleep(0.02)
+        self.assertTrue(os.path.samefile(job.last_log_line, folder), job.last_log_line)
 
     def test_start_refuses_a_string(self) -> None:
         with self.assertRaises(TypeError):
