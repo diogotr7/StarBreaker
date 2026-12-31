@@ -72,6 +72,7 @@ mod planet;
 mod planet_air;
 mod planet_air_inside;
 mod planet_clouds;
+mod planet_ground_bumps;
 mod planet_ground_texture;
 mod planet_sea;
 mod planet_sky_light;
@@ -113,6 +114,7 @@ pub use planet::{AreaColors, Ground, GroundFades, PlanetSurface, GROUND_COLOR, G
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use planet_air_inside::{AirInside, AirInsideLayout, AirLayer, AirPart, LightInside};
 pub use planet_clouds::{CloudPhases, CloudShell, extinction_to_sun};
+pub use planet_ground_bumps::GROUND_GLOSS;
 pub use planet_ground_texture::{GroundTextures, TextureAtlas, GROUND_CLIMATE, GROUND_COLOR_BARE, NO_TEXTURE};
 pub use planet_sea::{Ice, Sea, SeaLook, SeaPart};
 pub use planet_water::Water;
