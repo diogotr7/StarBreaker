@@ -3771,8 +3771,9 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
 **Limits**
 
 - The camera must be outside the shell. From the inside it shows nothing.
-- **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. Where the game lets 2 to 10 % through, the package is 2 % darker in red
-  and 9 % brighter in blue. In the thickest clouds it is 8 to 17 % too bright.
+- **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. The light of the package against that of the game, red, green and blue:
+  in the thickest clouds (the game lets less than 2 % through) 1.13, 1.12, 1.10; at 2 to 10 % 0.99, 1.03, 1.11; at 10 to 30 % 1.03, 1.03, 1.11. Nothing in the rule is fitted to that frame.
+  In the thickest clouds the flat layer is the cause: the same rule in a volume gives 0.96, 0.97 and 1.03 for the light of the clouds. The excess of blue in thinner clouds is in the volume too, and its cause is not known.
 - **Crusader** next to a screenshot: the bands are at the same places, but the thick clouds are pale grey and those of the game blue-green, and the game has more small detail. The picture of the game has a grade
   that is not known, so it does not say how much of that is the clouds. The numbers that the game uses are to be read from a frame (WOR-4761).
 - `BetaExShadow` is made by the game from the data, and how is not known. The package takes the mean of the three colours. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
