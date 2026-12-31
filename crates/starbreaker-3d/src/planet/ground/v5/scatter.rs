@@ -9,7 +9,7 @@ use super::super::mapping::pole_axes;
 use super::super::tile_value;
 use super::GroundV5;
 use super::color::loose_rock;
-use super::rock::Rock;
+use super::rock::{ROCK_MASK, Rock};
 use super::settings::VARIANTS;
 
 /// The numbers of the soils go from 0 to this, without it: the map has 4, counted from 1.
@@ -80,7 +80,8 @@ impl GroundV5 {
         let [first, second] = pole_axes(up);
         let bare_rock = matches!(point.rock, Rock::Shown { .. });
         let loose = loose_rock(&self.settings.rock_sets[set], soil, 0.0, 0.5);
-        let image = if bare_rock {
+        // Just under the limit the rock has no relief yet, so `bare_rock` is not set, but the ground already has its image (`IsBedrock`).
+        let image = if soil.mask <= ROCK_MASK && !covered {
             GroundImage::Rock { set, image: BARE_ROCK_IMAGE }
         } else if loose > 0.0 {
             GroundImage::Rock { set, image: (loose * (VARIANTS - 1) as f64).round() as usize }

@@ -15,6 +15,7 @@ use super::cover::BENDS;
 use super::rows::HistoryMode;
 use super::{ObjectRulesV5, ScatteredObject};
 use crate::glass::has_flag;
+use crate::mtl::SubMaterial;
 use crate::pipeline::model_materials;
 use crate::shader_graph::takes_cover;
 use crate::planet::{Area, GroundV5, ObjectChoice, ObjectKind, PlacedObject, Planet, find_planet, plan_objects};
@@ -92,21 +93,25 @@ fn the_rows_are_those_of_the_game() {
     assert_same("chances", &rows.size_chances.iter().map(|chances| chances.to_vec()).collect::<Vec<_>>(), &chances);
 }
 
-/// A group counts for the whole model, so its materials that show a cover must all bend to the ground, or none.
+/// A group counts for the whole model, so its materials that show a cover must all bend to the ground, or none. With a
+/// `BiomeAccumulationAmount` of 0 a cover stays below the surface, so the group of such a material does not matter.
 #[test]
 fn the_materials_of_a_model_that_show_a_cover_all_bend_or_none_does() {
     let Some((p4k, planet)) = body() else { return };
     let rules = ObjectRulesV5::load(&p4k, &planet).unwrap();
-    let mut kinds = [0; 2];
+    let (mut kinds, mut mixed) = ([0; 2], Vec::new());
     for model in &rules.rows.models {
         let materials = model_materials(&p4k, model).unwrap_or_else(|| panic!("{} has no material", model.geometry)).materials;
-        let bends: Vec<bool> = materials.iter().filter(|sub| takes_cover(sub)).map(|sub| has_flag(sub, BENDS)).collect();
-        assert!(bends.iter().all(|bend| *bend == bends[0]), "{}: {bends:?}", model.geometry);
-        if let Some(bends) = bends.first() {
-            kinds[usize::from(*bends)] += 1;
+        let shows = |sub: &&SubMaterial| takes_cover(sub) && sub.public_param_f32(&["BiomeAccumulationAmount"]) != Some(0.0);
+        let bends: Vec<bool> = materials.iter().filter(shows).map(|sub| has_flag(sub, BENDS)).collect();
+        match bends.first() {
+            Some(first) if bends.iter().all(|bend| bend == first) => kinds[usize::from(*first)] += 1,
+            Some(_) => mixed.push(&model.geometry),
+            None => {}
         }
     }
     println!("{} models: with a cover {} stand and {} bend", rules.rows.models.len(), kinds[0], kinds[1]);
+    assert!(mixed.is_empty(), "{mixed:?}");
     assert!(kinds[0] > 0 && kinds[1] > 0);
 }
 
