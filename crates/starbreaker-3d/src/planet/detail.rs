@@ -20,8 +20,9 @@ use starbreaker_p4k::MappedP4k;
 use super::placed::{DetailRule, MeasuredTo, ObjectModel};
 use super::planet_error;
 use crate::Error;
-use crate::ivo::skin::MeshInfo;
-use crate::pipeline::datacore_path_to_p4k;
+use crate::glass::has_flag;
+use crate::ivo::skin::{MeshInfo, SkinMesh};
+use crate::pipeline::{datacore_path_to_p4k, model_materials};
 
 const SETTINGS: &str = r"Engine\Config\CVarGroups\";
 /// The least size of a face on the screen, in pixels.
@@ -31,6 +32,9 @@ const RATIO_SCALE: [&str; 2] = ["sys_spec_PlanetScatter.cfg", "w_Scattering_LODR
 /// The height of the picture for which the game works out the levels, whatever the real one is. It is in the program, not in the
 /// game data (5.0.205.33738, WOR-4923).
 const PICTURE_HEIGHT: f64 = 1080.0;
+
+/// The shader flag of a material with a picture for each direction (`VegetationOctImposterPS`).
+const PICTURES: &str = "OCTAHEDRAL_HEMI";
 
 /// The models of a package with their simpler levels.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +51,8 @@ impl Detail {
         let (mut models, mut places) = (full.to_vec(), HashMap::new());
         let levels = full.iter().map(|model| {
             let path = datacore_path_to_p4k(&model.geometry);
-            let distances = level_distances(p4k, &path)?;
+            let mut distances = level_distances(p4k, &path)?;
+            distances.truncate(drawn_levels(p4k, model, distances.len())?);
             if model.detail.percent == 0 || distances.is_empty() {
                 return Ok(ModelLevels::default());
             }
@@ -120,6 +125,24 @@ fn read_distances(chunk: &[u8]) -> Result<Vec<f32>, String> {
     (0..count).map(|_| reader.read_f32().map_err(|error| error.to_string())).collect()
 }
 
+/// How many of the `count` levels of a model the exporter can draw. The last level of some trees is a picture of the tree for each
+/// direction, on one face that turns to the camera. Its shader has no translation yet, so an object keeps the level before it.
+fn drawn_levels(p4k: &MappedP4k, model: &ObjectModel, count: usize) -> Result<usize, Error> {
+    let materials = model_materials(p4k, model).map(|set| set.materials).unwrap_or_default();
+    if !materials.iter().any(|sub| has_flag(sub, PICTURES)) {
+        return Ok(count);
+    }
+    for level in 1..=count {
+        let path = format!("{}m", datacore_path_to_p4k(&level_file(&model.geometry, level)));
+        let chunk = chunk(p4k, &path, IVO_SKIN2)?.ok_or_else(|| planet_error(&path, "it has no mesh"))?;
+        let mesh = SkinMesh::read(&chunk).map_err(|error| planet_error(&path, error))?;
+        if mesh.submeshes.iter().any(|part| materials.get(usize::from(part.mat_id)).is_some_and(|sub| has_flag(sub, PICTURES))) {
+            return Ok(level - 1);
+        }
+    }
+    Ok(count)
+}
+
 /// The least and the most corner of the box of a model. The file beside it with the mesh has it: that of the model itself is another
 /// one for some models.
 fn model_box(p4k: &MappedP4k, path: &str) -> Result<[[f32; 3]; 2], Error> {
@@ -154,7 +177,6 @@ fn highest(text: &str, name: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::model_materials;
 
     #[test]
     fn a_setting_is_that_of_the_highest_quality() {
@@ -192,11 +214,13 @@ mod tests {
         let detail = Detail::of(p4k, &[of(rock, 50), of(tree, 50), of(rock, 100), of(rock, 0)]).unwrap();
         let zoom = 1.0 / 27.5_f32.to_radians().tan();
         let metres = |number: usize| detail.levels[number].from.iter().map(|from| (from * zoom).round()).collect::<Vec<_>>();
-        assert_eq!([metres(0), metres(1)], [vec![172.0, 283.0, 441.0, 689.0], vec![107.0, 177.0]]);
+        assert_eq!([metres(0), metres(1)], [vec![172.0, 283.0, 441.0, 689.0], vec![107.0]]);
         // Each level is there one time, also for two rules.
-        assert_eq!(detail.levels.iter().map(|model| (model.first, model.from.len())).collect::<Vec<_>>(), [(4, 4), (8, 2), (4, 4), (0, 0)]);
-        assert!(detail.models.len() == 10 && detail.models[5].geometry.ends_with("clf_a_lod2.cgf"), "{:?}", detail.models[5]);
-        assert_eq!(detail.record(1)[1]["geometry"], format!("Objects/planets/{tree}_lod2.cgf"));
+        assert_eq!(detail.levels.iter().map(|model| (model.first, model.from.len())).collect::<Vec<_>>(), [(4, 4), (8, 1), (4, 4), (0, 0)]);
+        assert!(detail.models.len() == 9 && detail.models[5].geometry.ends_with("clf_a_lod2.cgf"), "{:?}", detail.models[5]);
+        assert_eq!(detail.record(1)[0]["geometry"], format!("Objects/planets/{tree}_lod1.cgf"));
+        // Level 2 of the tree, from 177 m on, is one face with a picture for each direction.
+        assert_eq!(level_distances(p4k, &datacore_path_to_p4k(&detail.models[1].geometry)).unwrap().len(), 2);
         // The file of a level names no material: a level has that of the full model.
         let material = |model: &ObjectModel| model_materials(p4k, model).and_then(|set| set.source_path);
         for (number, model) in detail.levels.iter().enumerate() {
