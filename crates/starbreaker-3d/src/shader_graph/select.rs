@@ -187,9 +187,10 @@ use super::values::ParamDefaults;
 /// the values in the bits of a vertex colour, WOR-4759; 51: the size of the
 /// object in a UV scale, and the channels that a file of one or two channels
 /// does not have, WOR-4758; 52: the channels of an uncompressed file, and a
-/// signed file in each slot, WOR-4852) gets a new number, so that
+/// signed file in each slot, WOR-4852; 54: the palette number of an `Organic`
+/// object is 0, a rock with no ore, WOR-4895) gets a new number, so that
 /// old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 52;
+pub(crate) const SELECT_VERSION: u32 = 54;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 
