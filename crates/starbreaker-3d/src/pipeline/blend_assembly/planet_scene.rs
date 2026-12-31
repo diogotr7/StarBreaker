@@ -508,6 +508,8 @@ mod tests {
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
         assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);
         let place = |object: usize, field: &str| [0, 4, 8].map(|at| f32_at(objects[object].data, layout("Object").offset(field) + at));
+        // Its air dims the sun lamp, and that of a whole body does not.
+        assert_eq!(hidden(objects[2].data) & HIDE_SHADOW, 0);
         assert_eq!([place(0, "loc"), place(6, "loc")], [[0.0, 0.0, -295.5], [0.0; 3]]);
         assert_eq!([place(0, "rot"), place(6, "rot")], [[0.0, 0.0, 1.5]; 2]);
         let points = |object: usize| {
