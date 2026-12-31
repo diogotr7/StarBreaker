@@ -9,7 +9,7 @@ use starbreaker_p4k::MappedP4k;
 use crate::Error;
 use crate::nmc::parse_nmc_full;
 use crate::planet::far_colors::{NO_PRESET, read_presets};
-use crate::planet::placed::{ObjectKind, ObjectModel};
+use crate::planet::placed::{DetailRule, MeasuredTo, ObjectKind, ObjectModel};
 use crate::planet::{Planet, planet_error};
 
 /// The groups of a preset. One of them wins a point.
@@ -85,6 +85,8 @@ pub(super) struct CoverSource {
     pub farthest: f64,
     #[serde(rename = "bAlignToSurface")]
     pub align_to_ground: bool,
+    #[serde(rename = "nLodRatio")]
+    detail: u32,
 }
 
 /// The fields of `BrushProperties` that decide where a model stands.
@@ -145,6 +147,9 @@ pub(super) struct BrushSource {
     /// The model stands on the ground at its own place, not at the height of the point.
     #[serde(rename = "bRecomputeElevationOnOffset")]
     pub on_ground: bool,
+    /// [`DetailRule::percent`].
+    #[serde(rename = "nLodRatio")]
+    detail: u32,
 }
 
 #[derive(Deserialize)]
@@ -234,11 +239,13 @@ impl Presets {
     fn group(&mut self, source: &GroupSource, numbers: &mut HashMap<ObjectModel, u32>) -> Group {
         let limits = &source.limits;
         let brushes = source.brushes.iter().cloned().map(|source| {
-            let (model, kind) = self.model(&source.path, &source.material, numbers);
+            let detail = DetailRule { percent: source.detail, measured_to: MeasuredTo::Box };
+            let (model, kind) = self.model(&source.path, &source.material, detail, numbers);
             Brush { model, kind, mask: [source.lowest_mask, source.highest_mask].map(mask_value), source }
         }).collect();
         let ground_cover = source.distribution.ground_cover.iter().cloned().map(|source| {
-            let (model, kind) = self.model(&source.path, &source.material, numbers);
+            let detail = DetailRule { percent: source.detail, measured_to: MeasuredTo::Place };
+            let (model, kind) = self.model(&source.path, &source.material, detail, numbers);
             Cover { model, kind, source }
         }).collect();
         Group {
@@ -256,8 +263,8 @@ impl Presets {
     }
 
     /// The number and the kind of a model.
-    fn model(&mut self, path: &str, material: &str, numbers: &mut HashMap<ObjectModel, u32>) -> (u32, ObjectKind) {
-        let model = ObjectModel { geometry: path.to_string(), material: (!material.is_empty()).then(|| material.to_string()), cover: None };
+    fn model(&mut self, path: &str, material: &str, detail: DetailRule, numbers: &mut HashMap<ObjectModel, u32>) -> (u32, ObjectKind) {
+        let model = ObjectModel { geometry: path.to_string(), material: (!material.is_empty()).then(|| material.to_string()), cover: None, detail };
         let number = *numbers.entry(model).or_insert_with_key(|model| {
             self.models.push(model.clone());
             self.models.len() as u32 - 1
@@ -331,6 +338,7 @@ mod tests {
             "fLODClusterRandomRotationRange": 0, "b90DegreesRandomRotation": false, "bRandom180Flip": false, "fRandomOffsetMin": 0,
             "fRandomOffsetMax": 0, "fRandomZOffsetMin": 0, "fRandomZOffsetMax": 0, "fRandomZDirNoiseMin": 0, "fRandomZDirNoiseMax": 0,
             "fMinSpawnMask": 0, "fMaxSpawnMask": 1, "fMinSlope": 0, "fMaxSlope": 1, "bOaCluster": false, "bRecomputeElevationOnOffset": false,
+            "nLodRatio": 50,
         });
         let source = serde_json::from_value(serde_json::json!({ "ObjectPresetGroups": [{
             "probability": 50,
@@ -341,7 +349,7 @@ mod tests {
             "BrushProperties": [brush("a.cgf"), brush("b.cgf"), brush("a.cgf")],
             "Procedural Distribution": { "GroundCoverProperties": [{
                 "sPath": "b.cgf", "sMaterialOverride": "", "nInstances": 2, "fMinScale": 1, "fMaxScale": 2, "fPlaneMaxDistError": 0.3, "fZOffset": -3,
-                "fXYOffset": -4, "bAlignToSurface": true,
+                "fXYOffset": -4, "bAlignToSurface": true, "nLodRatio": 15,
             }] },
         }]})).unwrap();
         let sources = HashMap::from([("one".to_string(), source)]);
@@ -354,9 +362,12 @@ mod tests {
         let [cover] = &group.ground_cover[..] else { panic!() };
         assert_eq!((cover.source.count, cover.source.most_bend, cover.source.align_to_ground), (2, 0.3, true));
         assert!((found.cover_reach() - (3.0 + 32.0_f64.sqrt())).abs() < 1e-9);
-        // Each model has one number, in both layers.
-        assert_eq!(cover.model, 1);
-        assert_eq!((group.brushes.iter().map(|brush| brush.model).collect::<Vec<_>>(), found.models.len()), (vec![0, 1, 0], 2));
+        // Each model has one number in a layer. The layers measure another distance, so they do not share it.
+        assert_eq!(cover.model, 2);
+        assert_eq!((group.brushes.iter().map(|brush| brush.model).collect::<Vec<_>>(), found.models.len()), (vec![0, 1, 0], 3));
+        assert_eq!([1, 2].map(|model| found.models[model].detail), [
+            DetailRule { percent: 50, measured_to: MeasuredTo::Box }, DetailRule { percent: 15, measured_to: MeasuredTo::Place },
+        ]);
         assert!(found.add(&["two".to_string()], &sources).unwrap_err().contains("GUID two"));
     }
 

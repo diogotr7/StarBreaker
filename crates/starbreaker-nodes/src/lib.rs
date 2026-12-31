@@ -17,6 +17,7 @@
 //! - [`Glows`]: the textures that a glow reads.
 //! - [`nodraw_faces_group`], [`glass_panes_group`]: the modifiers that change faces by their slot.
 //! - [`write_points`], [`placed_objects_group`]: many placed objects as the points of one mesh, and the modifier that puts a model on each.
+//! - [`write_model_levels`]: the simpler models that this modifier shows for the objects far from the camera ([`model_levels`]).
 //! - [`zones_group`]: the modifier that takes the covered zones out of a character's body or garment.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
@@ -62,6 +63,7 @@ mod mip_chain;
 mod names;
 mod object_air;
 mod palette;
+mod model_levels;
 mod placed_objects;
 pub mod plan;
 mod planet;
@@ -101,7 +103,8 @@ pub use library::{Image, Library};
 pub use material::{compatibility_class, uses_instance_wear, MaterialInputs, TextureSlot};
 pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
-pub use placed_objects::{placed_objects_group, write_points, Point, PointValue, PointValues, PLACED_OBJECTS_MODIFIER};
+pub use model_levels::{write_model_levels, ModelLevels, MOST_LEVELS};
+pub use placed_objects::{placed_objects_group, placed_objects_modifier, write_points, Point, PointValue, PointValues, PLACED_OBJECTS_MODIFIER};
 pub use planet::{Ground, GroundFades, PlanetSurface, GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use planet_air_inside::{AirInside, AirInsideLayout, AirLayer, AirPart, LightInside};

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use glam::{DQuat, DVec3, EulerRot, Quat};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, Block, BlendFile};
-use starbreaker_nodes::{AirInside, AirPart, StarSurface};
+use starbreaker_nodes::{AirInside, AirPart, ModelLevels, StarSurface};
 
 use super::package_files::PackageFiles;
 use super::placed_objects::PlacedScene;
@@ -15,7 +15,7 @@ use super::tests_scene_state::number;
 use super::tests_scene_materials::{instance, package_files, record, slot, write_scene_of, GRAPH};
 use super::*;
 use crate::pipeline::{export_models, ExportKind, ModelLibrary, ObjectAir};
-use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook, find_planet};
+use crate::planet::{Area, CoverLook, Detail, DetailRule, Ground, MeasuredTo, ObjectKind, ObjectModel, ObjectRules, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook, find_planet};
 
 /// A small star: the scene that needs no image but the sky.
 fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> PlanetScene<'a> {
@@ -28,7 +28,7 @@ fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> Pla
 }
 
 fn model(geometry: &str) -> ObjectModel {
-    ObjectModel { geometry: geometry.into(), material: None, cover: None }
+    ObjectModel { geometry: geometry.into(), material: None, cover: None, detail: DetailRule::FULL }
 }
 
 fn object(kind: ObjectKind, model: u32, x: f64) -> PlacedObject {
@@ -44,20 +44,25 @@ const SNOW: SoilLook = SoilLook {
 #[test]
 fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
     let library = ModelLibrary {
-        blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()], vec!["stone".into(), "moss".into()], vec!["fern".into()]],
+        blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()], vec!["stone".into(), "moss".into()], vec!["fern".into()], vec!["far oak".into()]],
     };
+    let levels = [ModelLevels { first: 3, from: vec![200.0], half: [1.0, 2.0, 3.0], ..ModelLevels::default() }, ModelLevels::default(), ModelLevels::default()];
     let placed = PlacedObjects {
         models: ["oak.cgf", "stone.cgf", "fern.cgf"].map(model).to_vec(),
         objects: vec![object(ObjectKind::Tree, 0, 1.0), object(ObjectKind::Rock, 1, 2.0), object(ObjectKind::Tree, 0, 3.0)],
         soils: [(CLIMATE, SNOW)].into(),
     };
     let place = Place { position: [1000.0, 2000.0, 3000.0], rotation: [0.25, 0.0, 0.5] };
-    let on = PlacedScene { placed: &placed, library: &library, origin: DVec3::new(0.0, 0.0, 5000.0), place };
+    let on = PlacedScene { placed: &placed, library: &library, levels: &levels, origin: DVec3::new(0.0, 0.0, 5000.0), place };
     let file = BlendFile::parse(&scene("ball", 5000.0, Some(on)).write().unwrap()).unwrap();
 
-    // No plant, so no object for them. Each object is in the scene, with the camera last.
-    let objects: Vec<_> = file.ids(b"OB").collect();
-    assert_eq!(objects.iter().map(Block::id_name).collect::<Vec<_>>(), ["ball", "ball Rocks", "ball Trees", "Camera"]);
+    // No plant, so no object for them. The table is not in the scene, and the camera is last.
+    let mut objects: Vec<_> = file.ids(b"OB").collect();
+    assert_eq!(objects.iter().map(Block::id_name).collect::<Vec<_>>(), ["ball", "ball Model Levels", "ball Rocks", "ball Trees", "Camera"]);
+    let table = objects.remove(1).old_ptr;
+    let near = |name: &str, wanted: &[f32]| assert_near(&values_of(&file, "ball Model Levels"), name, wanted);
+    near("starbreaker_box_half", &[1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(values_of(&file, "ball Model Levels")["starbreaker_level_1_from"], [200.0, f32::INFINITY, f32::INFINITY]);
     let numbers = |object: &Block, field: &str| [0, 4, 8].map(|at| f32_at(object.data, layout("Object").offset(field) + at));
     for points in &objects[1..3] {
         assert_eq!(["loc", "rot", "size"].map(|field| numbers(points, field)), [[1.0, 2.0, 3.0], [0.25, 0.0, 0.5], [0.001; 3]]);
@@ -74,17 +79,18 @@ fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
     let groups = file.ids(b"NT").filter(|group| group.id_name() == starbreaker_nodes::PLACED_OBJECTS_MODIFIER).count();
     assert_eq!(groups, 1);
     let linked: Vec<_> = file.blocks().filter(|block| block.code == *b"ID\0\0").collect();
-    assert_eq!(linked.iter().map(Block::id_name).collect::<Vec<_>>(), ["oak", "stone", "moss", "fern"]);
+    assert_eq!(linked.iter().map(Block::id_name).collect::<Vec<_>>(), ["oak", "stone", "moss", "fern", "far oak"]);
     let collections: Vec<_> = file.ids(b"GR").collect();
-    assert_eq!(collections.iter().map(Block::id_name).collect::<Vec<_>>(), ["00000 oak", "00001 stone", "00002 fern", "ball Models"]);
+    assert_eq!(collections.iter().map(Block::id_name).collect::<Vec<_>>(), ["00000 oak", "00001 stone", "00002 fern", "00003 far oak", "ball Models"]);
     let entries = |collection: &Block, list: &str, entry: &str, field: &str| -> Vec<u64> {
         let entries = file.list(collection.data, layout("Collection").offset(list));
         entries.iter().map(|block| ptr_at(block.data, layout(entry).offset(field))).collect()
     };
     assert_eq!(entries(&collections[1], "gobject", "CollectionObject", "ob"), [linked[1].old_ptr, linked[2].old_ptr]);
-    let children = entries(&collections[3], "children", "CollectionChild", "collection");
-    assert_eq!(children, collections[..3].iter().map(|collection| collection.old_ptr).collect::<Vec<_>>());
+    let children = entries(&collections[4], "children", "CollectionChild", "collection");
+    assert_eq!(children, collections[..4].iter().map(|collection| collection.old_ptr).collect::<Vec<_>>());
     let master = file.block(ptr_at(file.ids(b"SC").next().unwrap().data, layout("Scene").offset("master_collection"))).unwrap();
+    assert!(!entries(&master, "gobject", "CollectionObject", "ob").contains(&table));
     assert!(entries(&master, "children", "CollectionChild", "collection").is_empty(), "the models are not in the scene");
 }
 
@@ -93,7 +99,7 @@ fn a_list_that_does_not_fit_the_models_is_an_error() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()]] };
     let refused = |models: &[&str], number: u32| {
         let placed = PlacedObjects { models: models.iter().map(|name| model(name)).collect(), objects: vec![object(ObjectKind::Tree, number, 0.0)], soils: [(CLIMATE, SNOW)].into() };
-        let on = PlacedScene { placed: &placed, library: &library, origin: DVec3::ZERO, place: Place::default() };
+        let on = PlacedScene { placed: &placed, library: &library, levels: &vec![ModelLevels::default(); models.len()], origin: DVec3::ZERO, place: Place::default() };
         scene("ball", 5000.0, Some(on)).write().unwrap_err().to_string()
     };
     assert!(refused(&["oak.cgf"], 1).contains("model 1 of 1"));
@@ -190,7 +196,7 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
     };
     // A quarter turn around X: up is -Y in the scene.
     let place = Place { rotation: [std::f64::consts::FRAC_PI_2, 0.0, 0.0], ..Place::default() };
-    let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, origin: DVec3::Z * 5000.0, place })).write();
+    let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, levels: &vec![ModelLevels::default(); 2], origin: DVec3::Z * 5000.0, place })).write();
     let bytes = write(&placed).unwrap();
     let file = BlendFile::parse(&bytes).unwrap();
     assert_eq!(file.blocks().filter(|block| block.code == *b"ID\0\0").count(), 1);
@@ -221,7 +227,7 @@ fn a_point_on_a_v5_body_has_its_tint_health_season_and_ground() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()]] };
     let of = |x: f64, health| PlacedObject { values: ObjectValues::V5 { health, season: -0.3, ground_height: 1700.5, number: 63.75, look: SNOW }, ..object(ObjectKind::Rock, 0, x) };
     let mut placed = PlacedObjects { models: vec![model("stone.cgf")], objects: vec![of(0.0, None), of(1.0, Some(0.8))], soils: HashMap::new() };
-    let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, origin: DVec3::Z * 5000.0, place: Place::default() })).write();
+    let write = |placed: &PlacedObjects| scene("ball", 5000.0, Some(PlacedScene { placed, library: &library, levels: &[ModelLevels::default()], origin: DVec3::Z * 5000.0, place: Place::default() })).write();
     let bytes = write(&placed).unwrap();
     let values = values_of(&BlendFile::parse(&bytes).unwrap(), "ball Rocks");
     assert_near(&values, "starbreaker_health", &[0.0, 0.8]);
@@ -307,9 +313,18 @@ fn write_models(folder: &Path, p4k: &MappedP4k, name: &str, models: &[ObjectMode
 #[ignore = "writes scenes for tests/data/placed_objects_roundtrip.py; needs Data.p4k (STARBREAKER_TEST_P4K) and STARBREAKER_PLACED_OUT"]
 fn write_scenes_for_the_check_in_blender() {
     let (folder, p4k) = output();
-    let models: Vec<ObjectModel> = MODELS.iter().map(|(_, path)| model(&format!("Objects/planets/{path}"))).collect();
-    let library = write_models(&folder, &p4k, "placed models", &models, ExportOptions::default());
+    // Each way to measure the distance, with percentages that give every level near and far.
+    let rules = [(MeasuredTo::Box, 50), (MeasuredTo::Sphere, 100), (MeasuredTo::Place, 15)].map(|(measured_to, percent)| DetailRule { percent, measured_to });
+    let models: Vec<ObjectModel> = MODELS.iter().enumerate()
+        .map(|(number, (_, path))| ObjectModel { detail: rules[number % 3], ..model(&format!("Objects/planets/{path}")) })
+        .collect();
+    let detail = Detail::of(&p4k, &models).unwrap();
+    let library = write_models(&folder, &p4k, "placed models", &detail.models, ExportOptions::default());
     put(&folder, "models.json", &serde_json::to_vec(&library.models).unwrap());
+    let levels: Vec<_> = detail.levels.iter()
+        .map(|model| serde_json::json!({ "first": model.first, "from": model.from, "center": model.center, "half": model.half, "radius": model.radius }))
+        .collect();
+    put(&folder, "levels.json", &serde_json::to_vec(&levels).unwrap());
 
     let turn = DQuat::from_euler(EulerRot::ZYX, 0.4, -0.3, 0.2);
     let (z, y, x) = turn.to_euler(EulerRot::ZYX);
@@ -318,7 +333,7 @@ fn write_scenes_for_the_check_in_blender() {
     for (name, count, distance) in SCENES {
         let placed = PlacedObjects { models: models.clone(), objects: spiral(count, distance), soils: [(CLIMATE, SNOW)].into() };
         let start = Instant::now();
-        let on = PlacedScene { placed: &placed, library: &library, origin, place };
+        let on = PlacedScene { placed: &placed, library: &library, levels: &detail.levels, origin, place };
         let blend = PlanetScene { body_rotation: [x, y, z], ..scene(name, RADIUS, Some(on)) }.write().unwrap();
         println!("{name}: {count} objects, {} bytes, {:.2} s", blend.len(), start.elapsed().as_secs_f32());
         put(&folder, &format!("Packages/{name}/scene.blend"), &blend);
@@ -372,8 +387,9 @@ fn write_the_objects_of_captured_places() {
             println!("{name}: {} {:?} at {:.1} m, climate {:?}", model.geometry, model.cover, object.position.distance(origin), object.climate());
         }
         placed.models = models;
-        let library = write_models(&folder, &p4k, &format!("{name} models"), &placed.models, ExportOptions { texture_mip: 0, ..ExportOptions::default() });
-        let on = PlacedScene { placed: &placed, library: &library, origin, place: Place::default() };
+        let detail = Detail::of(&p4k, &placed.models).unwrap();
+        let library = write_models(&folder, &p4k, &format!("{name} models"), &detail.models, ExportOptions { texture_mip: 0, ..ExportOptions::default() });
+        let on = PlacedScene { placed: &placed, library: &library, levels: &detail.levels, origin, place: Place::default() };
         put(&folder, &format!("Packages/{name}/scene.blend"), &scene(name, f64::from(planet.radius), Some(on)).write().unwrap());
     }
 }

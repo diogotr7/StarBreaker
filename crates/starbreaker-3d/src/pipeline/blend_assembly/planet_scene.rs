@@ -351,10 +351,10 @@ impl PlanetScene<'_> {
 mod tests {
     use super::*;
     use crate::pipeline::ModelLibrary;
-    use crate::planet::{ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
+    use crate::planet::{DetailRule, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::{AirPart, SeaPart, Water};
+    use starbreaker_nodes::{AirPart, ModelLevels, SeaPart, Water};
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -524,9 +524,9 @@ mod tests {
         let look = SoilLook { ground: [0.5; 4], bedrock: [0.5; 4], cover: None };
         let tree = PlacedObject { kind: ObjectKind::Tree, model: 0, position: DVec3::Z, rotation: Quat::IDENTITY, size: 1.0, values: ObjectValues::V4 { climate: [0; 2], number: 1, season: Season::SINGLE } };
         let placed = PlacedObjects {
-            models: vec![ObjectModel { geometry: "oak.cgf".into(), material: None, cover: None }], objects: vec![tree], soils: [([0; 2], look)].into(),
+            models: vec![ObjectModel { geometry: "oak.cgf".into(), material: None, cover: None, detail: DetailRule::FULL }], objects: vec![tree], soils: [([0; 2], look)].into(),
         };
-        let placed = Some(PlacedScene { placed: &placed, library: &library, origin: DVec3::ZERO, place: Place::default() });
+        let placed = Some(PlacedScene { placed: &placed, library: &library, levels: &[ModelLevels::default()], origin: DVec3::ZERO, place: Place::default() });
         let reads_shell = |area| {
             let blend = PlanetScene { area, placed, ..scene.clone() }.write().unwrap();
             let file = BlendFile::parse(&blend).unwrap();

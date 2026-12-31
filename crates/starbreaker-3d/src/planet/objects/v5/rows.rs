@@ -14,7 +14,7 @@ use starbreaker_p4k::MappedP4k;
 use super::super::presets::kind;
 use crate::Error;
 use crate::planet::ground::guid_files::files_by_guid;
-use crate::planet::placed::{ObjectKind, ObjectModel};
+use crate::planet::placed::{DetailRule, MeasuredTo, ObjectKind, ObjectModel};
 use crate::planet::planet_error;
 
 const SPECIES: &str = r"data\libs\planets\climate_assets\";
@@ -186,6 +186,9 @@ struct FigureSource {
     lowest: f64,
     #[serde(rename = "fRandomZOffsetMax")]
     highest: f64,
+    /// [`DetailRule::percent`].
+    #[serde(rename = "LODRatio")]
+    detail: u32,
 }
 
 #[derive(Deserialize)]
@@ -417,6 +420,7 @@ impl Rows {
             geometry: source.geometry.clone(),
             material: (!source.material.is_empty()).then(|| source.material.clone()),
             cover: None,
+            detail: DetailRule { percent: source.detail, measured_to: MeasuredTo::Sphere },
         };
         let place = self.models.iter().position(|known| *known == model).unwrap_or_else(|| {
             self.models.push(model);
@@ -478,7 +482,7 @@ mod tests {
                 r#"{{"geomPath": "a.cgf", "matPath": "", "bGroundCover": false, "bGravityAligned": true, "fSlopeAlignmentAmount": 0,
                 "vRandomRotationMin": [0, 0, 0], "vRandomRotationMax": [0, 0, 0], "vRandomRotationQuantization": [0, 0, 0], "vRandomScale": [1, 1],
                 "fRandomZOffsetMin": 0, "fRandomZOffsetMax": 0, "size": [4, 1.5], "vSlopeRangeDeg": [0, 90], "fAggregateSize": 0, "fAggregateSizeMax": 1,
-                "fMaxSoilDepth": 1, "fBedrockPointOfMaxInfluence": 1, "fBedrockScaleRatio": 0, "bAlignToProjectionDirection": false{flags}}}"#
+                "fMaxSoilDepth": 1, "fBedrockPointOfMaxInfluence": 1, "fBedrockScaleRatio": 0, "bAlignToProjectionDirection": false, "LODRatio": 100{flags}}}"#
             );
             serde_json::from_str::<RockSource>(&json).unwrap().sink()
         };

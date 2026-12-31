@@ -7,7 +7,7 @@ use super::areas::AreaKind;
 use super::presets::{Brush, Cover, Group, Preset};
 use super::surface::tests::surfaces;
 use super::*;
-use crate::planet::{ObjectModel, Season};
+use crate::planet::{DetailRule, ObjectModel, Season};
 use crate::planet::ground::tests::plain_ground;
 
 pub(super) const RADIUS: f64 = 1e6;
@@ -19,7 +19,7 @@ fn brush(change: impl Fn(&mut Value)) -> Brush {
         "fRandomRotationRange": 0.0, "fLODClusterRandomRotationRange": 0.0, "b90DegreesRandomRotation": false, "bRandom180Flip": false,
         "fRandomOffsetMin": 0.0, "fRandomOffsetMax": 0.0, "fRandomZOffsetMin": 0.0, "fRandomZOffsetMax": 0.0,
         "fRandomZDirNoiseMin": 0.0, "fRandomZDirNoiseMax": 0.0, "fMinSpawnMask": 0.0, "fMaxSpawnMask": 1.0, "fMinSlope": 0.0, "fMaxSlope": 1.0,
-        "bOaCluster": false, "bRecomputeElevationOnOffset": false,
+        "bOaCluster": false, "bRecomputeElevationOnOffset": false, "nLodRatio": 50,
     });
     change(&mut source);
     Brush { model: 0, kind: ObjectKind::Rock, mask: [0, 255], source: serde_json::from_value(source).unwrap() }
@@ -28,7 +28,7 @@ fn brush(change: impl Fn(&mut Value)) -> Brush {
 pub(super) fn cover(change: impl Fn(&mut Value)) -> Cover {
     let mut source = json!({
         "sPath": "objects/x/flora/grass.cgf", "sMaterialOverride": "", "nInstances": 1, "fMinScale": 1.0, "fMaxScale": 1.0,
-        "fPlaneMaxDistError": 1.0, "fZOffset": 0.0, "fXYOffset": 0.0, "bAlignToSurface": false,
+        "fPlaneMaxDistError": 1.0, "fZOffset": 0.0, "fXYOffset": 0.0, "bAlignToSurface": false, "nLodRatio": 15,
     });
     change(&mut source);
     Cover { model: 0, kind: ObjectKind::Plant, source: serde_json::from_value(source).unwrap() }
@@ -54,7 +54,7 @@ pub(super) fn rules(presets: &[&[Group]], lists: &[&[(u32, usize)]]) -> ObjectRu
         ground_kinds: vec![GroundKind { lists: lists.iter().map(|list| list.to_vec()).collect(), coast: Some(1) }],
         presets: Presets {
             presets: presets.iter().map(|groups| Preset { groups: groups.to_vec() }).collect(),
-            models: vec![ObjectModel { geometry: "stone".into(), material: None, cover: None }],
+            models: vec![ObjectModel { geometry: "stone".into(), material: None, cover: None, detail: DetailRule::FULL }],
             offsets: [(4, vec![DVec3::new(5.0, 0.0, 0.0), DVec3::new(0.0, 7.0, 1.0)])].into(),
         },
         keep_out: Vec::new(),

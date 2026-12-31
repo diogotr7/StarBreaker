@@ -2,7 +2,8 @@
 //!
 //! Each kind is one mesh of points (`starbreaker_nodes`, `placed_objects.rs` has the modifier). The models are linked
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
-//! model and is not in the scene: only the modifier reads it.
+//! model and is not in the scene: only the modifier reads it. After the models come their simpler levels, and the object
+//! `<body> Model Levels`, also not in the scene, has the distances where they start ([`ModelLevels`]).
 //!
 //! A point also has the values that the material of its model takes from the ground there, its own number and its season. On a
 //! body of planet tech V5 it also has the season of its place and the height of its ground ([`point_values`]).
@@ -11,8 +12,8 @@ use std::collections::HashMap;
 
 use glam::{DQuat, DVec3, EulerRot};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
-use starbreaker_blend::{build_id_stub, build_library_block, NodesModifier, PtrAlloc};
-use starbreaker_nodes::{placed_objects_group, write_points, Point, PointValue, PointValues, SceneObject, Shows, PLACED_OBJECTS_MODIFIER};
+use starbreaker_blend::{build_id_stub, build_library_block, PtrAlloc};
+use starbreaker_nodes::{placed_objects_group, placed_objects_modifier, write_model_levels, write_points, ModelLevels, Point, PointValue, PointValues, SceneObject, Shows, PLACED_OBJECTS_MODIFIER};
 
 use super::planet_clouds::write_collection;
 use super::planet_scene::{object, Place, PlanetScene};
@@ -28,8 +29,10 @@ pub(super) const LEAF_DEPTH: (&str, i32) = ("transparent_max_bounces", 32);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlacedScene<'a> {
     pub placed: &'a PlacedObjects,
-    /// It has the models of `placed`, in the same order.
+    /// It has the models of `placed`, in the same order, and after them the simpler levels.
     pub library: &'a ModelLibrary,
+    /// For each model of `placed` its simpler levels in `library`. The distances are in metres.
+    pub levels: &'a [ModelLevels],
     /// The points keep their distance from here, in single precision: a place near the objects. Metres from the centre of
     /// the body, in the axes of the body.
     pub origin: DVec3,
@@ -44,10 +47,11 @@ impl PlanetScene<'_> {
     pub(super) fn write_placed(
         &self, scene: &PlacedScene, air_shell: Option<u64>, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
     ) -> Result<Vec<u8>, Error> {
-        let PlacedScene { placed, library, origin, place } = *scene;
-        let count = library.models.len();
-        if placed.models.len() != count {
-            return Err(Error::Other(format!("{} has {count} models and the placed objects need {}", library.blend, placed.models.len())));
+        let PlacedScene { placed, library, levels, origin, place } = *scene;
+        let count = placed.models.len();
+        let needed = levels.iter().map(|model| model.first as usize + model.from.len()).fold(count, usize::max);
+        if library.models.len() != needed || levels.len() != count {
+            return Err(Error::Other(format!("{} has {} models and the placed objects need {needed}", library.blend, library.models.len())));
         }
         if let Some(object) = placed.objects.iter().find(|object| object.model as usize >= count) {
             // Blender would take another model with no error.
@@ -78,7 +82,10 @@ impl PlanetScene<'_> {
             child
         }).collect();
         write_collection(ptrs, blocks, models, &format!("{} Models", self.body), &[], &children);
-        let group = placed_objects_group(ptrs, models, air_shell);
+        let (name, mesh) = (format!("{} Model Levels", self.body), ptrs.alloc());
+        let table = object(&name, Shows::Mesh { ptr: mesh, slots: &[] }, Place::default()).write(ptrs, blocks);
+        write_model_levels(ptrs, blocks, mesh, &name, levels);
+        let group = placed_objects_group(ptrs, models, table, air_shell);
 
         for kind in ObjectKind::ALL {
             let of_kind: Vec<&PlacedObject> = placed.objects.iter().filter(|object| object.kind == kind).collect();
@@ -92,7 +99,7 @@ impl PlanetScene<'_> {
                 continue;
             }
             let (name, mesh) = (format!("{} {}", self.body, kind.plural()), ptrs.alloc());
-            let shows = Shows::Modified { ptr: mesh, name: PLACED_OBJECTS_MODIFIER, modifier: NodesModifier::new(ptrs, group.ptr()) };
+            let shows = Shows::Modified { ptr: mesh, name: PLACED_OBJECTS_MODIFIER, modifier: placed_objects_modifier(ptrs, &group) };
             // The points and the models are in metres.
             objects.push(SceneObject { scale: [(1.0 / METERS_PER_UNIT) as f32; 3], ..object(&name, shows, place) }.write(ptrs, blocks));
             write_points(ptrs, blocks, mesh, &name, &points, &point_values(&of_kind, placed, place));

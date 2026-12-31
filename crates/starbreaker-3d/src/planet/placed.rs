@@ -37,6 +37,32 @@ pub struct ObjectModel {
     pub material: Option<String>,
     /// The material that covers it where it stands, such as snow. Only some materials of models show a cover.
     pub cover: Option<String>,
+    pub detail: DetailRule,
+}
+
+/// When an object far from the camera shows a simpler level of its model, as the rule that places it says. The same model
+/// with two of these is two models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DetailRule {
+    /// Percent of the distances in the file of the model. 0: always the full model.
+    pub percent: u32,
+    pub measured_to: MeasuredTo,
+}
+
+impl DetailRule {
+    /// Always the full model.
+    pub const FULL: Self = Self { percent: 0, measured_to: MeasuredTo::Place };
+}
+
+/// Where the distance from the camera to an object ends. The game has another one for each way to place objects (WOR-4923).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MeasuredTo {
+    /// The place of the object.
+    Place,
+    /// The box in the axes of the body around the turned box of the model.
+    Box,
+    /// The sphere around the box of the model.
+    Sphere,
 }
 
 /// What a plant shows of the season, as its shader reads it. A material that does not change with the season reads neither.
