@@ -31,6 +31,7 @@ pub mod reversed_faces;
 pub mod inward_normals;
 mod material_semantics;
 pub mod nmc;
+mod picture_box;
 pub(crate) mod paint_art;
 pub(crate) mod paint_drawn;
 pub(crate) mod pipeline;

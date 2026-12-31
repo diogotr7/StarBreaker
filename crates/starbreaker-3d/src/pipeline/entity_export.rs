@@ -876,6 +876,7 @@ fn load_mesh_with_binding(
         crate::material_slots::resolve_material_slots(&mut mesh, mtl, || {
             crate::material_slots::load_default_material(p4k)
         })?;
+        crate::picture_box::draw_pictures_on_box(&mut mesh, mtl);
     }
     before_drop(&mut mesh, &mesh_bytes);
     // First: the steps below take the normals as the side a face looks to.

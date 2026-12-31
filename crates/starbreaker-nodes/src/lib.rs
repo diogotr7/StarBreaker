@@ -94,7 +94,7 @@ pub use builder::is_set_to as has_setting;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
-pub use emit::{object_value_attribute, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
+pub use emit::{object_value_attribute, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
 pub use face_modifiers::{glass_panes_group, nodraw_faces_group, zones_group, GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, ZONES_MODIFIER};
 pub use fog::{fog_tree, FogMedium, FogShape};
 pub use glow::{GlowTexture, Glows};

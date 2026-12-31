@@ -1791,6 +1791,22 @@ fn a_still_uniform_keeps_the_probe_value_in_the_vertex_stage_only() {
     }
 }
 
+/// The number of steps of a loop is a parameter of the material (WOR-4939).
+#[test]
+fn a_loop_count_is_a_part_of_the_material_block() {
+    let parse = |leaf: &str, note: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+        json["loop_counts"] = serde_json::json!({leaf: note});
+        Table::parse(&json.to_string()).map(|t| t.loop_counts)
+    };
+    let block = Table::parse(DEMO).unwrap().material_block;
+    let leaf = format!("{block}Steps");
+    assert!(parse(&leaf, "engine: the steps of the search").unwrap().contains_key(&leaf));
+    for (leaf, note) in [(leaf.as_str(), "the steps"), (block.as_str(), "engine: all"), ("other.Steps", "engine: the steps")] {
+        assert!(parse(leaf, note).is_err(), "{leaf}: {note}");
+    }
+}
+
 /// The note of a texture that only moves the mesh says that its value is
 /// assumed (WOR-4424).
 #[test]

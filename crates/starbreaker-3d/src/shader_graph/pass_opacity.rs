@@ -4,6 +4,7 @@
 //! `starbreaker-shadergraph` (WOR-2133).
 //!
 //! - [`binding_tables`]: the parsed binding tables, read once.
+//! - [`binding_table`]: that of a material.
 //! - [`takes_cover`]: whether another material can cover a material.
 //! - [`pass_opacity`]: the material opacity when its pass blends with it,
 //!   else 1.
@@ -14,7 +15,7 @@
 
 use std::sync::OnceLock;
 
-use starbreaker_shadergraph::binding::{Blend, Table, tables};
+use starbreaker_shadergraph::binding::{Blend, Table, table_of, tables};
 
 use crate::mtl::{ShaderFamily, SubMaterial};
 use crate::shader_graph::relief_decal::{draws_own_surface, is_relief_multiply};
@@ -26,10 +27,14 @@ pub(crate) fn binding_tables() -> &'static [Table] {
     TABLES.get_or_init(|| tables().expect("the binding tables built into starbreaker-shadergraph parse"))
 }
 
+/// The binding table of `sub`.
+pub(crate) fn binding_table(sub: &SubMaterial) -> Option<&'static Table> {
+    table_of(binding_tables(), &sub.shader, &sub.string_gen_mask).map(|place| &binding_tables()[place])
+}
+
 /// Whether a second material can cover `sub` ([`SubMaterial::cover`], the rule `cover` of the table of its family).
 pub(crate) fn takes_cover(sub: &SubMaterial) -> bool {
-    let mut rules = binding_tables().iter().filter(|table| table.family.eq_ignore_ascii_case(&sub.shader)).filter_map(|table| table.cover.as_ref());
-    rules.any(|rule| rule.applies(&sub.string_gen_mask))
+    binding_table(sub).and_then(|table| table.cover.as_ref()).is_some_and(|rule| rule.applies(&sub.string_gen_mask))
 }
 
 /// The opacity that the pass of `sub` blends with ([`Table::pass`]): the
@@ -52,7 +57,7 @@ pub(crate) fn takes_cover(sub: &SubMaterial) -> bool {
 /// material's gen-mask tokens: the flags that the engine adds from the
 /// textures need the shader cache, which a GLB export does not open.
 pub(crate) fn pass_opacity(sub: &SubMaterial) -> f32 {
-    let Some(table) = binding_tables().iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader)) else {
+    let Some(table) = binding_table(sub) else {
         return sub.opacity;
     };
     let flags = sub.decoded_string_gen_mask().tokens;
@@ -90,7 +95,7 @@ pub(crate) fn decal_colour_opacity(sub: &SubMaterial) -> f32 {
 /// family with no table blends when the engine would move it to the
 /// transparent pass: the additive flag or an opacity below 1.
 pub(crate) fn pass_blends(sub: &SubMaterial) -> bool {
-    let Some(table) = binding_tables().iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader)) else {
+    let Some(table) = binding_table(sub) else {
         return sub.is_additive() || sub.opacity < 1.0;
     };
     let flags = sub.decoded_string_gen_mask().tokens;
@@ -103,7 +108,7 @@ pub(crate) fn pass_blends(sub: &SubMaterial) -> bool {
 /// (HairPBR: its cards cut without the attribute), or with no table, may cut
 /// pixels for any material.
 pub(crate) fn cuts_only_by_alpha_test(sub: &SubMaterial) -> bool {
-    binding_tables().iter().any(|t| t.family.eq_ignore_ascii_case(&sub.shader) && t.alpha_test_flag.is_some())
+    binding_table(sub).is_some_and(|t| t.alpha_test_flag.is_some())
 }
 
 #[cfg(test)]

@@ -157,7 +157,7 @@ impl ShaderGraphs {
     /// the colour pass first, or the reason why it selects none. For the
     /// census (`shader_variants --families`), which keeps a refused shader.
     pub fn material_spirv(&self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<Vec<(String, Vec<u8>)>, String> {
-        let table = self.shared.table_in_cache(p4k, &sub.shader)?;
+        let table = self.shared.table_in_cache(p4k, sub)?;
         let selected = self.shared.selected(self.shared.source(p4k)?, table, sub)?;
         let shaders = std::iter::once(&selected.colour).chain(selected.alpha.as_ref());
         Ok(shaders.map(|s| (s.hash.clone(), s.spirv.clone())).collect())
@@ -182,7 +182,7 @@ impl ShaderGraphs {
                     vertex_entry.as_deref(),
                     t.domain_entry.as_deref(),
                     &t.vertex_instance,
-                    &t.still_textures,
+                    select::MeshRule::of(t),
                     &compiled,
                 )
                 // A storage buffer that the engine fills at run time
@@ -238,7 +238,8 @@ impl ShaderGraphs {
             .as_ref()
             .filter(|r| selected.blend.is_some() && r.lights(&flags));
         let roles = lit.map(|_| format!("{:?} {:?}", pixel.mesh, alpha.as_ref().map(|a| &a.mesh)));
-        let key = (table, selected.hash.clone(), selected.blend, roles);
+        let loop_counts = self.shared.loop_counts(self.shared.opened()?, table, sub);
+        let key = (table, selected.hash.clone(), selected.blend, roles, loop_counts.clone());
         let translated = self
             .translated
             .entry(key)
@@ -248,11 +249,12 @@ impl ShaderGraphs {
                         &selected.colour.spirv,
                         selected.blend,
                         lit.map(|r| (r, pixel.mesh.as_ref())),
+                        &loop_counts,
                     )?;
                     match &selected.alpha {
                         Some(alpha) => compose(
                             colour,
-                            translate_spirv(&alpha.spirv, Some(Blend::Premultiplied), None)?,
+                            translate_spirv(&alpha.spirv, Some(Blend::Premultiplied), None, &loop_counts)?,
                             &self.shared.tables[table].stage_input_prefix,
                         ),
                         None => Ok(colour),
@@ -266,6 +268,7 @@ impl ShaderGraphs {
             pixel,
             alpha,
             translated,
+            loop_counts,
         })
     }
 }
@@ -350,7 +353,7 @@ mod tests {
         let file = load_material_file(&p4k, "Materials/UI/Starmap/Asteroids/ui_sm_asteroids_1.mtl").unwrap();
         let sub = file.materials.iter().find(|s| s.shader == "UIMesh").unwrap();
         let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
-        let table = graphs.shared.table(&sub.shader).unwrap();
+        let table = graphs.shared.table(sub).unwrap();
         let p = graphs.prepare(table, sub).unwrap();
         let alpha = p.selected.alpha.as_ref().expect("General needs an alpha pass");
         assert_ne!(alpha.hash, p.selected.colour.hash);

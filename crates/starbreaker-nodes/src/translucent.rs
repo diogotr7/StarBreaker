@@ -10,7 +10,8 @@
 //! That normal points up along the blade, and the flat face stands upright. Cycles gives a face no light from
 //! behind it, unless the material has a shader that lets light through: `Builder::light_from_both_sides` adds one
 //! that is too weak to see. Cycles also dims the light by the angle between the normal and the face, and only a
-//! setting of the material stops that ([`lit_by_normal_alone`]). A leaf keeps the setting: its normal is near that of its face.
+//! setting of the material stops that ([`lit_by_normal_alone`]). The box of a model that is a grid of pictures
+//! ([`is_picture_box`]) is the same: its faces are not those of the object in the picture. A leaf keeps the setting: its normal is near that of its face.
 
 use starbreaker_blend::node_tree::SocketRef;
 
@@ -29,7 +30,13 @@ const TRACE: f64 = 0.001;
 
 /// The game does not look at the flat face of this surface: the material needs `use_bump_map_correction` of Cycles off.
 pub fn lit_by_normal_alone(graph: &ShaderGraph) -> bool {
-    graph.outputs.grass.is_some()
+    graph.outputs.grass.is_some() || is_picture_box(graph)
+}
+
+/// The graph draws pictures of an object on the box of the object. The game has one face that turns to the viewer, so a ray
+/// sees only the side of the box where it comes in.
+pub(crate) fn is_picture_box(graph: &ShaderGraph) -> bool {
+    graph.inputs.iter().any(|input| input.attribute.is_some_and(|attribute| attribute.is_box()))
 }
 
 impl Builder<'_> {

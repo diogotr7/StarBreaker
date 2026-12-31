@@ -16,7 +16,7 @@ This document is the format. Version: **17**.
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Writer of the Blender nodes | `crates/starbreaker-nodes` |
-| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v17` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v18` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -41,9 +41,11 @@ class `object_value` and its field `default` (see [Values of the
 object](#values-of-the-object)). Version 15 adds the mesh attributes
 `unpacked_color` and `unpacked_color_alpha`. Version 16 adds the surface
 output `translucency`, and version 17 the surface output `grass` (see
-[Surface outputs](#surface-outputs)). A
-reader of version 17 refuses an earlier version (`unknown_version`). So an
-export made with version 16 or earlier needs
+[Surface outputs](#surface-outputs)). Version 18 adds the mesh attributes
+`box_point` and `box_size` and the `view` inputs `view_object`, `object_x`,
+`object_y` and `object_z` (see [Pictures of an object](#pictures-of-an-object)). A
+reader of version 18 refuses an earlier version (`unknown_version`). So an
+export made with version 17 or earlier needs
 a new export:
 until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -103,7 +105,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). The input `adapted_luminance` (type `float`) is the adapted luminance of the frame, linear: the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure sets for each frame; a settled frame has `0.18 / exposure` (`exposure = 0.18 / 2^(logLum - evCompensation)`). With `DBA_GLOBAL` a screen, hologram or glass multiplies its emission by `clamp(adapted_luminance, 0.00025, 2.048) / 0.18` (`GetGlobalDBAMultiplier_HDR`), so the exposure does not change how it looks. The input `mean_log_luminance` (type `float`) is the mean log2 luminance of the frame, `ExposureState[0].logLumAvg`: the metered value of the auto exposure. The add-on takes both from settings of the scene that the exposure metering sets; the defaults are the engine at exposure 1 (0.18 and its log2) (WOR-1547). Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). The input `adapted_luminance` (type `float`) is the adapted luminance of the frame, linear: the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure sets for each frame; a settled frame has `0.18 / exposure` (`exposure = 0.18 / 2^(logLum - evCompensation)`). With `DBA_GLOBAL` a screen, hologram or glass multiplies its emission by `clamp(adapted_luminance, 0.00025, 2.048) / 0.18` (`GetGlobalDBAMultiplier_HDR`), so the exposure does not change how it looks. The input `mean_log_luminance` (type `float`) is the mean log2 luminance of the frame, `ExposureState[0].logLumAvg`: the metered value of the auto exposure. The add-on takes both from settings of the scene that the exposure metering sets; the defaults are the engine at exposure 1 (0.18 and its log2) (WOR-1547). The input `view_object` (type `vector`) is the vector from the shaded point to the viewer, not normalised, in the axes and the lengths of the object. The viewer is where the ray comes from; for a shadow ray it is the light. The length is the distance to the camera. The inputs `object_x`, `object_y` and `object_z` (type `vector`) are the axes of the object in the world, length 1. These four are since version 18. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 | `object_value` | `type`, `default` | A value that the object gives: see [Values of the object](#values-of-the-object). `default` is a constant of `type`. Since version 14. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
@@ -137,6 +139,27 @@ makes it from Blender's data.
 | `uv2_step_x`, `uv2_step_y` | vector | The same for `uv2`. Since version 10. |
 | `uv_pixel_x`, `uv_pixel_y` | vector | The change of `uv` from one pixel of the render to the next along the screen x and y axis: the exact screen derivatives `ddx(uv)`, `ddy(uv)`, `(du, dv, 0)`, V down (see [Pixel derivatives](#pixel-derivatives)). Since version 12. |
 | `unpacked_color`, `unpacked_color_alpha` | vector, float | The values that a plant packs in the bits of its vertex colour: the height of blend layer 1, of blend layer 2 and the ambient occlusion; and the displacement mask. The vertex shader unpacks them at each vertex, so they are attributes of the mesh (`docs/decomposed-export-contract.md`, "Unpacked vertex colour"). Since version 15. |
+| `box_point`, `box_size` | vector | The point from the centre of the box of the model, and the size of that box, in the axes and the lengths of the object (see [Pictures of an object](#pictures-of-an-object)). Since version 18. |
+
+#### Pictures of an object
+
+The last level of some plants is a grid of pictures of the plant, one for each
+direction in the upper half (`Vegetation` with `%OCTAHEDRAL_HEMI`, WOR-4939). The
+game draws it as one face that its vertex shader turns to the viewer. A mesh in
+Blender does not turn to each ray, so the exporter writes the box of the model
+(`docs/decomposed-export-contract.md`, "Box of pictures"), and the graph computes for
+each shaded point what the vertex shader gives (`picture.rs`):
+
+- the direction from the centre of the box to the viewer. It is level for a viewer
+  below the centre, as in the game;
+- the point where the ray meets the plane of the face;
+- the three pictures nearest to the direction, and their weights.
+
+As the game does, the graph then takes one of the three pictures for each render
+sample, by the weights and `view_dither`. The shader makes the normal in the axes of
+the object, and the graph turns it to the world with `object_x`, `object_y` and
+`object_z`. The pictures are a texture array in the game. The exported image has them in
+one grid.
 
 #### Mesh steps
 
@@ -549,7 +572,7 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   `screen_position` (output `Window` of a Texture Coordinate node, in the
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
   White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
-  vector from camera to world, of (1, 0, 0)), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
+  vector from camera to world, of (1, 0, 0)), for `view_object` (the same node from world to object, of `Incoming` times `View Distance`, the other way round for a shadow ray), for `object_x`, `object_y` and `object_z` (from object to world, normalised), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture, and to turn a length from the camera into
   metres in a scene with another unit (the objects of a planet). An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
@@ -698,7 +721,7 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   pass draws these decals (WOR-2438).
 - **No graph.** The material gets the shared `SB_MissingData` group when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position`, `camera_right`, `view_object`, `object_x`, `object_y` or `object_z`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -747,7 +770,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-34` (WOR-4917: contract v17, the `grass` output. `tidy-33`, WOR-4781: contract v16, the `translucency` output, and the reflectance of grass comes from its albedo. `tidy-32`, WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-35` (WOR-4939: contract v18, a grid of pictures. `tidy-34`, WOR-4917: contract v17, the `grass` output. `tidy-33`, WOR-4781: contract v16, the `translucency` output, and the reflectance of grass comes from its albedo. `tidy-32`, WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -1094,6 +1117,12 @@ has no other writer. `source.translator_version` is `tidy-34` (WOR-4917: contrac
     negated direction of clip-space W. Blender's shader camera space
     uses positive depth, so the add-on transforms its negative Z axis
     into world space (WOR-2734);
+  - a value of the grid of pictures (`{"picture": "cell", "component": 0,
+    "count": "<leaf>"}`), only in a table with the rule `pictures`: that table
+    is for the materials of the family with its `flag` alone
+    (`binding::table_of`);
+  - the place of the pixel on the screen, in a shader that only makes noise from
+    it (`{"dither": <number>}`): that number times `view_dither`;
   - a half-float field of a view word that the shader reads by its bits,
     that is a float `view` input (`view_fields`: the word's leaf to
     `shift`, `width`, `input` and `why`; `bind::FIELD_VIEW_INPUTS`). The
@@ -2339,7 +2368,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 17
+## Not in version 18
 
 - Two parts of the light on plants, because a Blender material does not know the
   direction of a light. From a lamp or the sun, the light through a thin sheet
@@ -2357,5 +2386,6 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,
-  `view_tangent`, `screen_position`, `view_dither`, `camera_right` and `time`.
+  `view_tangent`, `screen_position`, `view_dither`, `camera_right`,
+  `view_object`, `object_x`, `object_y`, `object_z` and `time`.
 - The fourth component of a tangent (the handedness sign).

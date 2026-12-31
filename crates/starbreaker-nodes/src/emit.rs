@@ -21,7 +21,7 @@ mod scene_unit;
 mod steps;
 mod view;
 
-pub use attributes::{COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE, VERTEX_COLOR};
+pub use attributes::{BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE, VERTEX_COLOR};
 pub use object_value::object_value_attribute;
 pub use view::View;
 

@@ -46,6 +46,8 @@ pub(crate) struct DdsInfo {
     pub channels: u8,
     /// A cube map.
     pub cube: bool,
+    /// The number of pictures of a texture array; 1 for any other texture.
+    pub pictures: u32,
     /// The average brightness in the CryEngine header, if the file has one.
     pub average: Option<f32>,
 }
@@ -81,6 +83,7 @@ impl DdsInfo {
             signed: format == Some(DxgiFormat::BC5Snorm),
             size: (dds.header.width, dds.header.height),
             cube: dds.is_cubemap(),
+            pictures: dds.array_size(),
             average: dds.average_brightness(),
         }
     }
@@ -268,6 +271,7 @@ fn failed_layer_texture(
         margin: [0.5 / replacement.size.0 as f32, 0.5 / replacement.size.1 as f32],
         volume: None,
         cube: None,
+        grid: None,
         points: None,
         layer: Some(layer.to_owned()),
     };
@@ -306,6 +310,7 @@ fn resolve(
             margin: [0.0, 0.0],
             volume: None,
             cube: None,
+            grid: None,
             points: None,
             layer: layer.map(str::to_owned),
         };
@@ -332,6 +337,7 @@ fn resolve(
             margin: [0.0, 0.0],
             volume: None,
             cube: None,
+            grid: None,
             points: None,
             layer: layer.map(str::to_owned),
         };
@@ -420,7 +426,7 @@ fn resolve(
     // A repacked normal/gloss image needs channel-level proof: the main
     // file header does not establish the range of its attached alpha.
     let input =
-        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, points: None, layer };
+        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, grid: None, points: None, layer };
     out.inputs.insert(name.clone(), input);
     out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);

@@ -1,0 +1,75 @@
+{
+ "contract_version": 18,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "pictures",
+ "inputs": [
+  {
+   "name": "Test box_point",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "box_point"
+  },
+  {
+   "name": "Test box_size",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "box_size"
+  },
+  {
+   "name": "view_object",
+   "class": "view",
+   "type": "vector"
+  },
+  {
+   "name": "object_z",
+   "class": "view",
+   "type": "vector"
+  }
+ ],
+ "regions": [],
+ "ops": [
+  {
+   "id": "share",
+   "op": "vdiv",
+   "args": [
+    {
+     "input": "Test box_point"
+    },
+    {
+     "input": "Test box_size"
+    }
+   ]
+  },
+  {
+   "id": "viewer",
+   "op": "vadd",
+   "args": [
+    {
+     "op": "share"
+    },
+    {
+     "input": "view_object"
+    }
+   ]
+  }
+ ],
+ "outputs": {
+  "lighting_type": "standard",
+  "albedo": {
+   "op": "viewer"
+  },
+  "smoothness": 0.5,
+  "normal": {
+   "input": "object_z"
+  },
+  "reflectance": [
+   0.04,
+   0.04,
+   0.04
+  ]
+ }
+}

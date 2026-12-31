@@ -1,36 +1,36 @@
 {
- "contract_version": 17,
+ "contract_version": 18,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
  },
  "family": "Synthetic",
- "variant_key": "unpacked_color",
+ "variant_key": "uv_pixel",
  "inputs": [
   {
-   "name": "Test unpacked_color",
+   "name": "Test uv_pixel_x",
    "class": "mesh_attribute",
    "type": "vector",
-   "attribute": "unpacked_color"
+   "attribute": "uv_pixel_x"
   },
   {
-   "name": "Test unpacked_color_alpha",
+   "name": "Test uv_pixel_y",
    "class": "mesh_attribute",
-   "type": "float",
-   "attribute": "unpacked_color_alpha"
+   "type": "vector",
+   "attribute": "uv_pixel_y"
   }
  ],
  "regions": [],
  "ops": [
   {
    "id": "sum",
-   "op": "scale",
+   "op": "vadd",
    "args": [
     {
-     "input": "Test unpacked_color"
+     "input": "Test uv_pixel_x"
     },
     {
-     "input": "Test unpacked_color_alpha"
+     "input": "Test uv_pixel_y"
     }
    ]
   }

@@ -20,6 +20,7 @@ use crate::palette::{palette_node, palette_output, Palette};
 use crate::plan::{plan_graph, Source};
 use crate::print::is_print;
 use crate::relief::DecalSurface;
+use crate::translucent::is_picture_box;
 
 /// The input that the scene's wear slider sets, by its name in the exporter's binding table.
 pub const INSTANCE_WEAR: &str = "Instance Wear";
@@ -230,9 +231,15 @@ impl Library {
             let index = body.builder.tree.node_ref(lighting).inputs().position(|socket| is_input(&socket.name));
             body.connect(self, *source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
         }
+        let on_box = is_picture_box(graph);
+        if on_box && sheet.is_none() && blade.is_none() {
+            let trace = body.builder.math("MULTIPLY", 2, "Trace");
+            body.builder.set_input((trace, 1), Constant::Float(1.0));
+            blade = Some(trace);
+        }
         let shader = sheet.map_or((lighting, 0), |colour| body.builder.light_through_sheet(lighting, colour));
         let shader = blade.map_or(shader, |trace| body.builder.light_from_both_sides(shader, lighting, trace));
-        self.surface_output(ptrs, &mut tree, shader, material.casts_no_shadow, material.cull_back);
+        self.surface_output(ptrs, &mut tree, shader, material.casts_no_shadow, material.cull_back || on_box);
         arrange(&mut tree);
         tree
     }

@@ -1,16 +1,16 @@
 {
- "contract_version": 17,
+ "contract_version": 18,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
  },
  "family": "Synthetic",
- "variant_key": "cloth",
+ "variant_key": "translucency",
  "inputs": [],
  "regions": [],
  "ops": [],
  "outputs": {
-  "lighting_type": "cloth",
+  "lighting_type": "standard",
   "albedo": [
    0.5,
    0.25,
@@ -18,6 +18,10 @@
   ],
   "smoothness": 0.5,
   "reflectance": 0.04,
-  "cloth": 0.75
+  "translucency": [
+   0.5,
+   0.75,
+   0.25
+  ]
  }
 }

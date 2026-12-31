@@ -158,17 +158,33 @@ pub(crate) struct Translator<'m> {
     pub lit: Vec<bool>,
     /// See [`Translation::witness`].
     pub witness: BTreeMap<NodeId, NodeId>,
-    /// A texture gather is a value read from that texture
-    /// ([`translate_vertex_textures`]).
-    pub gather_inputs: bool,
+    /// What the translation takes that no graph of a material has.
+    pub dialect: Dialect,
     /// The loops that got unproven leaves, by the label of the header, with
     /// the refusal of each. `None`: such a loop refuses the shader.
     pub unproven: Option<Vec<(u32, String)>>,
+    /// The value of each integer input that is a constant here
+    /// ([`translate_pixel_with_counts`]).
+    pub counts: BTreeMap<String, u32>,
+}
+
+/// What a translation takes besides the instructions that a graph can have:
+/// the probes of a vertex shader need less of a value than a material does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dialect {
+    /// Nothing.
+    Graph,
+    /// A texture gather is a value read from that texture
+    /// ([`translate_vertex_textures`]).
+    Gather,
+    /// The number of the vertex picks an element of a local array
+    /// ([`translate_vertex_number`]).
+    VertexNumber,
 }
 
 /// Translate the entry function of `module`.
 pub fn translate(module: &Module) -> Result<Translation, Error> {
-    translate_with(module, None, false, false)
+    translate_with(module, None, Dialect::Graph, None)
 }
 
 /// [`translate`] for the last vertex probe
@@ -177,14 +193,21 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
 /// to know that a value is read from a texture, never the value; no binding
 /// gives these inputs a value.
 pub(crate) fn translate_vertex_textures(module: &Module) -> Result<Translation, Error> {
-    translate_with(module, None, true, false)
+    translate_with(module, None, Dialect::Gather, None)
+}
+
+/// [`translate`] for the vertex shader of a grid of pictures
+/// (`vertex::Probed::of_pictures`, WOR-4939): it makes the corners of its face
+/// from a local array by the number of the vertex.
+pub(crate) fn translate_vertex_number(module: &Module) -> Result<Translation, Error> {
+    translate_with(module, None, Dialect::VertexNumber, None)
 }
 
 /// Translate the entry function of a forward shader with lighting. The
 /// values that depend on the light sources of `light` can be light leaves
 /// (`light.rs`); the other values are exact, as with [`translate`].
 pub fn translate_lit(module: &Module, light: &LightRule) -> Result<Translation, Error> {
-    translate_with(module, Some(light.clone()), false, false)
+    translate_with(module, Some(light.clone()), Dialect::Graph, None)
 }
 
 /// Translate the pixel shader of a pass that the exporter takes some outputs
@@ -193,14 +216,28 @@ pub fn translate_lit(module: &Module, light: &LightRule) -> Result<Translation, 
 /// [`crate::variant::specialize`] refuses the roots that read one; a caller
 /// that uses the graph in another way must ask [`crate::unproven::refusal`].
 pub fn translate_pixel(module: &Module, light: Option<&LightRule>) -> Result<Translation, Error> {
-    translate_with(module, light.cloned(), false, true)
+    translate_pixel_with_counts(module, light, &BTreeMap::new())
 }
 
+/// [`translate_pixel`], where each integer input that `counts` names is that
+/// number: how often a loop runs is a value of the material (`loop_counts` of
+/// the table, WOR-4939). The translation is then only for the materials with
+/// those numbers.
+pub fn translate_pixel_with_counts(
+    module: &Module,
+    light: Option<&LightRule>,
+    counts: &BTreeMap<String, u32>,
+) -> Result<Translation, Error> {
+    translate_with(module, light.cloned(), Dialect::Graph, Some(counts))
+}
+
+/// `counts`: those of [`translate_pixel_with_counts`]; `None` for a strict
+/// translation, which refuses a loop that is not proven.
 fn translate_with(
     module: &Module,
     light: Option<LightRule>,
-    gather_inputs: bool,
-    unproven: bool,
+    dialect: Dialect,
+    counts: Option<&BTreeMap<String, u32>>,
 ) -> Result<Translation, Error> {
     let mut t = Translator {
         m: module,
@@ -215,8 +252,9 @@ fn translate_with(
         light,
         lit: Vec::new(),
         witness: BTreeMap::new(),
-        gather_inputs,
-        unproven: unproven.then(Vec::new),
+        dialect,
+        unproven: counts.map(|_| Vec::new()),
+        counts: counts.cloned().unwrap_or_default(),
     };
     let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
     let mut start = HashMap::new();
@@ -226,7 +264,7 @@ fn translate_with(
             (Type::Image { .. } | Type::Sampler | Type::SampledImage, _) => Val::Resource(name),
             (_, StorageClass::Output) => {
                 start.insert(id, t.zeros(var.pointee)?);
-                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0, opaque: false }))
+                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0, opaque: false, pick: None }))
             }
             _ => Val::Ptr(Rc::new(Pointer { ty: var.pointee, path: name.to_string(), dynamic: Vec::new() })),
         };

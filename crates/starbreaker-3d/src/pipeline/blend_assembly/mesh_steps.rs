@@ -33,11 +33,13 @@ use starbreaker_blend::{
     build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
-use starbreaker_nodes::{UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
-use starbreaker_shadergraph::binding::{MeshSteps, Table};
+use starbreaker_nodes::{BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
+use starbreaker_shadergraph::binding::MeshSteps;
 use starbreaker_shadergraph::unpack_color;
 
 use crate::mtl::MtlFile;
+use crate::picture_box::box_attributes;
+use crate::shader_graph::pass_opacity::{binding_table, binding_tables};
 use crate::types::Mesh;
 
 /// The attribute names, in the order of [`vertex_steps`]'s six vectors.
@@ -53,15 +55,11 @@ pub(crate) const MESH_STEP_ATTRIBUTES: [&str; 6] = [
 /// The attribute of the UV metric ([`vertex_uv_metric`]).
 pub(crate) const UV_METRIC_ATTRIBUTE: &str = "starbreaker_uv_metric";
 
-fn all_tables() -> &'static [Table] {
-    crate::shader_graph::pass_opacity::binding_tables()
-}
-
 /// The `mesh_steps` rule of each family table, by family (shader) name.
 fn rules() -> &'static [(String, MeshSteps)] {
     static RULES: OnceLock<Vec<(String, MeshSteps)>> = OnceLock::new();
     RULES.get_or_init(|| {
-        all_tables().iter().filter_map(|table| table.mesh_steps.clone().map(|rule| (table.family.clone(), rule))).collect()
+        binding_tables().iter().filter_map(|table| table.mesh_steps.clone().map(|rule| (table.family.clone(), rule))).collect()
     })
 }
 
@@ -73,7 +71,7 @@ pub(crate) fn reads_uv_metric(mesh: &Mesh, materials: &Option<MtlFile>) -> bool 
         return false;
     };
     mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(|sub| {
-        all_tables().iter().any(|t| t.pixel_derivatives.is_some() && t.family.eq_ignore_ascii_case(&sub.shader))
+        binding_table(sub).is_some_and(|t| t.pixel_derivatives.is_some())
     })
 }
 
@@ -85,8 +83,7 @@ pub(crate) fn reads_unpacked_color(mesh: &Mesh, materials: &Option<MtlFile>) -> 
         return false;
     };
     mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(|sub| {
-        let mut rules = all_tables().iter().filter(|t| t.family.eq_ignore_ascii_case(&sub.shader)).filter_map(|t| t.packed_color.as_ref());
-        rules.any(|rule| sub.packs_vertex_color(rule))
+        binding_table(sub).and_then(|t| t.packed_color.as_ref()).is_some_and(|rule| sub.packs_vertex_color(rule))
     })
 }
 
@@ -142,8 +139,14 @@ pub(crate) fn has_attributes(blend_bytes: &[u8], names: &[&str]) -> bool {
     })
 }
 
+/// True when the mesh has a box with pictures of the object ([`box_attributes`]).
+fn has_pictures(mesh: &Mesh, materials: &Option<MtlFile>) -> bool {
+    materials.as_ref().is_some_and(|mtl| box_attributes(mesh, mtl).is_some())
+}
+
 /// The attributes that the graphs of the mesh's submaterials read: the
-/// mesh steps, the UV metric, the unpacked vertex colour, or none.
+/// mesh steps, the UV metric, the unpacked vertex colour, the box of pictures,
+/// or none.
 pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<&'static str> {
     let mut names = Vec::new();
     if reads_mesh_steps(mesh, materials) {
@@ -154,6 +157,9 @@ pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec
     }
     if reads_unpacked_color(mesh, materials) {
         names.extend([UNPACKED_COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE]);
+    }
+    if has_pictures(mesh, materials) {
+        names.extend([BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE]);
     }
     names
 }
@@ -301,8 +307,8 @@ pub(super) struct MeshStepLayers {
 
 impl MeshStepLayers {
     /// The steps ([`reads_mesh_steps`]), the UV metric ([`reads_uv_metric`])
-    /// and the unpacked vertex colour ([`reads_unpacked_color`]) of `mesh`, or
-    /// `None` when it needs none of them.
+    /// the unpacked vertex colour ([`reads_unpacked_color`]) and the box of
+    /// pictures ([`box_attributes`]) of `mesh`, or `None` when it needs none of them.
     pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh, materials: &Option<MtlFile>) -> Option<Self> {
         let mut values: Vec<(&'static str, i16, Vec<u8>)> = Vec::new();
         let vectors = |name, vectors: Vec<[f32; 3]>| (name, ATTR_TYPE_FLOAT3, floats3_data(&vectors));
@@ -321,6 +327,9 @@ impl MeshStepLayers {
             values.push(vectors(UNPACKED_COLOR_ATTRIBUTE, unpacked.iter().map(|[x, y, z, _]| [*x, *y, *z]).collect()));
             let mask = unpacked.iter().flat_map(|v| v[3].to_le_bytes()).collect();
             values.push((UNPACKED_COLOR_ALPHA_ATTRIBUTE, ATTR_TYPE_FLOAT, mask));
+        }
+        if let Some([point, size]) = materials.as_ref().and_then(|mtl| box_attributes(mesh, mtl)) {
+            values.extend([vectors(BOX_POINT_ATTRIBUTE, point), vectors(BOX_SIZE_ATTRIBUTE, size)]);
         }
         if values.is_empty() {
             return None;

@@ -83,6 +83,12 @@ impl Binding for Probe<'_> {
     fn of_object(&self, leaf: &str) -> Option<starbreaker_shadergraph::vertex::ObjectExpr> {
         self.inner.of_object(leaf).filter(|_| !self.leaves.contains(leaf))
     }
+    fn picture(&self, leaf: &str) -> Option<starbreaker_shadergraph::picture::PictureInput> {
+        self.inner.picture(leaf)
+    }
+    fn dither(&self, leaf: &str) -> Option<f32> {
+        self.inner.dither(leaf)
+    }
     fn moving(&self, leaf: &str) -> Option<starbreaker_shadergraph::time::TimeExpr> {
         self.inner.moving(leaf)
     }

@@ -2697,6 +2697,21 @@ parameter `PackedVertexData`. A graph that reads them for another material is
 refused. A mesh asset of an earlier export to the same root that lacks them is
 written again. The colour itself stays in `Color`.
 
+### Box of pictures (shader-graph contract version 18)
+
+A material with the rule `pictures` of a binding table (`Vegetation` with `%OCTAHEDRAL_HEMI`) draws a grid of pictures of the object, one for
+each direction. The mesh in the game is one face. Its vertex shader reads only the box of the mesh and turns the face to the viewer.
+The `.blend` mesh asset has that box (8 vertices, 12 triangles, each side looks out) in place of the face, with two attributes
+in the point domain:
+
+| Attribute | Type | Value |
+| --- | --- | --- |
+| `starbreaker_box_point` | `FLOAT_VECTOR` | The vertex from the centre of the box, in metres. |
+| `starbreaker_box_size` | `FLOAT_VECTOR` | The size of the box, the same at each vertex. |
+
+The box is that of the packed positions of the mesh (`MeshInvBounds` of the shader). The material draws only the side where a ray comes
+in. The image of a texture array has the pictures in one grid, along each row from the top left, with the name `<texture>_atlas.png`.
+
 ### UV metric (shader-graph contract version 12)
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the
@@ -3925,8 +3940,9 @@ moves, turns its lens or has an animation. The points have no distance in them. 
 - **Distance.** From the camera to the nearest point of a box for `V4` rocks and trees (the box around the turned model, in the axes of the body), to the
   place of the object for `V4` ground cover, and to the sphere around the box of the model for all objects of tech `V5`.
 - The change is sudden. The game blends the two models for a moment.
-- **Not there yet:** the last level of some trees is one face that turns to the camera, with a picture of the tree for each direction (shader flag
-  `%OCTAHEDRAL_HEMI`). The exporter cannot draw it, so the package does not have it, and such a tree keeps the level before it.
+- **Pictures.** The last level of some trees is one face that turns to the camera, with a picture of the tree for each direction (shader flag
+  `%OCTAHEDRAL_HEMI`). In the package it is the box of the tree, and its material finds the picture for each ray, see
+  [Box of pictures](#box-of-pictures-shader-graph-contract-version-18). A shadow shows the picture that the light sees.
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.

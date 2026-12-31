@@ -12,7 +12,7 @@
 //! `contract`) and the reader and validator ([`parse_graph`],
 //! [`parse_graph_value`], [`validate`], [`ContractError`], in `validate`).
 //! `starbreaker-nodes` makes the materials from the files. The tests run the fixtures in
-//! `tests/fixtures/contract_v17`.
+//! `tests/fixtures/contract_v18`.
 //!
 //! The contract is the public face of the crate, so its names are at the
 //! crate root. The translator's types stay in their modules: [`graph::Op`] is
@@ -76,6 +76,7 @@ mod library;
 pub mod light;
 mod memory;
 pub mod module;
+pub mod picture;
 pub mod reads;
 pub mod tidy;
 pub mod time;
@@ -92,7 +93,7 @@ pub use contract::{
     SurfaceOutputs, ValueType,
 };
 pub use module::Module;
-pub use translate::{Stats, Translation, translate, translate_lit, translate_pixel};
+pub use translate::{Stats, Translation, translate, translate_lit, translate_pixel, translate_pixel_with_counts};
 pub use validate::{ContractError, ErrorCode, parse_graph, parse_graph_value, validate};
 
 /// Why a module was not translated or not interpreted.

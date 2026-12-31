@@ -4,9 +4,10 @@
 //! at the tag `last-material-builder`, which has the reasons. Each one is made one time in a group.
 
 use starbreaker_blend::node_tree::{DriverVariable, SocketRef};
+use starbreaker_shadergraph::bind::{OBJECT_AXES, VIEW_OBJECT};
 use starbreaker_shadergraph::{GraphInput, InputClass, MeshAttribute, ValueType};
 
-use super::{Body, Setting, CAMERA, GEOMETRY};
+use super::{number, Body, Setting, CAMERA, GEOMETRY};
 use crate::builder::Constant;
 use crate::scene_value::SceneValue;
 
@@ -28,6 +29,10 @@ pub enum View {
     CameraRight,
     /// The game's direction points toward the camera.
     CameraFront,
+    /// The vector from the point to the viewer, in the axes and the lengths of the object.
+    Viewer,
+    /// An axis of the object in the world: 0 to 2.
+    ObjectAxis(u8),
     Time,
     /// The buffer that holds the time in `x`. A graph can read only that, through `separate`.
     TimeBuffer,
@@ -51,12 +56,13 @@ impl View {
             "view_dither" => (Self::Dither, Float),
             "camera_right" => (Self::CameraRight, Vector),
             "CB_PER_VIEW_COMMON.g_CameraFront" => (Self::CameraFront, Vector),
+            VIEW_OBJECT => (Self::Viewer, Vector),
             "time" => (Self::Time, Float),
             "CB_PER_VIEW_COMMON.g_Time" => (Self::TimeBuffer, Vector),
             "season" => (Self::Season, Float),
             "adapted_luminance" => (Self::AdaptedLuminance, Float),
             "mean_log_luminance" => (Self::MeanLogLuminance, Float),
-            _ => return None,
+            name => (Self::ObjectAxis(OBJECT_AXES.iter().position(|axis| *axis == name)? as u8), Vector),
         };
         (input.value_type == Some(value_type)).then_some(view)
     }
@@ -76,6 +82,8 @@ impl Body<'_, '_> {
             View::CameraRight => self.camera_direction("Camera Right", [1.0, 0.0, 0.0]),
             // Blender's camera space has positive depth into the scene.
             View::CameraFront => self.camera_direction("Camera Back", [0.0, 0.0, -1.0]),
+            View::Viewer => self.viewer(),
+            View::ObjectAxis(axis) => self.object_axis(axis),
             View::Time => self.time(),
             View::TimeBuffer => unreachable!("`refusal` lets only `separate` read the time buffer"),
             View::Season => self.scene_value(SceneValue::Season),
@@ -119,6 +127,30 @@ impl Body<'_, '_> {
             self.builder.link((dot, 1), (combine, index));
         }
         (combine, 0)
+    }
+
+    /// The vector to the viewer in the axes and the lengths of the object. A shadow ray goes from the ground to the light, and
+    /// the game draws a shadow as the light sees the object, so there it is the direction of the ray. The length is that to the
+    /// camera for each kind of ray: a ray has no viewer nearer than the ground around the object.
+    fn viewer(&mut self) -> SocketRef {
+        let incoming = self.shared_output(GEOMETRY, "Incoming");
+        let distance = self.shared_output(CAMERA, "View Distance");
+        let shadow = self.shared_output("ShaderNodeLightPath", "Is Shadow Ray");
+        let side = self.math("MULTIPLY_ADD", &[shadow.into(), number(-2.0), number(1.0)], "Away From The Light");
+        let length = self.math("MULTIPLY", &[distance.into(), side.into()], "");
+        let to_viewer = self.scaled(incoming, length, "To The Viewer");
+        let node = self.transform_node("Viewer, axes of the object", "WORLD", "OBJECT");
+        self.builder.link(to_viewer, (node, 0));
+        (node, 0)
+    }
+
+    /// An axis of the object in the world, length 1 also for an object with a scale.
+    fn object_axis(&mut self, axis: u8) -> SocketRef {
+        let node = self.transform_node("Axis of the object", "OBJECT", "WORLD");
+        self.builder.set_input((node, 0), Constant::Vector(std::array::from_fn(|i| f64::from(i == usize::from(axis)))));
+        let unit = self.vector_node("NORMALIZE", 1, "");
+        self.builder.link((node, 0), (unit, 0));
+        (unit, 0)
     }
 
     /// The game's screen position before its divide by the clip-space w (the depth).
