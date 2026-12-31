@@ -3,11 +3,13 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent. Nyx I is the test subject, the
 //! only v5 body, and never a production selector.
 
+use std::collections::BTreeMap;
+
 use glam::DVec3;
 use starbreaker_p4k::MappedP4k;
 
 use super::rock::Rock;
-use super::{GroundV5, whole_steps};
+use super::{GroundImage, GroundV5, whole_steps};
 use crate::planet::{BodyGround, Ground, GroundColors, ObjectRules, Planet, find_planet, plan_area};
 
 /// Places of objects of two GPU frames.
@@ -94,8 +96,10 @@ fn the_rocks_on_nyx1_have_the_tint_and_the_surface_group_of_the_game() {
         let (numbers, group) = line.rsplit_once('\t').unwrap();
         let row: Vec<f64> = numbers.split('\t').map(|value| value.parse().unwrap()).collect();
         let site = ground.scatter_site(DVec3::new(row[0], row[1], row[2]).normalize());
-        let tint = ground.rock_tint(&site, row[3]);
-        off.push((0..3).map(|channel| (i32::from(tint[channel]) - row[4 + channel] as i32).abs()).max().unwrap());
+        if !row[3].is_nan() {
+            let tint = ground.rock_tint(&site, row[3]);
+            off.push((0..3).map(|channel| (i32::from(tint[channel]) - row[4 + channel] as i32).abs()).max().unwrap());
+        }
         let found = match site.image {
             GroundImage::Rock { set, image } => &ground.settings.rock_sets[set].surface_groups[image],
             GroundImage::Soil { set, image } => &ground.settings.soil_sets[set].surface_groups[image],
@@ -103,7 +107,7 @@ fn the_rocks_on_nyx1_have_the_tint_and_the_surface_group_of_the_game() {
         *groups.entry(group).or_default() += 1;
         wrong += u32::from(group != "-" && found != group);
     }
-    println!("{} rocks, {} with the same 24 bits, {wrong} with another group of {groups:?}", off.len(), off.iter().filter(|off| **off == 0).count());
+    println!("{} tints, {} with the same 24 bits, {wrong} with another group of {groups:?}", off.len(), off.iter().filter(|off| **off == 0).count());
     assert_eq!(off.len(), 400);
     // The graphics card and this program unpack the blocks of the images with other rounding. The tint of another rock is off by up to 15.
     assert!(off.iter().all(|off| *off <= 1), "off by {:?} of 255", off.iter().max());
