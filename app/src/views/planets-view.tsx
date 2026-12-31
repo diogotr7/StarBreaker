@@ -1,17 +1,23 @@
 // The Planets section: the star systems as a tree (star, its planets, their
-// moons) and the export of the selected bodies. The Rust side is the code of
-// `starbreaker planet` (`planet_commands.rs`).
+// moons) and the export of the selected bodies, each whole or one area of it
+// (`AreaChooser`). The Rust side is the code of `starbreaker planet`
+// (`planet_commands.rs`).
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import { AreaChooser } from "../components/planet/area-chooser";
 import { ExportProgressOverlay } from "../components/export-progress-overlay";
 import { ResizeHandle } from "../components/resize-handle";
 import { browseOutputDir, cancelExport, type PlanetBody } from "../lib/commands";
+import { areaLabel } from "../lib/planet-area";
 import { bodyRows, exportableIds } from "../lib/planets";
 import { useExportStore } from "../stores/export-store";
 import { usePlanetStore } from "../stores/planet-store";
 
-function BodyRow({ body, depth }: { body: PlanetBody; depth: number }) {
+function BodyRow({ body, depth, onChooseArea }: { body: PlanetBody; depth: number; onChooseArea: () => void }) {
   const checked = usePlanetStore((s) => s.selected.has(body.id));
   const toggle = usePlanetStore((s) => s.toggle);
+  const area = usePlanetStore((s) => s.areas[body.id]);
+  const setArea = usePlanetStore((s) => s.setArea);
   const blocked = body.blocked !== null;
   return (
     <label
@@ -38,7 +44,29 @@ function BodyRow({ body, depth }: { body: PlanetBody; depth: number }) {
           Cannot be exported: {body.blocked}
         </span>
       )}
-      <span className="ml-auto text-[10px] text-text-faint font-mono shrink-0">{body.id}</span>
+      <span className="ml-auto flex items-center gap-1 shrink-0">
+        {body.has_areas && !blocked && (
+          <button
+            onClick={onChooseArea}
+            className={`text-[11px] px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+              area ? "text-accent hover:bg-accent/10" : "text-text-dim hover:text-text hover:bg-surface/60"
+            }`}
+          >
+            {area ? areaLabel(area) : "Choose area"}
+          </button>
+        )}
+        {area && (
+          <button
+            onClick={() => setArea(body.id, null)}
+            title="Export the whole body"
+            aria-label={`Export the whole of ${body.name}`}
+            className="text-text-dim hover:text-text p-0.5 rounded cursor-pointer"
+          >
+            <X size={12} />
+          </button>
+        )}
+      </span>
+      <span className="text-[10px] text-text-faint font-mono shrink-0 w-16 text-right">{body.id}</span>
     </label>
   );
 }
@@ -57,6 +85,8 @@ export function PlanetsView() {
   const outputDir = useExportStore((s) => s.outputDir);
   const setOutputDir = useExportStore((s) => s.setOutputDir);
   const [optionsWidth, setOptionsWidth] = useState(280);
+  /** The body whose area the user chooses now. */
+  const [choosing, setChoosing] = useState<PlanetBody | null>(null);
 
   useEffect(() => {
     load();
@@ -64,6 +94,8 @@ export function PlanetsView() {
 
   const canExport = selected.size > 0 && outputDir !== null && !exporting;
   const bodies = (count: number) => `${count} ${count === 1 ? "body" : "bodies"}`;
+
+  if (choosing) return <AreaChooser key={choosing.id} body={choosing} onClose={() => setChoosing(null)} />;
 
   return (
     <div className="flex-1 flex overflow-hidden relative">
@@ -104,7 +136,7 @@ export function PlanetsView() {
             <section key={system.id} className="mb-3">
               <h3 className="px-3 py-1 text-xs font-semibold text-text capitalize">{system.id} system</h3>
               {bodyRows(system.bodies).map(({ body, depth }) => (
-                <BodyRow key={body.id} body={body} depth={depth} />
+                <BodyRow key={body.id} body={body} depth={depth} onChooseArea={() => setChoosing(body)} />
               ))}
             </section>
           ))}

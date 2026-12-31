@@ -28,6 +28,14 @@ pub struct NamedPlace {
     pub position: [f64; 3],
 }
 
+impl NamedPlace {
+    /// Latitude and longitude in degrees: [`direction`] the other way.
+    pub fn latitude_longitude(&self) -> [f64; 2] {
+        let [x, y, z] = self.position;
+        [z.atan2(x.hypot(y)), y.atan2(x)].map(f64::to_degrees)
+    }
+}
+
 /// The named places on the ground of `planet`, sorted by name.
 pub fn named_places(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<Vec<NamedPlace>, Error> {
     let highest = highest_ground(planet)?;
@@ -55,6 +63,12 @@ pub fn named_places(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<V
     Ok(places)
 }
 
+/// The direction from the centre of a body to a latitude and longitude in degrees, in its own axes.
+pub fn direction(latitude: f64, longitude: f64) -> [f64; 3] {
+    let (latitude, longitude) = (latitude.to_radians(), longitude.to_radians());
+    [latitude.cos() * longitude.cos(), latitude.cos() * longitude.sin(), latitude.sin()]
+}
+
 /// The direction from the centre of the body to the place `at`, in its own axes: `latitude,longitude` in degrees, or the
 /// name of one of the [`named_places`], in any case. Where a name stands for more than one place, `entity` tells them apart.
 pub fn find_place(p4k: &MappedP4k, db: &Database, planet: &Planet, at: &str) -> Result<[f64; 3], Error> {
@@ -63,8 +77,7 @@ pub fn find_place(p4k: &MappedP4k, db: &Database, planet: &Planet, at: &str) -> 
         if !((-90.0..=90.0).contains(&latitude) && (-360.0..=360.0).contains(&longitude)) {
             return Err(fail(format!("{at}: a latitude is -90 to 90 and a longitude -180 to 180")));
         }
-        let (latitude, longitude) = (latitude.to_radians(), longitude.to_radians());
-        return Ok([latitude.cos() * longitude.cos(), latitude.cos() * longitude.sin(), latitude.sin()]);
+        return Ok(direction(latitude, longitude));
     }
     let places = named_places(p4k, db, planet)?;
     let is = |name: &str| name.to_lowercase() == at.trim().to_lowercase();
@@ -143,6 +156,8 @@ mod tests {
         // 30 degrees north, 90 degrees west: -Y.
         let found = find("30, -90").unwrap();
         assert!(found.iter().zip([0.0, -(0.75f64.sqrt()), 0.5]).all(|(found, wanted)| (found - wanted).abs() < 1e-12), "{found:?}");
+        let place = NamedPlace { name: String::new(), entity: String::new(), position: found.map(|axis| axis * 295_000.0) };
+        assert!(place.latitude_longitude().iter().zip([30.0, -90.0]).all(|(found, wanted)| (found - wanted).abs() < 1e-12), "{place:?}");
         assert!(find("91,0").unwrap_err().contains("a latitude is -90 to 90"));
         assert!(find("Nowhere").unwrap_err().contains("Its places are: Outpost, Outpost, Second Base"));
         assert!(find("Outpost").unwrap_err().contains("the name of 2 places. Take one of: outpost_a, outpost_b"));

@@ -20,6 +20,7 @@
 //! [`Ground`] answers the height and the colour of the ground near the surface, with the ground tiles
 //! of the game. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
 //! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
+//! [`GroundView`] draws the body and an area from above, to choose on.
 //!
 //! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them, and in a layer of its own the
 //! grass and the small stones. [`PlacedObjects`] is the list of them for the scene, which no command writes yet.
@@ -44,6 +45,7 @@ mod color_table;
 mod export;
 mod far_colors;
 mod ground;
+mod ground_view;
 mod images;
 mod material;
 mod objects;
@@ -67,10 +69,11 @@ pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors};
 pub use ground::{Area, AreaCost, Ground, GroundSettings, plan_area};
+pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::ObjectRules;
 pub use placed::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
-pub use places::{NamedPlace, find_place, named_places};
+pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
 pub use sun::{Sky, Sun};
 pub use tree::{Body, BodyKind, StarSystem, planet_tree};
