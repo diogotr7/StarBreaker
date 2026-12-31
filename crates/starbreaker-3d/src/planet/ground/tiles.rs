@@ -2,12 +2,10 @@
 //!
 //! The planet data names a tile by the GUID of an `.eco` file, a JSON text that names the images of the tile.
 
-use std::collections::HashMap;
-
-use rayon::prelude::*;
 use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
+use super::guid_files::files_by_guid;
 use super::map::Map;
 use super::processor::{Footing, height_part};
 use crate::Error;
@@ -16,9 +14,9 @@ use crate::planet::material::image_path;
 use crate::planet::{Planet, planet_error};
 
 /// Where the `.eco` files are.
-const DIRECTORY: &str = r"data\libs\ecosystems\";
+pub(super) const DIRECTORY: &str = r"data\libs\ecosystems\";
 /// What the names in them are relative to.
-const IMAGES: &str = "textures/planets/terrain";
+pub(super) const IMAGES: &str = "textures/planets/terrain";
 /// Bytes of a texel of a height image.
 const HEIGHT_BYTES: u64 = 2;
 
@@ -44,8 +42,6 @@ pub(super) struct Tile {
 
 #[derive(Deserialize)]
 struct EcoSystem {
-    #[serde(rename = "GUID")]
-    guid: String,
     #[serde(rename = "Textures")]
     textures: Textures,
 }
@@ -64,23 +60,10 @@ struct Textures {
 
 /// The files of the tiles of `planet`, by tile number.
 pub(super) fn tile_files(p4k: &MappedP4k, planet: &Planet) -> Result<Vec<TileFiles>, Error> {
-    let files: Vec<_> = p4k.entries().iter()
-        .filter(|entry| {
-            let name = entry.name.to_ascii_lowercase();
-            name.starts_with(DIRECTORY) && name.ends_with(".eco")
-        })
-        .collect();
-    let systems = files.into_par_iter()
-        .map(|entry| {
-            let text = p4k.read(entry).map_err(|error| planet_error(&entry.name, error))?;
-            let system: EcoSystem = serde_json::from_slice(&text).map_err(|error| planet_error(&entry.name, error))?;
-            Ok((system.guid.to_ascii_lowercase(), (entry.name.as_str(), system.textures)))
-        })
-        .collect::<Result<HashMap<_, _>, Error>>()?;
+    let systems = files_by_guid::<EcoSystem>(p4k, DIRECTORY, ".eco")?;
     planet.ground.tiles.iter()
         .map(|guid| {
-            let (file, textures) = systems.get(&guid.to_ascii_lowercase())
-                .ok_or_else(|| planet_error(&planet.container, format!("no .eco file has the GUID {guid} of a ground tile")))?;
+            let (file, EcoSystem { textures }) = systems.get(guid, &planet.container, "ground tile")?;
             let image = |field: &str, name: &str| image_path(p4k, file, field, &format!("{IMAGES}/{name}"));
             Ok(TileFiles {
                 height: image("elevationTexture", &textures.height)?,

@@ -43,10 +43,7 @@ impl SurfaceMaterial {
     /// `file` is the planet data that names the material `authored`.
     pub(super) fn load(p4k: &MappedP4k, file: &str, authored: &str) -> Result<Self, Error> {
         let path = material_path(p4k, file, "sMaterialTerrainPlanet", authored)?;
-        let set = load_mtl_with_reason(p4k, &path).map_err(|reason| planet_error(file, reason))?;
-        let [material] = set.materials.as_slice() else {
-            return Err(planet_error(&path, format!("expected one material, found {}", set.materials.len())));
-        };
+        let material = &terrain_material(p4k, file, &path)?;
         let optional_map = |slot: &str| {
             material.texture_slots.iter()
                 .find(|texture| texture.slot.eq_ignore_ascii_case(slot) && !texture.is_virtual)
@@ -72,6 +69,15 @@ impl SurfaceMaterial {
     pub(super) fn middle_colors_fade(&self) -> [f64; 2] {
         let start = f64::from(self.middle_colors_from.unwrap_or(MIDDLE_COLORS_FROM));
         [start, start * 1.5]
+    }
+}
+
+/// The one material in the `.mtl` at the P4k path `path`, which `file` names.
+pub(super) fn terrain_material(p4k: &MappedP4k, file: &str, path: &str) -> Result<SubMaterial, Error> {
+    let mut set = load_mtl_with_reason(p4k, path).map_err(|reason| planet_error(file, reason))?;
+    match set.materials.len() {
+        1 => Ok(set.materials.remove(0)),
+        count => Err(planet_error(path, format!("expected one material, found {count}"))),
     }
 }
 

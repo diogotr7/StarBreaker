@@ -1,6 +1,6 @@
 //! Pictures of the ground of a body from above, to choose an [`Area`] on: [`GroundView`].
 //!
-//! They have the colours that the package of an area gets for its far ground ([`Ground`]), with the sea as [`Sea`] has it. The water has its
+//! They have the colours that the package of an area gets for its far ground ([`BodyGround`]), with the sea as [`Sea`] has it. The water has its
 //! authored colour: in the package it also depends on the sun and the sight. There is no air and there are no clouds.
 
 use std::f64::consts::PI;
@@ -9,7 +9,7 @@ use glam::DVec3;
 use rayon::prelude::*;
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, Ground, longitude_latitude_uv};
+use super::ground::{Area, BodyGround, longitude_latitude_uv};
 use super::places::direction;
 use super::sea::{Sea, SeaLook};
 use super::{Planet, planet_error};
@@ -29,9 +29,9 @@ pub struct Picture {
     pub rgb: Vec<u8>,
 }
 
-/// The ground of a body with its sea, ready to draw. It is as large as a [`Ground`].
+/// The ground of a body with its sea, ready to draw. It is as large as a [`BodyGround`].
 pub struct GroundView {
-    ground: Ground,
+    ground: BodyGround,
     radius: f64,
     /// The sea and its height over the radius of the body, in metres.
     sea: Option<(Sea, f64)>,
@@ -44,7 +44,7 @@ impl GroundView {
             let height = (sea.level - f64::from(planet.height_negative_offset)) * f64::from(planet.height_scale);
             (sea, height)
         });
-        Ok(Self { ground: Ground::load(p4k, planet)?, radius: planet.radius.into(), sea })
+        Ok(Self { ground: BodyGround::load(p4k, planet)?, radius: planet.radius.into(), sea })
     }
 
     /// The whole body: the longitude goes from -180 on the left to 180 on the right, the latitude from 90 at the top to
@@ -95,7 +95,7 @@ impl GroundView {
     fn color(&self, up: DVec3, step: f64, height: f64) -> [f32; 3] {
         match &self.sea {
             Some((sea, level)) if height < *level => sea.look.color(up, (level - height) as f32),
-            _ => self.ground.mean_color(up, step).far,
+            _ => self.ground.far_color(up, step),
         }
     }
 }

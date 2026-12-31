@@ -41,7 +41,7 @@ pub struct AreaCost {
     pub points: u64,
     /// Metres between two points.
     pub step: f64,
-    /// Metres between two texels of the ground tiles at the centre: a smaller step shows nothing new.
+    /// Metres between two texels of the finest height image of the ground at the centre: a smaller step shows nothing new.
     pub finest_step: f64,
     /// Bytes of main memory that Blender needs to open and render the ground.
     pub memory: u64,
@@ -201,15 +201,20 @@ fn widest(radius: f64) -> f64 {
 
 /// The area of [`Area::new`] and what it costs. It reads no image, so it is quick enough to follow a slider.
 ///
-/// Without a `step` the area gets the finest one that fits. No step is finer than the ground tiles of the game: that
+/// Without a `step` the area gets the finest one that fits. No step is finer than the height images of the game: that
 /// would show nothing new.
 pub fn plan_area(p4k: &MappedP4k, planet: &Planet, centre: [f64; 3], width: f64, step: Option<f64>) -> Result<(Area, AreaCost), Error> {
     let mapping = Mapping::of(planet)?;
     // To check the numbers before the tiles are read.
     let wanted = Area::new(planet, centre, width, step.unwrap_or(width))?;
-    let sizes = tile_files(p4k, planet)?.iter().map(|tile| tile.height_size(p4k)).collect::<Result<Vec<u32>, Error>>()?;
-    let rows = sizes.into_iter().max().ok_or_else(|| planet_error(&planet.container, "uniqueEcoSystemsGUIDs names no ground tile"))?;
-    let finest_step = mapping.texel(wanted.centre, rows as usize);
+    let finest_step = match &planet.ground.v5 {
+        Some(settings) => settings.finest_step(p4k, mapping.radius, wanted.centre)?,
+        None => {
+            let sizes = tile_files(p4k, planet)?.iter().map(|tile| tile.height_size(p4k)).collect::<Result<Vec<u32>, Error>>()?;
+            let rows = sizes.into_iter().max().ok_or_else(|| planet_error(&planet.container, "uniqueEcoSystemsGUIDs names no ground tile"))?;
+            mapping.texel(wanted.centre, rows as usize)
+        }
+    };
     let area = Area::new(planet, centre, width, step.unwrap_or(width / f64::from(MAX_STEPS)).max(finest_step))?;
     let points = area.points() + ring_points(&area);
     let cost = AreaCost {

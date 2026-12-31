@@ -203,6 +203,7 @@ fn a_body_keeps_its_values_and_source_paths() {
         bedrock_slope: 0.2,
         textures: vec!["sand/sand_diff.dds".into()],
         texture_table: vec![vec![0, 32], vec![0, 0]],
+        v5: None,
     });
     assert_eq!(planet.atmosphere.rayleigh.beta, [0.1, 0.2, 0.3]);
     assert_eq!(planet.atmosphere.absorption.layer_thickness, 12.0);

@@ -17,8 +17,8 @@
 //! `sea` reads the sea, of ice or water, and `sea_snow` works out the snow on its ice.
 //! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat and `cloud_export` writes them.
 //!
-//! [`Ground`] answers the height and the colour of the ground near the surface, with the ground tiles
-//! of the game. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
+//! [`BodyGround`] answers the height and the colour of the ground near the surface, with the ground tiles
+//! of the game: [`Ground`] for a tech v4 body and [`GroundV5`] for a tech v5 body. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
 //! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
 //! [`GroundView`] draws the body and an area from above, to choose on.
 //!
@@ -71,7 +71,7 @@ pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudSh
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors, middle_colors};
-pub use ground::{Area, AreaCost, Ground, GroundColors, GroundSettings, plan_area};
+pub use ground::{Area, AreaCost, BodyGround, Ground, GroundColors, GroundSettings, GroundV5, GroundV5Settings, plan_area};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, plan_objects};
@@ -317,7 +317,8 @@ fn read_container(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<Planet>, E
     let container = entry.name.as_str();
     let Some((file, json)) = read_text(p4k, entry)? else { return Ok(None) };
     let source = ale::parse(&json).map_err(|error| planet_error(&file, error))?;
-    build(p4k, container, &file, source).map(Some)
+    let v5 = (source.data.general.tech == PlanetTech::V5).then_some(json.as_slice());
+    build(p4k, container, &file, source, v5).map(Some)
 }
 
 /// The planet data in the container at the P4k path `container`, as [`read_text`] gives it.
@@ -340,7 +341,8 @@ fn read_text(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<(String, Vec<u8
     Ok(json.map(|json| (file, json.to_vec())))
 }
 
-fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> Result<Planet, Error> {
+/// `v5` is the text of `source` for a tech v5 body, which has more settings of its ground.
+fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: Option<&[u8]>) -> Result<Planet, Error> {
     let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets, ground_textures } =
         source.data;
     let sphere = general.sphere;
@@ -403,6 +405,8 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
             })
         })
         .transpose()?;
+    let surface = SurfaceMaterial::load(p4k, file, &sphere.material)?;
+    let v5 = v5.map(|json| GroundV5Settings::load(p4k, file, json, &surface.path)).transpose()?;
     Ok(Planet {
         id: stem(container).to_owned(),
         system: system_name(container)?,
@@ -416,7 +420,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
         height_scale: sphere.height_scale,
         height_negative_offset: sphere.negative_offset,
         rotation_speed: general.rotation_speed,
-        surface: SurfaceMaterial::load(p4k, file, &sphere.material)?,
+        surface,
         ground: GroundSettings {
             tiles: general.ground_tiles,
             splat_size,
@@ -428,6 +432,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
             bedrock_slope: sphere.bedrock_slope,
             textures: general.layers.ground.into_iter().map(|layer| layer.texture).collect(),
             texture_table: ground_textures,
+            v5,
         },
         near_colors: table("nearColorGlossLUT", near_colors)?,
         bedrock_colors: table("bedrockColorGlossLUT", bedrock_colors)?,

@@ -3871,13 +3871,15 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
 
 `starbreaker planet export <body> <output> --at <place> --width <km> [--detail <m>]` writes a package with the real height and
 colour of one square area of the ground (WOR-4737). It has the ground only: no buildings, and rocks, trees and plants only with
-`--objects`. A package with no area is as above: nothing in it changes.
+`--objects`. A package with no area is as above: nothing in it changes. A body of tech `V5` gives the same package after its own rule, and
+`--objects` is an error for it.
 
 - `--at` is the name of a place on the star map, such as `"New Babbage"`, or `latitude,longitude` in degrees, such as
   `36.21,-146.98`. North and east are positive. The longitude 0 is at +X of the body and 90 at +Y.
 - `--width` is the width of the square in kilometres.
 - `--detail` is the distance from one point to the next in metres. Without it the command takes the finest that fits: the larger of
   the detail of the game's ground tiles and width / 4000. A finer number than that of the tiles is raised to it, for there is nothing more to show.
+  On a body of tech `V5` the images of the rock are the finest: 0.06 to 0.13 m.
 
 The command first prints the points, the memory that Blender needs and the size of the file. `plan_area` in
 `crates/starbreaker-3d/src/planet/ground/area.rs` works them out, and the app can call it too. The command stops, says why and writes nothing when:
@@ -3904,7 +3906,8 @@ The images in `Data/` are the same files. The colours of the ground are in the m
 - The sea is flat, at its own height. The ground under it is not in the mesh.
 
 **Height.** The rule of the game for its ground tiles: the global height map and the local tiles that the climate selects. `ground.rs` has all steps.
-A wide step reads a smaller level of the maps.
+A wide step reads a smaller level of the maps. On a body of tech `V5` more layers come on top (`ground/v5.rs`): the beaches, a middle layer with a
+pattern of some metres, and rock that stands out of the soil by the relief of its images.
 
 **Colour.** The colour tables of the game, with bedrock on steep ground. The colours are in the mesh. Where a step is wider than the pattern of the ground, a
 point has the mean of up to 4 × 4 colours. The game changes the colour with the distance from the camera (WOR-4847), so a point has three colours, and the
@@ -3918,6 +3921,9 @@ material mixes them with the view distance:
 
 The shares of the middle table and of the texture are means: the game has noise and a pattern there that are finer than the points. A package from before WOR-4847 has
 `Ground Colour` only, with the near table, and stays valid: its material reads that layer.
+
+A body of tech `V5` has no such tables: its colour comes from its global maps of the soil and of the rock, with the bands of the bare rock, snow and beaches, as the game
+has it from 512 m on. The images of the ground that the game adds nearer are not in it. So its three layers have the same colour.
 
 | Layer of the points | Content |
 | --- | --- |

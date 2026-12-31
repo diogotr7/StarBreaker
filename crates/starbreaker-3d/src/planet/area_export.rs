@@ -4,7 +4,7 @@
 //! north and +Z is up. The body is around a point far below it. So the numbers near the area are small, and
 //! 32 bits are enough for them.
 //!
-//! The mesh of the area and of the rings around it has the height and the colours of the game ([`Ground`]). The colour depends on
+//! The mesh of the area and of the rings around it has the height and the colours of the game ([`BodyGround`]). The colour depends on
 //! the distance from the camera, so there are three, and the material mixes them ([`GroundFades`]). At the end of the
 //! rings height and colour go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
 //!
@@ -18,7 +18,7 @@ use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_nodes::{GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer};
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, AreaMesh, FULL_RELIEF, Faces, Ground, NO_RELIEF, TEXTURE_FADE};
+use super::ground::{Area, AreaMesh, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
 use super::shot::Shot;
 use super::sun::Sky;
 use super::{Planet, planet_error};
@@ -58,7 +58,7 @@ pub(super) struct AreaGround<'a> {
 
 /// The ground as it shows: the sea is flat.
 struct Surface<'a> {
-    ground: &'a Ground,
+    ground: &'a BodyGround,
     radius: f64,
     /// Metres over the radius.
     sea: Option<f64>,
@@ -88,7 +88,7 @@ impl<'a> AreaGround<'a> {
         if let Some(reason) = area.blocked() {
             return Err(planet_error(&planet.container, reason));
         }
-        let ground = Ground::load(p4k, planet)?;
+        let ground = BodyGround::load(p4k, planet)?;
         let (scale, offset) = (f64::from(planet.height_scale), f64::from(planet.height_negative_offset));
         let surface = Surface { ground: &ground, radius: planet.radius.into(), sea: sea_level.map(|level| (level - offset) * scale) };
         let origin = surface.point(area.centre().into(), area.step());
@@ -96,9 +96,8 @@ impl<'a> AreaGround<'a> {
 
         let mesh = AreaMesh::of(area);
         let points = mesh.collect(|point| {
-            let height = ground.height(point.up.to_array(), point.step);
+            let (height, colors) = ground.point(point.up, point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
-            let colors = ground.mean_color(point.up, point.step);
             let colors = [colors.far, colors.close, colors.middle].map(|color| {
                 let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
                 [red, green, blue, to_byte(point.relief as f32)]

@@ -29,7 +29,7 @@ fn blocks(humidity: u8, temperature: u8) -> Blocks {
 fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) -> (u8, u8)) -> Ground {
     let color = |red: f32| Map::table([(1, vec![[red, 0.0, 0.0, red / 4.0]])]);
     Ground {
-        mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d },
+        mapping: Mapping { radius: 1000.0, cells: [CELLS; 2], tiles: 4.0, offsets_in_2d, shader_longitude: false },
         height_scale: 0.0,
         negative_offset: 0.0,
         tile_height_scale: 1.0 / TILE_HEIGHT_RANGE,
@@ -64,7 +64,7 @@ fn direction(u: f64, v: f64) -> DVec3 {
     let (mut low, mut high) = (-1.0, 1.0);
     for _ in 0..60 {
         let sine = (low + high) / 2.0;
-        let at = Mapping { radius: 1.0, cells: [1; 2], tiles: 1.0, offsets_in_2d: false }.spot(DVec3::new(0.0, 0.0, sine)).global[1];
+        let at = Mapping { radius: 1.0, cells: [1; 2], tiles: 1.0, offsets_in_2d: false, shader_longitude: false }.spot(DVec3::new(0.0, 0.0, sine)).global[1];
         if at > v { low = sine } else { high = sine }
     }
     let longitude = (u - 0.5) * std::f64::consts::TAU + std::f64::consts::PI;
@@ -177,8 +177,7 @@ const CENTRE: [f64; 3] = [2.0, 0.0, 0.0];
 
 #[test]
 fn a_body_with_another_kind_of_ground_is_refused() {
-    let changes: [(fn(&mut serde_json::Value), &str); 3] = [
-        (|data| data["General"]["bV5Planet"] = "eV5".into(), "tech v5"),
+    let changes: [(fn(&mut serde_json::Value), &str); 2] = [
         (|data| data["General"]["tSphere"]["bGasGiant"] = true.into(), "gas giant"),
         (|data| data["General"]["tSphere"]["bHemisphereMapping"] = true.into(), "hemisphere"),
     ];
@@ -191,6 +190,23 @@ fn a_body_with_another_kind_of_ground_is_refused() {
         ].map(|error| error.to_string());
         assert!(errors.iter().all(|error| error.starts_with(r"Data\System\Test\moon1.socpak: ") && error.contains(reason)), "{errors:?}");
     }
+}
+
+/// A body with the newer ground has more settings, and a missing one is an error of the body.
+#[test]
+fn a_v5_body_needs_its_own_settings() {
+    let mut json = body_json();
+    json["data"]["General"]["bV5Planet"] = "eV5".into();
+    let body = zip(&[("moon1.ale", ale(&[(crch::PLANET, json.to_string().as_bytes())]))]);
+    let archive = archive(&[
+        (r"Data\System\Test\moon1.socpak", body),
+        (r"Data\Textures\Moon\surface.mtl", crate::test_xml::encode(SURFACE)),
+        (r"Data\Textures\Moon\odd_splat_name.dds", vec![0]),
+        (r"Data\Textures\Moon\s.dds", vec![0]),
+        (r"Data\Textures\Moon\h.dds", vec![0]),
+    ]);
+    let error = crate::planet::find_planet(&archive.p4k, "moon1").unwrap_err().to_string();
+    assert!(error.contains("moon1.ale") && error.contains("missing field `bMediumLayerEnabled`"), "{error}");
 }
 
 #[test]

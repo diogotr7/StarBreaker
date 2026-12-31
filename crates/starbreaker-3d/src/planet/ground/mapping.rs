@@ -1,7 +1,7 @@
 //! Where a place on a body falls in its maps and its ground tiles: [`Mapping::spot`].
 //!
-//! This is the arithmetic of the shader `PlanetTerrain` (`Planet_CalculateUVCoords`) for a tech v4 body without the
-//! hemisphere mapping. Two mappings put the tiles on the ground: one by latitude and longitude near the equator, and
+//! This is the arithmetic of the shader `PlanetTerrain` (`Planet_CalculateUVCoords`) for a body of tech v4 or v5
+//! without the hemisphere mapping. Two mappings put the tiles on the ground: one by latitude and longitude near the equator, and
 //! one from above each pole. Between them the ground is a mix of both.
 
 use std::f64::consts::{PI, TAU};
@@ -16,6 +16,9 @@ pub(super) struct Mapping {
     /// Tiles from pole to pole.
     pub tiles: f64,
     pub offsets_in_2d: bool,
+    /// Take the arctangent of the shader for the longitude, and not the exact one. The shaders of all bodies do, but the
+    /// packages of the older bodies are made with the exact one. The two are up to 0.6 m apart on a body of 1000 km.
+    pub shader_longitude: bool,
 }
 
 /// The place of a point.
@@ -40,7 +43,10 @@ impl Mapping {
     /// `up` has the length 1.
     pub(super) fn spot(&self, up: DVec3) -> Spot {
         let [width, height] = self.cells;
-        let global = longitude_latitude_uv(up);
+        let mut global = longitude_latitude_uv(up);
+        if self.shader_longitude {
+            global[0] = 0.5 + game_atan2(-up.y, -up.x) / TAU;
+        }
         // Seen from the pole on the side of the point.
         let above = 1.0 + up.z.abs();
         // With 2D offsets the shader makes the tiles of the pole mapping smaller.
@@ -117,6 +123,25 @@ fn game_asin(sine: f64) -> f64 {
     if sine < 0.0 { -angle } else { angle }
 }
 
+/// The arctangent of the shader. It is off by up to 0.0000006.
+fn game_atan2(y: f64, x: f64) -> f64 {
+    let (long, short) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
+    // A pole has no longitude. Any will do there: the maps have the same value along their edge.
+    let t = if long > 0.0 { short / long } else { 0.0 };
+    let factors = [
+        -0.037_442_996_128_957_23, 0.084_354_102_704_482_36, -0.135_121_761_685_040_6, 0.198_873_211_761_122,
+        -0.333_270_133_480_935_9, 0.999_999_416_633_555_7,
+    ];
+    let mut angle = factors.into_iter().fold(0.008_006_906_959_666_112, |sum, factor| sum * t * t + factor) * t;
+    if y.abs() > x.abs() {
+        angle = PI / 2.0 - angle;
+    }
+    if x < 0.0 {
+        angle = PI - angle;
+    }
+    if y < 0.0 { -angle } else { angle }
+}
+
 fn fade(part: f64) -> f64 {
     part * part * part * (part * (part * 6.0 - 15.0) + 10.0)
 }
@@ -131,7 +156,7 @@ mod tests {
     }
 
     fn mapping(offsets_in_2d: bool) -> Mapping {
-        Mapping { radius: 1000.0, cells: [8, 4], tiles: 2.0, offsets_in_2d }
+        Mapping { radius: 1000.0, cells: [8, 4], tiles: 2.0, offsets_in_2d, shader_longitude: false }
     }
 
     /// The two mappings move over the ground as their size and their axes say.
@@ -172,5 +197,16 @@ mod tests {
         assert_eq!([game_asin(1.0), game_asin(-1.0)], [PI / 2.0, -PI / 2.0]);
         let largest = (0..=1000).map(|step| f64::from(step) / 1000.0).map(|sine| (game_asin(sine) - sine.asin()).abs()).fold(0.0, f64::max);
         assert!((5e-5..1e-4).contains(&largest), "{largest}");
+    }
+
+    #[test]
+    fn the_arctangent_is_the_one_of_the_shader() {
+        let angles = (-1799..=1800).map(|tenth| f64::from(tenth).to_radians() / 10.0);
+        let largest = angles.map(|angle| (game_atan2(angle.sin(), angle.cos()) - angle).abs()).fold(0.0, f64::max);
+        assert!((5e-7..6e-7).contains(&largest), "{largest}");
+        assert!(game_atan2(0.0, 0.0).is_finite());
+        // Only the longitude of a body that asks for it moves.
+        let [exact, shader] = [false, true].map(|shader_longitude| Mapping { shader_longitude, ..mapping(true) }.spot(up(20.0, 65.0)).global);
+        assert!((1e-9..1e-7).contains(&(exact[0] - shader[0]).abs()) && exact[1] == shader[1], "{exact:?} {shader:?}");
     }
 }
