@@ -165,9 +165,9 @@ impl Air {
     }
 
     /// What lights a cloud at the distance `radius` from the centre: the sun through the air, and the light that the air
-    /// scatters many times. The game gives the clouds the tint of the air.
+    /// scatters many times. The tint is not in them.
     pub(super) fn cloud_light(&self, radius: f64, sun_height: f64) -> [DVec3; 2] {
-        [self.sun_through(radius, sun_height), self.many_at(radius, sun_height)].map(|light| self.tint * light)
+        [self.sun_through(radius, sun_height), self.many_at(radius, sun_height)]
     }
 
     /// The part of the sun that comes to the ground.

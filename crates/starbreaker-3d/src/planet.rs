@@ -62,7 +62,7 @@ mod tree;
 #[cfg(test)]
 mod tree_tests;
 
-pub use clouds::{CloudEdge, CloudNoise, CloudScattering, CloudShape, VolumeClouds};
+pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors};

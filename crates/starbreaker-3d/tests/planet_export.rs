@@ -241,10 +241,13 @@ fn the_clouds_are_in_the_package() {
         assert!(!file(image.as_str().unwrap()).is_empty());
     }
     assert!(clouds["tint"].is_null() && clouds["changes_in_game"] == true && clouds["sources"]["stencil_map"].is_string(), "{clouds}");
-    assert_eq!((&clouds["octaves"]["game_data"], &clouds["octaves"]["drawn"]), (&4.into(), &3.into()));
+    // The game binds the same numbers for this body (WOR-4761).
+    assert_eq!(clouds["octaves"], serde_json::json!({ "game_data": 4, "drawn": 4, "attenuation": 1.0 }));
     // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.
     let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;
     let (place, seen) = (height("radius"), height("light_radius"));
+    let near = clouds["forward_through"][0].as_f64().unwrap();
+    assert!((near - 0.942).abs() < 0.01, "{near}");
     assert!((place - 4.77).abs() < 0.05 && (seen - 5.45).abs() < 0.05, "{place} {seen}");
 }
 

@@ -12,10 +12,11 @@
 //! where a `way` is 1 straight up and grows to the horizon as it does in a shell with the thickness of the layer.
 //! The light is the sum over the layer of the rule of the game. With `mean(x) = (1 - exp(-x)) / x` that is
 //!
-//! `scatter * density * way * (sun * phases + even * occlusion * mean(viewer))`
+//! `scatter * density * way * (octaves + even * occlusion * mean(viewer))`
 //!
-//! for each octave `phases` has `backward * mean(viewer + a sun) + (forward - backward) * mean(viewer + (a + 1) sun)`.
-//! `even` is the light that the air scatters many times.
+//! where each octave has `backward * mean(viewer + a sun) * air^a + (forward - backward) * mean(viewer + (a + 1) sun) * near * air^(a + 1)`.
+//! `air` is what the air lets through from the sun, `near` what the cloud around a point does, and `even` the light that the
+//! air scatters many times.
 //!
 //! The shell is around the air, so its light has the air in front of the clouds in it: `air images` with the ground at
 //! the clouds ([`AirLayout`]). What is behind the clouds, the air too, is dimmed by them.
@@ -45,7 +46,7 @@ pub struct CloudShell<'a> {
     /// Colours of the clouds by longitude and latitude.
     pub tint: Option<&'a str>,
     /// The air in front of the clouds. Its ground is where most of their light comes from. The two lower bands of
-    /// its light image are the sun and the even light there.
+    /// its light image are what it lets through from the sun and the even light there, both without `light_tint`.
     pub air: AirShell<'a>,
     /// The radius of the layer in units of the mesh, and its thickness in such radii.
     pub radius: f64,
@@ -53,6 +54,8 @@ pub struct CloudShell<'a> {
     /// Per length of the image.
     pub scatter: [f64; 3],
     pub extinction: [f64; 3],
+    /// The tint of the light that the clouds scatter.
+    pub light_tint: [f64; 3],
     pub phases: CloudPhases,
     /// An object in the centre of the shell with its +Z to the sun.
     pub sun_shell: u64,
@@ -74,6 +77,10 @@ pub struct CloudPhases {
     pub attenuation: f64,
     pub contribution: f64,
     pub eccentricity: f64,
+    /// The first factor counts for the depth of the air to the sun too, and the air dims the forward part one time more.
+    pub air_octaves: bool,
+    /// What the cloud around a point lets through of the forward part.
+    pub forward_through: [f64; 3],
 }
 
 impl Library {
@@ -105,14 +112,13 @@ impl Library {
         let to_sun = builder.scaled([extinction; 3].into(), density.into(), "");
         let to_sun = builder.scaled(to_sun.into(), sun_way.into(), "Depth To Sun");
 
-        let direct = builder.octaves(&shell.phases, place.to_sun, to_viewer, to_sun);
-        let direct = builder.vector("MULTIPLY", &[direct, sunlight.into()], "Sunlit Clouds");
+        let direct = builder.octaves(&shell.phases, place.to_sun, to_viewer, to_sun, sunlight);
         let even = builder.mean_through(to_viewer);
         let even = builder.scaled(even.into(), occlusion.into(), "");
-        let light = builder.vector("MULTIPLY_ADD", &[even.into(), even_light.into(), direct.into()], "");
+        let light = builder.vector("MULTIPLY_ADD", &[even.into(), even_light.into(), direct], "");
         let amount = builder.number("MULTIPLY", &[density.into(), way.into()], "");
         let light = builder.scaled(light.into(), amount.into(), "");
-        let factor: [f64; 3] = std::array::from_fn(|channel| shell.scatter[channel] * shell.air.sun[channel]);
+        let factor: [f64; 3] = std::array::from_fn(|channel| shell.scatter[channel] * shell.air.sun[channel] * shell.light_tint[channel]);
         let mut light = builder.vector("MULTIPLY", &[light.into(), factor.into()], "Cloud Light");
         if let Some(tint) = shell.tint {
             let file = TextureFile { path: tint.to_string(), color_space: LINEAR };
@@ -174,25 +180,42 @@ impl Builder<'_> {
         self.vector("DIVIDE", &[taken.into(), depth.into()], "Mean Through")
     }
 
-    fn octaves(&mut self, phases: &CloudPhases, sight_to_sun: SocketRef, to_viewer: SocketRef, to_sun: SocketRef) -> Operand {
+    fn octaves(&mut self, phases: &CloudPhases, sight_to_sun: SocketRef, to_viewer: SocketRef, to_sun: SocketRef, sunlight: SocketRef) -> Operand {
         // How much of one part goes into the other one.
         let [into_backward, into_forward] = [1.0 - 2.0 * phases.preferred, 2.0 * phases.preferred - 1.0].map(|share| share.max(0.0));
         let mut sum = Operand::from([0.0; 3]);
+        let mut last = None;
         for octave in 0..phases.octaves as i32 {
             let [attenuation, contribution, eccentricity] = [phases.attenuation, phases.contribution, phases.eccentricity].map(|factor| factor.powi(octave));
             let [forward, backward] = [phases.forward, phases.backward].map(|g| self.henyey_greenstein(sight_to_sun, g * eccentricity, contribution));
             let more = self.number("SUBTRACT", &[forward.into(), backward.into()], "");
             let backward = self.number("MULTIPLY_ADD", &[more.into(), into_backward.into(), backward.into()], "");
             let more = self.number("MULTIPLY", &[more.into(), (1.0 - into_forward - into_backward).into()], "");
-            let depth = self.vector("MULTIPLY_ADD", &[to_sun.into(), [attenuation; 3].into(), to_viewer.into()], "");
-            let deeper = self.vector("ADD", &[depth.into(), to_sun.into()], "");
-            for (depth, phase) in [(depth, backward), (deeper, more)] {
-                let mean = self.mean_through(depth);
-                let light = self.scaled(mean.into(), phase.into(), "");
+            // With the attenuation 1 all octaves have the same light.
+            let lit = match last {
+                Some((of, lit)) if of == attenuation => lit,
+                _ => self.sun_in_clouds(phases, attenuation, to_viewer, to_sun, sunlight),
+            };
+            last = Some((attenuation, lit));
+            for (light, phase) in lit.into_iter().zip([backward, more]) {
+                let light = self.scaled(light.into(), phase.into(), "");
                 sum = self.vector("ADD", &[sum, light.into()], "Octaves").into();
             }
         }
         sum
+    }
+
+    /// The sunlight in an octave without its phases: for the backward part, and for what the forward part has on top.
+    fn sun_in_clouds(&mut self, phases: &CloudPhases, attenuation: f64, to_viewer: SocketRef, to_sun: SocketRef, sunlight: SocketRef) -> [SocketRef; 2] {
+        let depth = self.vector("MULTIPLY_ADD", &[to_sun.into(), [attenuation; 3].into(), to_viewer.into()], "");
+        let deeper = self.vector("ADD", &[depth.into(), to_sun.into()], "");
+        let ways = if phases.air_octaves { [attenuation, attenuation + 1.0] } else { [1.0; 2] };
+        let [backward, forward] = [(depth, ways[0]), (deeper, ways[1])].map(|(depth, ways)| {
+            let mean = self.mean_through(depth);
+            let sun = if ways == 1.0 { sunlight } else { self.vector("POWER", &[sunlight.into(), [ways; 3].into()], "Sun Through Air Of Octave") };
+            self.vector("MULTIPLY", &[mean.into(), sun.into()], "")
+        });
+        [backward, self.vector("MULTIPLY", &[forward.into(), phases.forward_through.into()], "Forward Through Near Cloud")]
     }
 
     /// The phase times `factor`.

@@ -110,10 +110,10 @@ fn a_floor_cuts_the_air_in_two() {
 }
 
 #[test]
-fn a_cloud_has_the_sun_of_its_height_and_the_tint() {
+fn a_cloud_has_the_sun_of_its_height() {
     let air = Air::new(&atmosphere(), RADIUS).unwrap();
     let [sun, even] = air.cloud_light(1.0, 0.5);
-    assert_light(sun, (air.tint * air.sun_light(0.5)).to_array(), "at the ground");
+    assert_light(sun, air.sun_light(0.5).to_array(), "at the ground");
     assert!(even.cmpgt(DVec3::ZERO).all());
     assert!(air.cloud_light(1.01, 0.5)[0].cmpgt(sun).all());
     // Over the ground the sun sets later.

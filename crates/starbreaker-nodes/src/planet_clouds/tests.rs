@@ -7,12 +7,14 @@ use crate::planet::tests::{assert_near, Picture, Reader, AIR};
 
 /// The body has the radius 100 and the shell 120: the clouds are at 101, and their light comes from 102.
 const SHELL: f64 = 120.0;
-const PHASES: CloudPhases = CloudPhases { forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7 };
+const PHASES: CloudPhases = CloudPhases {
+    forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7, air_octaves: true, forward_through: [0.7, 0.8, 0.9],
+};
 
 fn tree(phases: CloudPhases, tint: Option<&str>) -> NodeTree {
     let air = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: 102.0, top: 1.1, mie_g: 0.5, sun: [2.0, 3.0, 4.0] };
     let shell = CloudShell {
-        layer: "//layer.exr", tint, air, radius: 101.0, thickness: 0.01, scatter: [0.9, 0.8, 0.7], extinction: [1.0, 0.9, 0.8], phases,
+        layer: "//layer.exr", tint, air, radius: 101.0, thickness: 0.01, scatter: [0.9, 0.8, 0.7], extinction: [1.0, 0.9, 0.8], light_tint: [1.0, 0.5, 0.9], phases,
         sun_shell: AIR.shell, sun_axes: AIR.sun_axes,
     };
     Library::default().cloud_tree(&mut PtrAlloc::new(0x1000), &shell)
@@ -40,10 +42,13 @@ fn the_light_is_that_of_the_rule() {
     ];
     let aside = [0.75f64.sqrt(), 0.0, 0.5];
     for (sun, phases, light) in [
-        ([0.0, 0.0, 1.0], PHASES, [0.146_552_860, 0.162_045_492, 0.146_958_040]),
-        (aside, PHASES, [0.109_020_290, 0.122_426_101, 0.113_129_960]),
+        ([0.0, 0.0, 1.0], PHASES, [0.223_553_648, 0.121_491_481, 0.198_280_819]),
+        (aside, PHASES, [0.136_535_493, 0.076_765_607, 0.128_885_804]),
+        // All octaves have the same depth, as on microTech.
+        (aside, CloudPhases { attenuation: 1.0, ..PHASES }, [0.108_497_920, 0.059_968_075, 0.099_340_148]),
+        (aside, CloudPhases { air_octaves: false, ..PHASES }, [0.128_039_251, 0.067_372_777, 0.106_169_174]),
         // Half of the forward part goes into the backward part.
-        (aside, CloudPhases { preferred: 0.25, octaves: 2, ..PHASES }, [0.067_687_070, 0.080_630_013, 0.078_928_920]),
+        (aside, CloudPhases { preferred: 0.25, octaves: 2, ..PHASES }, [0.078_686_658, 0.046_241_544, 0.080_887_239]),
     ] {
         let tree = tree(phases, None);
         let [got, got_through] = seen(&reader(&tree, [0.0, 0.0, 1.0], sun, &pictures));
@@ -55,7 +60,7 @@ fn the_light_is_that_of_the_rule() {
     let tint = Picture::one([0.5, 1.0, 0.0]);
     let pictures = [pictures.as_slice(), &[("Cloud Tint", &tint)]].concat();
     let [got, got_through] = seen(&reader(&tree, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], &pictures));
-    assert_near(got, [0.073_276_430, 0.162_045_492, 0.0]);
+    assert_near(got, [0.111_776_824, 0.121_491_481, 0.0]);
     assert_near(got_through, THROUGH);
 }
 

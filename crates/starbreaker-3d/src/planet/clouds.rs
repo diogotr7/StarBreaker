@@ -23,9 +23,8 @@ use super::cloud_volume::Volume;
 /// `ellis3`). Not proven: each file that has `Albedo` has this value, and so has the Mie part of the air.
 const ALBEDO: f32 = 0.9;
 
-/// The most octaves that the game draws. Not in the game data: on a frame of microTech, whose data has 4, the light of the
-/// clouds is that of 3 octaves within 3 %, and 4 are 30 % too bright (WOR-4738).
-const MOST_OCTAVES: u32 = 3;
+/// `MaxNumCloudMsOctaves` of the shader.
+const MOST_OCTAVES: u32 = 4;
 
 /// The volumetric clouds, which also colour a gas giant. Images are P4k paths.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -83,8 +82,38 @@ pub struct CloudScattering {
     pub octave_contribution: f32,
     #[serde(rename(deserialize = "OctaveEccentricityAttenuation"))]
     pub octave_eccentricity: f32,
+    /// The air dims the sunlight of an octave as little as the cloud does, and it dims the forward part one time more.
+    /// Most files do not name it: the game has it on for `stanton4`, which is one of them (WOR-4761).
+    #[serde(rename(deserialize = "UseSunlightOctaveAttenuation"), default = "on")]
+    pub air_octaves: bool,
+    /// The cloud around a point dims the forward part over this length, in kilometres of the body.
+    #[serde(rename(deserialize = "LocalAsymmetryEstimateUnitLength"))]
+    pub local_length: f32,
     #[serde(rename(deserialize = "EdgeAlbedoControl"))]
     pub edge: CloudEdge,
+    #[serde(rename(deserialize = "Ao"), default)]
+    pub occlusion: CloudOcclusion,
+}
+
+fn on() -> bool {
+    true
+}
+
+/// How much cloud takes the light of the sky.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudOcclusion {
+    #[serde(rename(deserialize = "Strength"))]
+    pub strength: f32,
+    /// The part of the strength that goes with the density at the point.
+    #[serde(rename(deserialize = "LocalInfluence"))]
+    pub local: f32,
+}
+
+/// Only `nyx1` has the part `Ao`. These are its values, and the game has the same ones for `stanton4` (WOR-4761).
+impl Default for CloudOcclusion {
+    fn default() -> Self {
+        Self { strength: 5.0, local: 0.5 }
+    }
 }
 
 /// Thin cloud absorbs more.
@@ -126,6 +155,12 @@ pub struct CloudShape {
 impl CloudScattering {
     pub(super) fn drawn_octaves(&self) -> u32 {
         self.octaves.min(MOST_OCTAVES)
+    }
+
+    /// The factor on the depth to the sun from one octave to the next. The game never dims an octave less than it weakens
+    /// it, or the cloud would give more light than it gets: for `stanton4`, with 0.25 and a contribution of 1, it has 1 (WOR-4761).
+    pub(super) fn drawn_attenuation(&self) -> f32 {
+        self.octave_attenuation.max(self.octave_contribution)
     }
 
     /// Scatter and extinction per kilometre.
@@ -188,6 +223,8 @@ pub(super) struct CloudRule<'a> {
     pub layer: [f64; 2],
     /// The levels at which the noise is read.
     pub levels: [f64; 2],
+    /// [`CloudScattering::local_length`] in kilometres of the game.
+    pub local_length: f64,
 }
 
 impl CloudRule<'_> {
@@ -197,9 +234,14 @@ impl CloudRule<'_> {
             .map(|(noise, tiles, volume)| (length * f64::from(tiles) * volume.width() as f64).log2() + f64::from(noise.level_bias))
     }
 
+    /// The length `kilometres` of a body with this radius in metres, on the planet of the game.
+    pub(super) fn game_length(kilometres: f32, radius: f64) -> f64 {
+        GAME_RADIUS * f64::from(kilometres) * 1000.0 / radius
+    }
+
     /// The bottom and the top of the layer on a body with this radius in metres.
     pub(super) fn layer(clouds: &VolumeClouds, radius: f64) -> [f64; 2] {
-        clouds.heights.map(|height| GAME_RADIUS * (1.0 + f64::from(height) * 1000.0 / radius))
+        clouds.heights.map(|height| GAME_RADIUS + Self::game_length(height, radius))
     }
 
     pub(super) fn place(&self, [u, v]: [f64; 2]) -> CloudPlace {
@@ -209,7 +251,7 @@ impl CloudRule<'_> {
         CloudPlace { kind: kind + first(&self.type_offset).unwrap_or(0.0), tint, cover }
     }
 
-    /// The density and the occlusion at the distance `radius` from the centre in the direction `up`.
+    /// The density and the occlusion at the distance `radius` from the centre in the direction `up`. No cloud has the occlusion 1.
     pub(super) fn density(&self, place: &CloudPlace, up: DVec3, radius: f64) -> [f64; 2] {
         let shape = &self.clouds.shape;
         let [bottom, top] = self.layer;
@@ -217,7 +259,7 @@ impl CloudRule<'_> {
         let density = density * place.cover;
         let lowest = 1.0 - (density * f64::from(shape.control) * (1.0 - shaping)).clamp(0.0, 1.0);
         if density <= 0.0 || lowest >= 1.0 {
-            return [0.0, occlusion];
+            return [0.0, 1.0];
         }
         let noise = |volume: &Volume, tiles: f32, level: f64| volume.at((up * radius * f64::from(tiles)).to_array(), level);
         let mix = |first: f64, second: f64, part: f64| first + (second - first) * part;
@@ -226,13 +268,15 @@ impl CloudRule<'_> {
         let cut = if shape.improved { mix(first, second, noise_kind) } else { first };
         let shaped = ((cut - lowest) / (1.0 - lowest)).clamp(0.0, 1.0);
         if shaped == 0.0 {
-            return [0.0, occlusion];
+            return [0.0, 1.0];
         }
         let [erosion, _] = noise(&self.erosion_noise, shape.erosion_tiles, self.levels[1]);
         let erosion = f64::from(shape.erosion) * mix(1.0 - erosion, erosion, noise_kind);
         // A full erosion leaves nothing.
         let eroded = if erosion < 1.0 { ((shaped - erosion) / (1.0 - erosion)).clamp(0.0, 1.0) } else { 0.0 };
         let detail = (f64::from(shape.blend_bias) + f64::from(shape.blend_scale) * shaping).clamp(0.0, 1.0);
-        [eroded * mix(density, 1.0, detail), occlusion]
+        let CloudOcclusion { strength, local } = self.clouds.scattering.occlusion;
+        let taken = (1.0 - occlusion) * f64::from(strength) * mix(1.0, shaped, f64::from(local)) * place.cover;
+        [eroded * mix(density, 1.0, detail), occlusion / (occlusion + taken)]
     }
 }
