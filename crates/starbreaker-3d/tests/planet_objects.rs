@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use glam::{DVec3, Quat};
-use starbreaker_3d::planet::{Area, Ground, ObjectKind, ObjectRules, PlacedObjects, find_planet};
+use starbreaker_3d::planet::{
+    Area, Ground, ObjectChoice, ObjectCount, ObjectKind, ObjectRules, PlacedObjects, find_planet, plan_objects,
+};
 use starbreaker_3d::resolve_material;
 use starbreaker_common::archive_path::datacore_path_to_p4k;
 use starbreaker_p4k::MappedP4k;
@@ -141,6 +143,36 @@ fn area_holds(area: &Area, position: DVec3) -> bool {
     let corner = DVec3::from(area.direction(0, 0));
     let centre = DVec3::from(area.direction(area.side() / 2, area.side() / 2));
     position.normalize().angle_between(centre) <= corner.angle_between(centre) * 1.05
+}
+
+/// The limit counts both layers. The widths that it gives fit, and 10 m more do not.
+#[test]
+fn a_plan_has_both_layers_and_says_what_fits() {
+    let Some(p4k) = p4k() else { return };
+    let planet = find_planet(&p4k, "stanton4").unwrap();
+    let centre = captured(TREES_AND_ROCKS).iter().map(|object| object.position).sum::<DVec3>().normalize().to_array();
+    let area = |width: f64| Area::new(&planet, centre, width, 100.0).unwrap();
+    let all = ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: None };
+    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice).unwrap().count().clone() };
+
+    let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
+    let (large, cover) = (rules.count(&ground, &area(2000.0)), rules.count_ground_cover(&ground, &area(500.0)));
+    let small = plan(2000.0, ObjectChoice { ground_cover_width: Some(500.0), ..all });
+    assert_eq!((small.objects, &small.blocked), (large.values().chain(cover.values()).sum::<u64>(), &None));
+    let trees = plan(2000.0, ObjectChoice { trees: true, ground_cover_width: Some(0.0), ..Default::default() });
+    assert_eq!((trees.objects, trees.kinds.len()), (large[&ObjectKind::Tree], 1));
+    let rocks = plan(2000.0, ObjectChoice { rocks: true, ground_cover_width: Some(0.0), ..Default::default() });
+    let each = |count: &ObjectCount| count.memory as f64 / count.objects as f64;
+    assert!(each(&trees) < each(&small) && each(&small) < each(&rocks), "a rock needs more memory than a tree");
+
+    let start = std::time::Instant::now();
+    let many = plan(12_000.0, all);
+    println!("{many:?} in {:.1?}", start.elapsed());
+    let (width, cover_width) = (many.largest_width.unwrap(), many.largest_ground_cover_width.unwrap());
+    assert!(many.blocked.is_some() && width < 12_000.0 && cover_width < 12_000.0);
+    let blocked = |width: f64, cover: Option<f64>| plan(width, ObjectChoice { ground_cover_width: cover, ..all }).blocked.is_some();
+    assert_eq!([blocked(width, None), blocked(width + 10.0, None)], [false, true]);
+    assert_eq!([blocked(12_000.0, Some(cover_width)), blocked(12_000.0, Some(cover_width + 10.0))], [false, true]);
 }
 
 /// Every body with ground of this kind has presets, lists and areas that the rule can read.

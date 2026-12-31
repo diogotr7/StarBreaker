@@ -3,14 +3,14 @@
 //! `planet list` prints the star systems as a tree: the star, its planets, their moons. `planet info <body>`
 //! prints what the reader (`starbreaker_3d::planet`) keeps of one body as JSON.
 //! `planet export <body>` writes a Blender package of one star, planet or moon. With `--at` and `--width` it is a package
-//! with the real ground of one area.
+//! with the real ground of one area, and with `--objects` also its rocks, trees and plants.
 
 use std::path::PathBuf;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use starbreaker_3d::planet::{
-    AreaCost, Body, Planet, StarSystem, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star, plan_area,
-    planet_scene_path, planet_tree, star_scene_path,
+    AreaCost, Body, ObjectChoice, ObjectCount, Planet, StarSystem, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet,
+    find_star, plan_area, plan_objects, planet_scene_path, planet_tree, star_scene_path,
 };
 use starbreaker_datacore::database::Database;
 
@@ -50,10 +50,42 @@ pub enum PlanetCommand {
         /// Metres from one point of the ground to the next. Without it, the finest detail that fits
         #[arg(long, requires = "at")]
         detail: Option<f64>,
+        /// Add the objects that the game has in the area: rocks,trees,plants or some of these. Without it, only the ground
+        ///
+        /// Each object stands where the game has it. Too many objects are an error that says which width fits.
+        ///
+        /// Not in the package: objects along rivers and on cliffs and river banks, plants and minerals to harvest, creatures and decals.
+        /// Not compared with the game: coasts, places that the game keeps free (around outposts), ice, and models with a random lean.
+        #[arg(long, requires = "at", value_enum, value_delimiter = ',', value_name = "KINDS")]
+        objects: Vec<ObjectSwitch>,
+        /// Width in kilometres of the square with grass, small stones and saplings in the middle of the area; 0 for none. Without it, the
+        /// whole area
+        #[arg(long, requires = "objects", value_name = "KM")]
+        ground_cover_width: Option<f64>,
         /// Path to Data.p4k
         #[arg(long, env = "SC_DATA_P4K")]
         p4k: Option<PathBuf>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ObjectSwitch {
+    /// Also icebergs, piles of snow and junk
+    Rocks,
+    Trees,
+    /// Bushes, grass and other plants that are no trees
+    Plants,
+}
+
+/// The choice of the switches. The width is in kilometres.
+fn object_choice(switches: &[ObjectSwitch], ground_cover_width: Option<f64>) -> ObjectChoice {
+    let has = |switch| switches.contains(&switch);
+    ObjectChoice {
+        rocks: has(ObjectSwitch::Rocks),
+        trees: has(ObjectSwitch::Trees),
+        plants: has(ObjectSwitch::Plants),
+        ground_cover_width: ground_cover_width.map(|width| width * 1000.0),
+    }
 }
 
 impl PlanetCommand {
@@ -81,7 +113,7 @@ impl PlanetCommand {
                 println!("{}", serde_json::to_string_pretty(&planet)?);
                 Ok(())
             }
-            Self::Export { body, output, at, width, detail, p4k } => {
+            Self::Export { body, output, at, width, detail, objects, ground_cover_width, p4k } => {
                 let (p4k, dcb_bytes) = load_dcb_bytes(p4k.as_deref(), None)?;
                 let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for planet export".into()))?;
                 let db = Database::from_bytes(&dcb_bytes)?;
@@ -107,9 +139,20 @@ impl PlanetCommand {
                         }
                         None => None,
                     };
+                    let plan = match &area {
+                        Some(area) if !objects.is_empty() => {
+                            let plan = plan_objects(&p4k, &planet, area, object_choice(&objects, ground_cover_width))?;
+                            eprintln!("{}", objects_line(plan.count()));
+                            if let Some(reason) = &plan.count().blocked {
+                                return Err(CliError::InvalidInput(reason.clone()));
+                            }
+                            Some(plan)
+                        }
+                        _ => None,
+                    };
                     let scene = area.as_ref().map_or_else(|| planet_scene_path(&planet), |area| area_scene_path(&planet, area));
-                    with_decomposed_export(&output, &scene, &opts, &p4k, |_, _| Ok(match &area {
-                        Some(area) => export_planet_area(&p4k, &db, &planet, area)?,
+                    with_decomposed_export(&output, &scene, &opts, &p4k, |root, _| Ok(match &area {
+                        Some(area) => export_planet_area(&p4k, &db, &planet, area, plan.as_ref().map(|plan| (plan, root)))?,
                         None => export_planet(&p4k, &db, &planet)?,
                     }))?;
                     (planet.id, scene)
@@ -127,6 +170,12 @@ fn cost_line(cost: &AreaCost) -> String {
         "A point each {:.2} m (the ground of the game has one each {:.2} m), {:.1} million points with the ground around the area. Blender needs about {:.1} GB of memory, the file about {:.2} GB of disk",
         cost.step, cost.finest_step, cost.points as f64 / 1e6, cost.memory as f64 / 1e9, cost.file as f64 / 1e9,
     )
+}
+
+/// How many objects an area gets, before its export starts.
+fn objects_line(count: &ObjectCount) -> String {
+    let kinds: Vec<String> = count.kinds.iter().map(|(kind, number)| format!("{number} {}", kind.to_lowercase())).collect();
+    format!("{} objects: {}. Blender needs about {:.1} GB of memory for them", count.objects, kinds.join(", "), count.memory as f64 / 1e9)
 }
 
 type Row = [String; 9];
@@ -189,4 +238,50 @@ fn planet_cells(planet: &Planet) -> [String; 5] {
         ocean.to_owned(),
         if clouds { "yes" } else { "no" }.to_owned(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Command {
+        #[command(subcommand)]
+        planet: PlanetCommand,
+    }
+
+    fn parse(options: &[&str]) -> std::result::Result<(Vec<ObjectSwitch>, Option<f64>), String> {
+        let command = Command::try_parse_from([&["starbreaker", "export", "stanton4", "out"][..], options].concat()).map_err(|error| error.to_string())?;
+        let PlanetCommand::Export { objects, ground_cover_width, .. } = command.planet else { panic!("it is an export") };
+        Ok((objects, ground_cover_width))
+    }
+
+    #[test]
+    fn objects_are_off_and_need_an_area() {
+        let area = ["--at", "1,2", "--width", "10"];
+        assert_eq!(parse(&area), Ok((Vec::new(), None)));
+        let with = |more: &[&'static str]| parse(&[&area[..], more].concat());
+        assert_eq!(with(&["--objects", "trees,rocks", "--ground-cover-width", "0.5"]), Ok((vec![ObjectSwitch::Trees, ObjectSwitch::Rocks], Some(0.5))));
+        assert!(parse(&["--objects", "trees"]).unwrap_err().contains("--at"));
+        assert!(with(&["--ground-cover-width", "1"]).unwrap_err().contains("--objects"));
+        assert!(with(&["--objects", "animals"]).unwrap_err().contains("animals"));
+    }
+
+    #[test]
+    fn the_switches_make_the_choice() {
+        let choice = object_choice(&[ObjectSwitch::Trees, ObjectSwitch::Plants], Some(1.5));
+        assert_eq!(choice, ObjectChoice { rocks: false, trees: true, plants: true, ground_cover_width: Some(1500.0) });
+        assert_eq!(object_choice(&[ObjectSwitch::Rocks], None), ObjectChoice { rocks: true, ..Default::default() });
+    }
+
+    #[test]
+    fn the_line_of_the_objects_has_each_kind() {
+        let count = ObjectCount {
+            kinds: [("Rocks", 5), ("Trees", 1_000_000)].into(), objects: 1_000_005, memory: 1_300_006_500, blocked: None, largest_width: None,
+            largest_ground_cover_width: None,
+        };
+        assert_eq!(objects_line(&count), "1000005 objects: 5 rocks, 1000000 trees. Blender needs about 1.3 GB of memory for them");
+    }
 }

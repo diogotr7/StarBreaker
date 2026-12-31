@@ -66,7 +66,7 @@ impl Grid {
 
 /// A patch of a face. The first part of its place is along the columns.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Patch {
+pub(super) struct Patch {
     face: usize,
     place: [i32; 2],
 }
@@ -115,7 +115,7 @@ impl ObjectRules {
     }
 
     /// The patches that can have objects in `area`, each with the grid.
-    fn patches(&self, area: &Area) -> Vec<(Grid, Patch)> {
+    pub(super) fn patches(&self, area: &Area) -> Vec<(Grid, Patch)> {
         let Some(grid) = self.cover_grid else { return Vec::new() };
         let angle = area.corner() + (f64::from(CELL) + self.presets.cover_reach()) / self.radius;
         let patch = |part: f64| (part * self.radius / f64::from(grid.size)).floor() as i32;
@@ -129,7 +129,7 @@ impl ObjectRules {
     }
 
     /// Gives the objects of a patch that stand in `area` to `add`.
-    fn fill_patch(&self, ground: &Ground, area: &Area, (grid, patch): &(Grid, Patch), add: &mut dyn FnMut(PlacedObject)) {
+    pub(super) fn fill_patch(&self, ground: &Ground, area: &Area, (grid, patch): &(Grid, Patch), add: &mut dyn FnMut(PlacedObject)) {
         let reach = self.presets.cover_reach();
         let middle = on_face(self.radius, patch.face, patch.place.map(|place| grid.middle(place)));
         let keep_out: Vec<&KeepOut> = self.keep_out.iter()

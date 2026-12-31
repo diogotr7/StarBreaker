@@ -142,14 +142,15 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
 
 /// The scenes: the name, the number of objects, and metres between two of them.
 const SCENES: [(&str, u32, f64); 2] = [("placed few", 300, 5.0), ("placed many", 1_000_000, 2.6)];
-/// Models of the game: two trees, two rocks, two plants. Test subjects, never production selectors.
-const MODELS: [(ObjectKind, &str); 6] = [
+/// Models of the game: two trees, two rocks, two plants and an iceberg. Test subjects, never production selectors.
+const MODELS: [(ObjectKind, &str); 7] = [
     (ObjectKind::Tree, "flora/tree/picea_mariana_01/picea_mariana_01_a.cgf"),
     (ObjectKind::Tree, "flora/tree/populus_01/populus_01_mature_a.cgf"),
     (ObjectKind::Rock, "geology/angular_weathered_01/scatter/angular_weathered_01_bdr_a.cgf"),
     (ObjectKind::Rock, "geology/rock_02/rock_02_bld_a_0150.cgf"),
     (ObjectKind::Plant, "flora/grass/grass/grass_a.cgf"),
     (ObjectKind::Plant, "flora/grass/spinifex_01/spinifex_01_a.cgf"),
+    (ObjectKind::Other, "terrain_extension/iceberg_01/iceberg_01.cgf"),
 ];
 const RADIUS: f64 = 295_000.0;
 
@@ -159,7 +160,7 @@ fn spiral(count: u32, distance: f64) -> Vec<PlacedObject> {
         let number = f64::from(index);
         let (sin, cos) = (number * 2.399_963).sin_cos();
         let from_axis = distance * (number / std::f64::consts::PI).sqrt();
-        let model = [0, 1, 2, 3, 4, 5, 4, 5, 4, 5][index as usize % 10];
+        let model = [0, 1, 2, 3, 4, 5, 4, 5, 4, 6][index as usize % 10];
         PlacedObject {
             kind: MODELS[model].0,
             model: model as u32,

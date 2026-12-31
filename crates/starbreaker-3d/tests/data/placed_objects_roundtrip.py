@@ -16,7 +16,8 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
-KINDS = ["Rocks", "Trees", "Plants"]
+#: The order of `ObjectKind::ALL`.
+KINDS = ["Rocks", "Trees", "Plants", "Other Objects"]
 METRES = 1000.0
 folder, name = sys.argv[sys.argv.index("--") + 1:][:2]
 problems = []

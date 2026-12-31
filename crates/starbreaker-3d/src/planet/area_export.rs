@@ -37,7 +37,7 @@ struct Frame {
 
 /// The area as the scene has it.
 pub(super) struct AreaGround<'a> {
-    area: &'a Area,
+    pub area: &'a Area,
     frame: Frame,
     /// The height of the origin over the radius of the body, in metres.
     height: f64,
@@ -130,6 +130,11 @@ impl<'a> AreaGround<'a> {
     pub(super) fn body(&self) -> Place {
         let turn = self.frame.axes.transpose();
         Place { position: (turn * -self.frame.origin).to_array(), rotation: euler(DQuat::from_mat3(&turn)) }
+    }
+
+    /// The origin of the scene, in metres from the centre of the body and in the axes of the body.
+    pub(super) fn origin(&self) -> DVec3 {
+        self.frame.origin
     }
 
     /// The XYZ Euler angles from the axes of the scene to those of the sky.

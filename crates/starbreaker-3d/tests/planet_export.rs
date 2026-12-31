@@ -4,10 +4,12 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
 use starbreaker_3d::planet::{
-    Area, Ground, Planet, Sky, all_planets, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star, plan_area,
+    Area, Ground, ObjectChoice, Planet, Sky, all_planets, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star,
+    plan_area, plan_objects,
 };
+use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
-use starbreaker_blend::reader::BlendFile;
+use starbreaker_blend::reader::{BlendFile, i32_at, ptr_at};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
@@ -261,7 +263,7 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let planet = find_planet(&p4k, id).unwrap();
         let radius = f64::from(planet.radius);
         let (area, cost) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 2000.0, Some(50.0)).unwrap();
-        let export = export_planet_area(&p4k, &db, &planet, &area).unwrap();
+        let export = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
         let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
         let path = area_scene_path(&planet, &area);
         let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
@@ -309,10 +311,63 @@ fn an_area_that_cannot_be_exported_says_why() {
     let moon = find_planet(&p4k, "stanton2b").unwrap();
     let centre = [1.0, 0.0, 0.0];
     let (large, cost) = plan_area(&p4k, &moon, centre, 100_000.0, Some(2.5)).unwrap();
-    let error = export_planet_area(&p4k, &db, &moon, &large).err().unwrap().to_string();
+    let error = export_planet_area(&p4k, &db, &moon, &large, None).err().unwrap().to_string();
     assert!(error.contains(&cost.blocked.unwrap()) && error.contains("at most 16 million fit"), "{error}");
     let giant = find_planet(&p4k, "stanton2").unwrap();
     assert!(plan_area(&p4k, &giant, centre, 10_000.0, None).unwrap_err().to_string().contains("a gas giant has no ground"));
     let area = Area::new(&giant, centre, 10_000.0, 100.0).unwrap();
-    assert!(export_planet_area(&p4k, &db, &giant, &area).err().unwrap().to_string().contains("a gas giant has no ground"));
+    assert!(export_planet_area(&p4k, &db, &giant, &area, None).err().unwrap().to_string().contains("a gas giant has no ground"));
+}
+
+/// The middle of the captured forest of `planet_objects.rs`, on microTech. The area is small, so that it has few models.
+#[test]
+fn an_area_has_the_chosen_objects_and_their_models() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let planet = find_planet(&p4k, "stanton4").unwrap();
+    let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, "36.21,-146.98").unwrap(), 300.0, Some(5.0)).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let plan = |choice| plan_objects(&p4k, &planet, &area, choice).unwrap();
+    let bare = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
+
+    let all = plan(ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: Some(100.0) });
+    let export = export_planet_area(&p4k, &db, &planet, &area, Some((&all, root.path()))).unwrap();
+    let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+    let mut paths: Vec<String> = export.files.iter().map(|file| file.relative_path.to_lowercase()).collect();
+    paths.sort();
+    assert!(paths.windows(2).all(|pair| pair[0] != pair[1]), "a file is there twice");
+
+    let path = area_scene_path(&planet, &area);
+    let folder = path.strip_suffix("scene.json").unwrap();
+    let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+    let record = &scene["planet"]["objects"];
+    let models_file = record["models_file"].as_str().unwrap();
+    assert!(models_file.starts_with(folder) && !file(models_file).is_empty(), "{models_file}");
+    assert_eq!(record["ground_cover_width"], 100.0);
+    let models = record["models"].as_array().unwrap();
+    let placed: u64 = models.iter().map(|model| model["objects"].as_u64().unwrap()).sum();
+    assert!(placed > 0 && placed == all.count().objects, "{placed}");
+
+    // Each kind that is there is an object of the scene, with one point for each of its objects.
+    let blend = BlendFile::parse(file(&format!("{folder}scene.blend"))).unwrap();
+    for (kind, count) in record["kinds"].as_object().unwrap() {
+        let name = format!("stanton4 {kind}");
+        let object = blend.ids(b"OB").find(|object| object.id_name() == name);
+        let points = object.map_or(0, |object| {
+            let mesh = blend.block(ptr_at(object.data, layout("Object").offset("data"))).unwrap();
+            i32_at(mesh.data, layout("Mesh").offset("totvert"))
+        });
+        assert_eq!(i64::from(points), count.as_i64().unwrap(), "{name}");
+    }
+
+    // With no switch the package has nothing of this, and the rest is the same.
+    let bare_scene: serde_json::Value = serde_json::from_slice(&bare.files.iter().find(|file| file.relative_path == path).unwrap().bytes).unwrap();
+    assert!(bare_scene["planet"].get("objects").is_none() && bare.files.iter().all(|file| !file.relative_path.contains("models_LOD")));
+    let mut without = scene.clone();
+    without["planet"].as_object_mut().unwrap().remove("objects");
+    assert_eq!(without, bare_scene);
+
+    let other = Area::new(&planet, [1.0, 0.0, 0.0], 300.0, 5.0).unwrap();
+    let error = export_planet_area(&p4k, &db, &planet, &other, Some((&all, root.path()))).err().unwrap().to_string();
+    assert!(error.contains("another area"), "{error}");
 }

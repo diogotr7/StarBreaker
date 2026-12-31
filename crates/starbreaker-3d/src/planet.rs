@@ -24,7 +24,8 @@
 //!
 //! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them, and in a layer of its own the
 //! grass and the small stones. [`PlacedObjects`] is the list of them for the scene, with what their materials take from
-//! the ground ([`SoilLook`]). No command writes it yet.
+//! the ground ([`SoilLook`]). [`plan_objects`] counts the ones that a package would get and has the limit, and
+//! [`export_planet_area`] writes them: `object_export` adds them and their models to the package.
 //!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
@@ -49,6 +50,7 @@ mod ground;
 mod ground_view;
 mod images;
 mod material;
+mod object_export;
 mod objects;
 mod placed;
 mod places;
@@ -72,7 +74,7 @@ pub use far_colors::{ObjectPresets, far_colors};
 pub use ground::{Area, AreaCost, Ground, GroundSettings, plan_area};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
-pub use objects::ObjectRules;
+pub use objects::{ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, plan_objects};
 pub use placed::{CoverLook, ObjectKind, ObjectModel, PlacedObject, PlacedObjects, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
