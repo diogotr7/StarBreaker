@@ -645,6 +645,12 @@
       0.0
     ]
   },
+  "missing_layer_file": {
+    "no_path": true,
+    "sources": {"material.Diffuse": [1.0, 1.0, 1.0], "material.Specular": [0.0, 0.0, 0.0], "material.Shininess": [0.0], "param.WearDiffuseColor": [1.0, 1.0, 1.0], "param.WearSpecularColor": [0.0, 0.0, 0.0], "param.WearGlossiness": [0.0], "param.WearDirtBlendFalloff": [1.0], "param.SubsurfaceScattering": [0.0], "param.DetailDiffuse": [0.5], "param.DetailBump": [0.5], "param.DetailGloss": [0.5], "param.DetailTiling": [1.0], "param.LayerTiling": [1.0], "param.ShadingModel": [0.0], "param.TintMode": [0.0]},
+    "textures": {"Diffuse": "Engine/EngineAssets/TextureMsg/ReplaceMeRelease.dds", "Normal": "Engine/EngineAssets/Textures/White_ddn.dds", "Gloss": "Engine/EngineAssets/Textures/White.dds", "Height": "Engine/EngineAssets/Textures/flatHeight_displ.dds", "Blend": "Engine/EngineAssets/Textures/Grey.dds", "Specular": "Engine/EngineAssets/Textures/White.dds", "Detail": "Engine/EngineAssets/Textures/GreyAlpha.dds"},
+    "engine": "engine: the constant block of the pixel shader in a frame of microTech (WOR-4745, draws 4831 and 4889). Both materials have an entry Layer2 with an empty Path and UVTiling 5, HeightScale 0, HeightBias -1. Its 8 words are 0xFFFFFF80, 0x80, 0x45004500, 0xFF00, 0xFFFFFF80, 0, 0xBC00, 0: the default block that the HardSurface rule read from the program (WOR-2759), under the attributes of the entry. The draws bind for this layer a 32x32 BC1 image with 4 mips (Diffuse), 4x4 BC5 signed (Normal), 4x4 BC1 (Gloss) and 4x4 BC7 (Detail). Each has the size and the format of one engine texture only: the files here. The draws do not read Height, Blend and Specular: those three are the files of the HardSurface rule"
+  },
   "layer_textures": {
     "Diffuse": {
       "slot": "TexSlot1",

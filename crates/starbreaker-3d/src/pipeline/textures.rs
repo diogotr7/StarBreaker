@@ -1725,6 +1725,7 @@ mod tests {
         mtl::SubMaterial {
             editable: Default::default(),
             cover: None,
+            layers_without_file: Vec::new(),
             decal_alpha: None,
             name: String::new(),
             shader: "HardSurface".to_string(),

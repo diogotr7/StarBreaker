@@ -7055,6 +7055,7 @@ mod tests {
         SubMaterial {
             editable: Default::default(),
             cover: None,
+            layers_without_file: Vec::new(),
             decal_alpha: None,
             name: "hull_panel".into(),
             shader: "LayerBlend_V2".into(),

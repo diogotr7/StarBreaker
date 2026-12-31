@@ -2,6 +2,12 @@
 //! The five coefficients are UV.x, UV.y, UV2.x, UV2.y and the offset.
 //! Unsupported operations or unbound uniforms give no proof.
 //!
+//! A uniform that is not a matrix cell has a value here only if it is exactly
+//! 0: the parameter is then off, as in the variant of the material. Another
+//! value stays a live input of the graph, so it gives no proof. A product with
+//! an exact 0 is 0, also if the other side has no proof: `Organic` scales the
+//! UV by `lerp(1, <scale of the object>, WorldSpaceLayerTiling)` (WOR-4759).
+//!
 //! A matrix cell that `cell` names stays a symbol (a texture matrix that
 //! the engine moves with time, WOR-1111): the proof then gives each
 //! coefficient as a constant plus a sum of such cells times constants
@@ -42,6 +48,11 @@ impl Value {
         self.base[..4].iter().chain(self.cells.values().flat_map(|v| &v[..4])).all(|v| *v == 0.0)
     }
 
+    /// Exactly 0 for each UV value and each cell.
+    fn is_zero(&self) -> bool {
+        self.base.iter().chain(self.cells.values().flatten()).all(|v| *v == 0.0)
+    }
+
     /// The product, if it stays affine in UV and in the cells. One side has
     /// no UV term; if both have cells, no proof.
     fn mul(&self, other: &Value) -> Option<Value> {
@@ -66,11 +77,15 @@ pub(super) fn uv_affine(
     let mut constants: BTreeMap<NodeId, u32> = BTreeMap::new();
     for n in graph.live(&[root]) {
         let node = graph.node(n);
-        // Fold only literals and explicitly supplied matrix cells. This
-        // proves material-only guards without guessing any stream value.
+        // Fold only literals, explicitly supplied matrix cells and
+        // parameters that are off. This proves material-only guards without
+        // guessing any stream value.
         let bits = match &node.op {
             Op::Const(bits) => Some(*bits),
             Op::Leaf(name) if stream_of(streams, name).is_none() && matrix_cell(name).is_some() && !cell(name) => uniform(node.kind, name),
+            Op::Leaf(name) if stream_of(streams, name).is_none() && matrix_cell(name).is_none() && node.kind == Kind::F => {
+                uniform(node.kind, name).filter(|bits| f32::from_bits(*bits) == 0.0)
+            }
             Op::Scalar(op) => node.args.iter().map(|a| constants.get(a).copied()).collect::<Option<Vec<_>>>().map(|a| op.fold(&a)),
             Op::Select => constants.get(&node.args[0]).and_then(|c| constants.get(&node.args[if *c != 0 { 1 } else { 2 }])).copied(),
             _ => None,
@@ -102,7 +117,13 @@ pub(super) fn uv_affine(
                 Op::Select => get(if *constants.get(&node.args[0])? != 0 { 1 } else { 2 })?,
                 Op::Scalar(ScalarOp::Neg) => get(0)?.map(|v| -v),
                 Op::Scalar(ScalarOp::Mul | ScalarOp::Fma) => {
-                    let product = get(0)?.mul(&get(1)?)?;
+                    let sides = [get(0), get(1)];
+                    let product = if sides.iter().flatten().any(Value::is_zero) {
+                        Value::constant(0.0)
+                    } else {
+                        let [a, b] = sides;
+                        a?.mul(&b?)?
+                    };
                     if node.op == Op::Scalar(ScalarOp::Fma) { product.add(&get(2)?, 1.0) } else { product }
                 },
                 Op::Scalar(ScalarOp::Div) => {

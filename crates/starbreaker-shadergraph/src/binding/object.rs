@@ -7,6 +7,10 @@
 //! class `object_value` of the contract). An object without the value gets the
 //! default of the rule.
 //!
+//! Some shaders pass such a value in an input whose name depends on the flags of
+//! the material (`TEXCOORD5` or `TEXCOORD7`). A rule finds it by the texture
+//! that the vertex shader reads it from ([`ObjectRule::vertex_texture`]).
+//!
 //! A cover is a second material that the shader puts on the surface (snow,
 //! sand). Its textures are one element of the engine's texture arrays, and the
 //! element depends on the place. The caller names the cover material, so the
@@ -18,6 +22,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::TextureSlot;
+use crate::vertex::Component;
 
 /// One value of the object: the leaves of the shader that it fills.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -25,9 +30,17 @@ use super::TextureSlot;
 pub struct ObjectRule {
     /// One leaf for a number, or the leaves of the three components of a
     /// vector. An integer leaf reads the number as a flag: 1 above 0.5, else 0.
+    /// Empty with `vertex_texture`.
+    #[serde(default)]
     pub leaves: Vec<String>,
-    /// The value for an object that does not have it: as many numbers as
-    /// there are leaves.
+    /// In place of `leaves`: the texture of the engine that the vertex shader
+    /// reads the value from. The value is then the one pixel input with as many
+    /// components as `default` that the vertex shader reads from this texture.
+    /// Two such inputs give no source.
+    #[serde(default)]
+    pub vertex_texture: Option<String>,
+    /// The value for an object that does not have it: one number, or three
+    /// for a vector.
     pub default: Vec<f64>,
     /// Where the default comes from.
     pub why: String,
@@ -63,20 +76,45 @@ pub struct ObjectValue {
 
 impl ObjectRule {
     pub(super) fn check(&self, name: &str) -> Result<(), String> {
-        let fits = matches!(self.leaves.len(), 1 | 3) && self.default.len() == self.leaves.len();
+        let leaves = if self.vertex_texture.is_some() { 0 } else { self.default.len() };
+        let fits = matches!(self.default.len(), 1 | 3) && self.leaves.len() == leaves;
         if !fits || self.default.iter().any(|v| !v.is_finite()) || self.why.trim().is_empty() {
             return Err(format!(
-                "{name}: a value of the object has one or three leaves, a finite default for each, and says where the default comes from"
+                "{name}: a value of the object has one or three leaves or a vertex texture, one or three finite defaults to match, and says where the default comes from"
             ));
         }
         Ok(())
     }
 
-    /// Each leaf with its source. `name` is the name of the value.
-    pub(super) fn sources<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a String, ObjectValue)> {
-        self.leaves.iter().enumerate().map(move |(i, leaf)| {
-            let component = (self.leaves.len() > 1).then_some(i as u8);
+    /// Each leaf with its source. `name` is the name of the value, `inputs`
+    /// the pixel inputs that the vertex stage found.
+    pub(super) fn sources(&self, name: &str, inputs: &BTreeMap<String, Component>) -> Vec<(String, ObjectValue)> {
+        let leaves = match &self.vertex_texture {
+            Some(texture) => self.input_read_from(texture, inputs),
+            None => self.leaves.clone(),
+        };
+        let source = |(i, leaf)| {
+            let component = (self.default.len() > 1).then_some(i as u8);
             (leaf, ObjectValue { name: name.to_owned(), component, default: self.default.clone() })
-        })
+        };
+        leaves.into_iter().enumerate().map(source).collect()
+    }
+
+    /// The leaves of the one input of this rule's size that the vertex shader
+    /// reads from `texture`.
+    fn input_read_from(&self, texture: &str, inputs: &BTreeMap<String, Component>) -> Vec<String> {
+        // `x`, `y`, `z` and `w` are in the order of the map.
+        let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for (leaf, component) in inputs {
+            if matches!(component, Component::VertexTexture(read) if read.iter().any(|image| image == texture)) {
+                let input = [".x", ".y", ".z", ".w"].iter().find_map(|c| leaf.strip_suffix(c)).unwrap_or(leaf);
+                found.entry(input).or_default().push(leaf.clone());
+            }
+        }
+        let mut fits = found.into_values().filter(|leaves| leaves.len() == self.default.len());
+        match (fits.next(), fits.next()) {
+            (Some(leaves), None) => leaves,
+            _ => Vec::new(),
+        }
     }
 }

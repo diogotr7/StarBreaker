@@ -192,12 +192,15 @@ model), or a custom property of an object. A `vector` is a vector attribute, a
 the name. An attribute that is not there gives 0 for `Alpha`, and the nodes
 then use the default.
 
-The names now, all from the table of `Organic` (flag `PLANET_DRIVEN_SHADING`).
-The colours are linear.
+The names now. All but `ground_color_srgb` are from the table of `Organic` (flag
+`PLANET_DRIVEN_SHADING`). `Illum` with the flag `TERRAIN_BLENDING` has
+`ground_color_srgb` and `ground_gloss`. The colours are linear, but not
+`ground_color_srgb`.
 
 | `name` | Type | Default | Value |
 |---|---|---|---|
 | `ground_color`, `ground_gloss` | vector, float | 0.5 | The colour and the gloss of the soil at the object. |
+| `ground_color_srgb` | vector | 0.5 | The same colour as `ground_color`, as sRGB numbers: `Illum` blends it in that form (`Planet_ReadGroundColorSRGBGloss`). The game reads it at each vertex, the graph has one value for the object. |
 | `bedrock_color`, `bedrock_gloss` | vector, float | 0.5 | The colour and the gloss of the bedrock at the object. |
 | `up_direction` | vector | (0, 0, 1) | The direction away from the ground, in the axes of the scene, length 1. |
 | `cover_color` | vector | 0.5 | The colour of the cover. For a surface group that uses the ground colour: that colour. |
@@ -1621,11 +1624,14 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   slot takes the renderer's default image. The table holds this as
   `missing_layer_file`. Where such a layer shows, it is matte in its tint.
   The report names the authored file (`missing_layer_files`). A layer file
-  that is there and does not read stays a refusal. No other family has the
-  rule: their packers were not read for this case.
-  `Organic` has no such rule: the hand-made shader gives no value for a
-  missing layer, and the decision is with the owner
-  ([WOR-924](/WOR/issues/WOR-924)).
+  that is there and does not read stays a refusal.
+  `Organic` has the same rule, also for an entry with `Path=""` (`no_path`,
+  WOR-4759): a captured frame has the 8 words of two such entries, and they
+  are the default block under the attributes of the entry. Their `Diffuse`
+  image is `ReplaceMeRelease.dds`, not `White`. For an `Organic` layer with no
+  entry at all there is no rule: no captured draw has one, and the decision is
+  with the owner ([WOR-924](/WOR/issues/WOR-924)). For the other families the
+  export reads an entry with `Path=""` as no layer.
 - **Spec map average (WOR-2136).** When a layer material has a `TexSlot6`
   spec map, the engine bakes the average brightness in that file's
   CryEngine DDS header (`fAvgBrightness`, `reserved1[2]`, valid with the

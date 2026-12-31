@@ -202,7 +202,9 @@ impl ShaderGraphs {
                     let vertex_textures: BTreeMap<String, Vec<String>> = inputs
                         .iter()
                         .filter_map(|(leaf, c)| match c {
-                            Component::VertexTexture(read) if !t.replaces_input(leaf) => Some((leaf.clone(), read.clone())),
+                            Component::VertexTexture(read) if !t.replaces_input(leaf) && !sources.contains_key(leaf) => {
+                                Some((leaf.clone(), read.clone()))
+                            }
                             _ => None,
                         })
                         .collect();

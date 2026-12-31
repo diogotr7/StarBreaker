@@ -181,9 +181,12 @@ use super::values::ParamDefaults;
 /// input that is a function of the view angle, `Component::Facing`,
 /// WOR-4065; 48: the textures that only move the mesh read 0 in the vertex
 /// stage, `still_textures` of the table, WOR-4424; 49: the last probe also
-/// takes a vertex shader before a domain shader, WOR-4771) gets a new number, so that
+/// takes a vertex shader before a domain shader, WOR-4771; 50: a value of the
+/// object found by the texture of the vertex shader, the default block of an
+/// `Organic` layer entry with no file, and a UV scale whose parameter is off,
+/// WOR-4759) gets a new number, so that
 /// old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 49;
+pub(crate) const SELECT_VERSION: u32 = 50;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 

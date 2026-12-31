@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_shadergraph::binding::{MaterialValues, Table, TableBinding, tables};
+use starbreaker_shadergraph::binding::{MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
 use starbreaker_shadergraph::variant::{Variant, specialize};
 use starbreaker_shadergraph::vertex::Component;
@@ -116,6 +116,35 @@ fn a_table_refuses_a_value_of_the_object_that_is_not_complete() {
     assert!(refused(r#""INST.group": 160"#, r#""PLACES.0[*].isUp": 160"#).contains("no other rule"));
 }
 
+/// The input of the ground colour is `TEXCOORD5` or `TEXCOORD7`, as the flags
+/// of the material say, so the rule names the texture and not the leaf.
+#[test]
+fn a_value_that_the_vertex_shader_reads_from_a_texture_is_found_by_the_texture() {
+    let rule = r#""soil": {"leaves": ["in.SOIL.x", "in.SOIL.y", "in.SOIL.z"], "default": [0.5, 0.25, 0.125], "why": "a test"}"#;
+    let by_texture = r#""soil": {"vertex_texture": "Ground", "default": [0.5, 0.25, 0.125], "why": "a test"},
+        "soil_gloss": {"vertex_texture": "Ground", "default": [0.75], "why": "a test"}"#;
+    let table = Table::parse(&DEMO.replace(rule, by_texture)).unwrap();
+    let read = |images: &[&str]| Component::VertexTexture(images.iter().map(|i| (*i).to_owned()).collect());
+    let mut inputs = BTreeMap::from([("in.T1.x".to_owned(), read(&["Water"])), ("in.T8".to_owned(), read(&["Noise", "Ground"]))]);
+    inputs.extend(["x", "y", "z"].map(|c| (format!("in.T7.{c}"), read(&["Ground", "Noise"]))));
+    let found = |inputs: &BTreeMap<String, Component>| -> Vec<(String, String, Option<u8>)> {
+        let sources = table.pixel_sources(inputs).into_iter();
+        sources.filter_map(|(leaf, source)| match source {
+            MeshSource::Object(v) if v.name.starts_with("soil") => Some((leaf, v.name, v.component)),
+            _ => None,
+        }).collect()
+    };
+    let colour = |leaf: &str, c| (leaf.to_owned(), "soil".to_owned(), Some(c));
+    let gloss = ("in.T8".to_owned(), "soil_gloss".to_owned(), None);
+    assert_eq!(found(&inputs), [colour("in.T7.x", 0), colour("in.T7.y", 1), colour("in.T7.z", 2), gloss.clone()]);
+    // Two inputs of the same size: the rule cannot say which one it is.
+    inputs.extend(["x", "y", "z"].map(|c| (format!("in.T9.{c}"), read(&["Ground"]))));
+    assert_eq!(found(&inputs), [gloss]);
+    // Leaves and a texture together are refused.
+    let both = rule.replace(r#""default""#, r#""vertex_texture": "Ground", "default""#);
+    assert!(Table::parse(&DEMO.replace(rule, &both)).unwrap_err().contains("soil"));
+}
+
 /// The names that the caller writes on the points (`docs/shader-graph-contract.md`).
 #[test]
 fn the_organic_table_has_the_documented_values_of_the_object() {
@@ -127,4 +156,6 @@ fn the_organic_table_has_the_documented_values_of_the_object() {
         "cover_smoothness", "ground_color", "ground_gloss", "up_direction",
     ]);
     assert_eq!(organic.cover.as_ref().unwrap().textures.len(), 4);
+    let illum = tables.iter().find(|t| t.family == "Illum").unwrap();
+    assert_eq!(illum.object_values.keys().collect::<Vec<_>>(), ["ground_color_srgb", "ground_gloss"]);
 }

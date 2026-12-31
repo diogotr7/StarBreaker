@@ -400,6 +400,7 @@ fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     let sub = |name: &str| crate::mtl::SubMaterial {
         editable: Default::default(),
         cover: None,
+        layers_without_file: Vec::new(),
         decal_alpha: None,
         name: name.into(),
         shader: "Illum".into(),

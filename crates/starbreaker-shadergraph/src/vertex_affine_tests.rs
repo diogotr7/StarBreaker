@@ -70,6 +70,35 @@ fn affine_uv_proof_keeps_uv2_and_refuses_nonlinear_or_unbound_inputs() {
     assert_eq!(proof(&g, live, &streams, &|_, _| Some(3.0f32.to_bits())), None);
 }
 
+/// `uv * matrix * lerp(1, length(row of the object), tiling)`: with the tiling
+/// off the scale of the object has no part in it.
+#[test]
+fn a_parameter_that_is_off_takes_the_scale_of_the_object_out_of_the_uv() {
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "in.TEXCOORD0.x");
+    let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
+    let matrix = g.leaf(Kind::F, "MAT.Matrix[0].x");
+    let object = g.leaf(Kind::F, "INST.world[0].x");
+    let square = g.op(ScalarOp::Mul, &[object, object]);
+    let length = g.op(ScalarOp::Sqrt, &[square]);
+    let one = g.float(1.0);
+    let more = g.op(ScalarOp::Sub, &[length, one]);
+    let tiling = g.leaf(Kind::F, "MAT.WorldTiling");
+    let scale = g.op(ScalarOp::Fma, &[tiling, more, one]);
+    let base = g.op(ScalarOp::Mul, &[u, matrix]);
+    let root = g.op(ScalarOp::Mul, &[base, scale]);
+    let with = |tiling: f32| {
+        move |_: Kind, name: &str| match name {
+            "MAT.Matrix[0].x" => Some(0.5f32.to_bits()),
+            "MAT.WorldTiling" => Some(tiling.to_bits()),
+            _ => None,
+        }
+    };
+    assert_eq!(proof(&g, root, &streams, &with(0.0)), Some([0.5, 0.0, 0.0, 0.0, 0.0]));
+    // With the tiling on, the size of the object counts: no proof.
+    assert_eq!(proof(&g, root, &streams, &with(1.0)), None);
+}
+
 #[test]
 fn fused_matrix_dot_and_constant_projective_divisor_bind_affine_uv() {
     let mut g = Graph::new();

@@ -130,6 +130,7 @@ fn undrawn(material: &SubMaterial) -> SubMaterial {
         authored_child_blocks: Vec::new(),
         editable: Default::default(),
         cover: None,
+        layers_without_file: Vec::new(),
         decal_alpha: None,
     }
 }
@@ -323,6 +324,7 @@ mod tests {
         SubMaterial {
             editable: Default::default(),
             cover: None,
+            layers_without_file: Vec::new(),
             decal_alpha: None,
             name: name.to_owned(),
             shader: "Illum".to_owned(),

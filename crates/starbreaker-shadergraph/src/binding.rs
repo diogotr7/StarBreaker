@@ -468,6 +468,7 @@ pub struct DefaultLayer {
 /// What the engine draws for a layer that the material has and whose file is
 /// not in the archive: the layer keeps its own attributes over the engine's
 /// default block. Not the [`DefaultLayer`]: that layer is not there at all.
+/// With `no_path` the same is true for a layer entry with no file name.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MissingLayerFile {
@@ -476,6 +477,10 @@ pub struct MissingLayerFile {
     /// Each name of `layer_textures` to the engine's default texture of the
     /// slot, from the root of the game data.
     pub textures: BTreeMap<String, String>,
+    /// A layer entry with an empty `Path` is such a layer too. False: the
+    /// layer counts as not there, and the engine was not read for this case.
+    #[serde(default)]
+    pub no_path: bool,
     /// Where the engine gives these values. The note starts with "engine".
     pub engine: String,
 }
@@ -1241,8 +1246,8 @@ impl Table {
     /// rule in [`Table::uniform_sources`].
     pub fn pixel_sources(&self, inputs: &BTreeMap<String, Component>) -> BTreeMap<String, MeshSource> {
         let uniforms = self.uniform_sources.iter().map(|(leaf, rule)| (leaf.clone(), rule.source.clone()));
-        let object = self.object_values.iter().flat_map(|(name, rule)| rule.sources(name));
-        let object = object.map(|(leaf, value)| (leaf.clone(), MeshSource::Object(value)));
+        let object = self.object_values.iter().flat_map(|(name, rule)| rule.sources(name, inputs));
+        let object = object.map(|(leaf, value)| (leaf, MeshSource::Object(value)));
         inputs.iter().flat_map(|(leaf, c)| self.mesh_sources(leaf, c)).chain(uniforms).chain(object).collect()
     }
 

@@ -10,8 +10,8 @@
 //!   table's assumed value. A slot whose file is not in the game data
 //!   ([`NoFormat::NotInGameData`]) uses the slot default except for a named
 //!   HardSurface 2-D layer texture, which binds the engine's failed-load image.
-//! - [`missing_layer_files`]: the engine's default textures of a layer whose
-//!   file is not in the archive.
+//! - [`missing_layer_files`]: the engine's default textures of a layer that
+//!   has its default block (a file that is not in the archive, or no file name).
 //! - [`layer_slot_averages`]: the header average brightness of the file of
 //!   each texture slot of each layer, which the engine bakes into the layer
 //!   words.
@@ -25,6 +25,7 @@ use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
 
+use super::values::default_block_layers;
 use crate::mtl::SubMaterial;
 
 /// What the header of a texture file says about its values (the format and
@@ -429,7 +430,7 @@ pub(crate) fn material_textures(
 }
 
 /// Bind the engine's default textures ([`Table::missing_layer_file`]) in the
-/// slots of each layer of `sub` whose file is not in the archive.
+/// slots of each of the [`default_block_layers`] of `sub`.
 /// `texel(file)` reads an engine texture as one constant.
 pub(crate) fn missing_layer_files(
     out: &mut MaterialTextures,
@@ -438,7 +439,7 @@ pub(crate) fn missing_layer_files(
     texel: &mut dyn FnMut(&str) -> Result<DefaultTexel, NotOneValue>,
 ) {
     let Some(engine) = &table.missing_layer_file else { return };
-    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+    for layer in default_block_layers(sub, engine) {
         for (suffix, file) in &engine.textures {
             let name = format!("{}_{suffix}", layer.name);
             // The table's assumed value of the empty slot gives way.
