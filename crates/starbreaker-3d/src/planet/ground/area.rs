@@ -19,8 +19,9 @@ const MAX_STEPS: u32 = 4000;
 /// 6.6 and 19.6 million of microTech.
 const BLENDER_MEMORY: f64 = 1.4e9;
 const MEMORY_PER_POINT: f64 = 370.0;
-/// The files of six areas: 33 bytes for each point, and 35 to 37 with the heights for a sea.
-const FILE_PER_POINT: f64 = 37.0;
+/// The files of three areas of microTech: 43 to 44 bytes for each point, with the heights for a sea and the layers of the ground textures. Without these
+/// layers it is 33 to 37. The images of the textures are not in it: 30 to 63 MB for these areas.
+const FILE_PER_POINT: f64 = 44.0;
 
 /// A square area of a body with a grid of points on it.
 #[derive(Debug, Clone, PartialEq)]

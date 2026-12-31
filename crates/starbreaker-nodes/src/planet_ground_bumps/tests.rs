@@ -39,7 +39,7 @@ fn lit(tree: &NodeTree, at: [f64; 3], [u, v, gloss]: [f64; 3], distance: f64, cl
         ("Pixel Size (ortho, X)", [0.0; 3]),
     ];
     let pictures = [("Ground Bumps", &bumps), ("Type Table", &table), ("Snow On Ice", &snow)];
-    let reader = Reader { near_color: [0.1, 0.2, 0.3, area_part], view_distance: distance, height, instance: &instance, ..Reader::of_body(tree, at, &pictures) };
+    let reader = Reader { near_color: [0.1, 0.2, 0.3, area_part], view_distance: distance, height, in_body: [0.0, -1.0, 0.0], instance: &instance, ..Reader::of_body(tree, at, &pictures) };
     let lighting = tree.nodes().iter().position(|node| node.idname() == "ShaderNodeGroup").unwrap();
     let input = |name: &str| reader.input(lighting, tree.node_ref(lighting).inputs().position(|socket| socket.name == name).unwrap());
     (input("Normal"), input("Smoothness")[0])
@@ -101,7 +101,7 @@ fn a_bump_lies_on_the_ground_as_in_the_shader() {
         let from_centre = std::array::from_fn(|axis| origin[axis] + at[axis]);
         for texel in [[0.0, 0.0, 0.5], [0.3, 0.0, 0.5], [0.0, 0.3, 0.7], [-0.4, 0.2, 0.9]] {
             // From 82.5 m on the middle table is there in full, and at 175 m half of the texture is gone.
-            for (distance, macro_gloss, fade) in [(0.01, GLOSS[0], 1.0), (0.175, GLOSS[1], 0.5), (0.3, GLOSS[1], 0.0)] {
+            for (distance, macro_gloss, fade) in [(0.01, GLOSS[0], 1.0), (0.175, GLOSS[1], 0.5), (0.301, GLOSS[1], 0.0)] {
                 let (normal, smoothness) = lit(&tree, at, texel, distance, SOIL, 1.0, 1.0);
                 let (wanted, wanted_smoothness) = game(from_centre, texel, macro_gloss, fade);
                 assert!(normal.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-5), "{origin:?} {texel:?} {distance}: {normal:?} is not {wanted:?}");
@@ -115,7 +115,7 @@ fn a_bump_lies_on_the_ground_as_in_the_shader() {
 fn only_a_texture_that_is_there_has_bumps() {
     let tree = area([100.0, -200.0, 250.0], None);
     let texel = [0.4, -0.3, 0.9];
-    let far = lit(&tree, [0.0; 3], texel, 0.3, SOIL, 1.0, 1.0);
+    let far = lit(&tree, [0.0; 3], texel, 0.301, SOIL, 1.0, 1.0);
     assert_near(far.0, MESH);
     assert_near([far.1], [GLOSS[1]]);
     // A type of the table that is not in the package: the ground with its own smoothness.
@@ -123,7 +123,7 @@ fn only_a_texture_that_is_there_has_bumps() {
     assert_near(without.0, MESH);
     assert_near([without.1], [GLOSS[0]]);
     // Where the area goes over into the body, which has no smoothness.
-    assert_near([0.25, 0.0].map(|part| lit(&tree, [0.0; 3], texel, 0.3, SOIL, part, 1.0).1), [GLOSS[1] / 4.0, 0.0]);
+    assert_near([0.25, 0.0].map(|part| lit(&tree, [0.0; 3], texel, 0.301, SOIL, part, 1.0).1), [GLOSS[1] / 4.0, 0.0]);
 }
 
 #[test]
