@@ -5,6 +5,7 @@
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use glam::{DVec3, Quat};
 use starbreaker_3d::planet::{
@@ -16,6 +17,7 @@ use starbreaker_p4k::MappedP4k;
 
 const TREES_AND_ROCKS: &str = include_str!("fixtures/planet_objects_microtech_forest.tsv");
 const GROUND_COVER: &str = include_str!("fixtures/planet_ground_cover_microtech_forest.tsv");
+const GROUND_COVER_ON_SNOW: &str = include_str!("fixtures/planet_ground_cover_microtech_snow.tsv");
 const CLIMATE: &str = include_str!("fixtures/planet_object_climate_microtech.tsv");
 
 fn p4k() -> Option<MappedP4k> {
@@ -65,6 +67,12 @@ fn the_trees_and_rocks_of_a_forest_are_where_the_game_has_them() {
 #[test]
 fn the_ground_cover_of_a_forest_is_where_the_game_has_it() {
     compare(GROUND_COVER, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
+}
+
+/// Another frame, on a steep slope on another face of the cube. In many cells the bend of the ground is close to its limit.
+#[test]
+fn the_ground_cover_of_a_steep_slope_is_where_the_game_has_it() {
+    compare(GROUND_COVER_ON_SNOW, ObjectRules::place_ground_cover, ObjectRules::count_ground_cover);
 }
 
 /// The climate of a rock is that of the point that spawned it, bit for bit. It decides the colours and the cover.
@@ -162,7 +170,7 @@ fn a_plan_has_both_layers_and_says_what_fits() {
     let centre = captured(TREES_AND_ROCKS).iter().map(|object| object.position).sum::<DVec3>().normalize().to_array();
     let area = |width: f64| Area::new(&planet, centre, width, 100.0).unwrap();
     let all = ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: None };
-    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice).unwrap().count().clone() };
+    let plan = |width: f64, choice: ObjectChoice| -> ObjectCount { plan_objects(&p4k, &planet, &area(width), choice, &AtomicBool::new(false)).unwrap().count().clone() };
 
     let (ground, rules) = (Ground::load(&p4k, &planet).unwrap(), ObjectRules::load(&p4k, &planet).unwrap());
     let (large, cover) = (rules.count(&ground, &area(2000.0)), rules.count_ground_cover(&ground, &area(500.0)));
@@ -173,6 +181,9 @@ fn a_plan_has_both_layers_and_says_what_fits() {
     let rocks = plan(2000.0, ObjectChoice { rocks: true, ground_cover_width: Some(0.0), ..Default::default() });
     let each = |count: &ObjectCount| count.memory as f64 / count.objects as f64;
     assert!(each(&trees) < each(&small) && each(&small) < each(&rocks), "a rock needs more memory than a tree");
+
+    let stopped = plan_objects(&p4k, &planet, &area(12_000.0), all, &AtomicBool::new(true)).err().unwrap().to_string();
+    assert!(stopped.contains("was stopped"), "{stopped}");
 
     let start = std::time::Instant::now();
     let many = plan(12_000.0, all);

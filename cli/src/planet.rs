@@ -6,10 +6,11 @@
 //! with the real ground of one area, and with `--objects` also its rocks, trees and plants.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use clap::{Subcommand, ValueEnum};
 use starbreaker_3d::planet::{
-    AreaCost, Body, ObjectChoice, ObjectCount, Planet, StarSystem, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet,
+    AreaCost, Body, OBJECTS_NOTE, ObjectChoice, ObjectCount, Planet, StarSystem, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet,
     find_star, plan_area, plan_objects, planet_scene_path, planet_tree, star_scene_path,
 };
 use starbreaker_datacore::database::Database;
@@ -50,13 +51,7 @@ pub enum PlanetCommand {
         /// Metres from one point of the ground to the next. Without it, the finest detail that fits
         #[arg(long, requires = "at")]
         detail: Option<f64>,
-        /// Add the objects that the game has in the area: rocks,trees,plants or some of these. Without it, only the ground
-        ///
-        /// Each object stands where the game has it. Too many objects are an error that says which width fits.
-        ///
-        /// Not in the package: objects along rivers and on cliffs and river banks, plants and minerals to harvest, creatures and decals.
-        /// Not compared with the game: coasts, places that the game keeps free (around outposts), ice, and models with a random lean.
-        #[arg(long, requires = "at", value_enum, value_delimiter = ',', value_name = "KINDS")]
+        #[arg(long, requires = "at", value_enum, value_delimiter = ',', value_name = "KINDS", help = OBJECTS_HELP, long_help = objects_long_help())]
         objects: Vec<ObjectSwitch>,
         /// Width in kilometres of the square with grass, small stones and saplings in the middle of the area; 0 for none. Without it, the
         /// whole area
@@ -75,6 +70,12 @@ pub enum ObjectSwitch {
     Trees,
     /// Bushes, grass and other plants that are no trees
     Plants,
+}
+
+const OBJECTS_HELP: &str = "Add the objects that the game has in the area: rocks,trees,plants or some of these. Without it, only the ground";
+
+fn objects_long_help() -> String {
+    format!("{OBJECTS_HELP}\n\nEach object stands where the game has it. Too many objects are an error that says which width fits.\n\n{OBJECTS_NOTE}")
 }
 
 /// The choice of the switches. The width is in kilometres.
@@ -141,7 +142,7 @@ impl PlanetCommand {
                     };
                     let plan = match &area {
                         Some(area) if !objects.is_empty() => {
-                            let plan = plan_objects(&p4k, &planet, area, object_choice(&objects, ground_cover_width))?;
+                            let plan = plan_objects(&p4k, &planet, area, object_choice(&objects, ground_cover_width), &AtomicBool::new(false))?;
                             eprintln!("{}", objects_line(plan.count()));
                             if let Some(reason) = &plan.count().blocked {
                                 return Err(CliError::InvalidInput(reason.clone()));
@@ -267,6 +268,15 @@ mod tests {
         assert!(parse(&["--objects", "trees"]).unwrap_err().contains("--at"));
         assert!(with(&["--ground-cover-width", "1"]).unwrap_err().contains("--objects"));
         assert!(with(&["--objects", "animals"]).unwrap_err().contains("animals"));
+    }
+
+    #[test]
+    fn the_help_says_what_is_not_there() {
+        let help = |option: &str| Command::try_parse_from(["starbreaker", "export", option]).err().unwrap().to_string();
+        for line in OBJECTS_NOTE.lines() {
+            assert!(help("--help").contains(line), "{}", help("--help"));
+        }
+        assert!(help("-h").contains(OBJECTS_HELP) && !help("-h").contains("Not in the package"), "{}", help("-h"));
     }
 
     #[test]

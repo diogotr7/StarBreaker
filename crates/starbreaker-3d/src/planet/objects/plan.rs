@@ -5,9 +5,10 @@
 //! error with the width that fits, and never a thinner forest.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use starbreaker_p4k::MappedP4k;
 
 use super::ObjectRules;
@@ -27,8 +28,12 @@ const WIDTH_STEP: f64 = 10.0;
 /// The first square that is searched for the width that fits, in metres.
 const FIRST_WIDTH: f64 = 1000.0;
 
+/// What a package with objects does not have, for the user. The command line and the app show it.
+pub const OBJECTS_NOTE: &str = "Not in the package: objects along rivers and on cliffs and river banks, plants and minerals to harvest, creatures and decals.
+Not compared with the game: coasts, places that the game keeps free (around outposts), ice, and models with a random lean.";
+
 /// The objects that a package gets.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 pub struct ObjectChoice {
     /// Also what does not grow and is no rock ([`ObjectKind::Other`]): icebergs, piles of snow and junk.
     pub rocks: bool,
@@ -40,6 +45,11 @@ pub struct ObjectChoice {
 }
 
 impl ObjectChoice {
+    /// Whether all switches are off: the package has only the ground.
+    pub fn is_empty(&self) -> bool {
+        !(self.rocks || self.trees || self.plants)
+    }
+
     pub fn has(&self, kind: ObjectKind) -> bool {
         match kind {
             ObjectKind::Rock | ObjectKind::Other => self.rocks,
@@ -115,8 +125,9 @@ enum Part {
 /// Counts the objects of `choice` in `area`. It fails for a body whose ground or objects are not known and for a ground cover that
 /// does not fit the area. Too many objects are no error here: [`ObjectCount::blocked`] says so.
 ///
-/// It looks at each point where an object can stand: a forest of 6 km takes about a second, after the ground tiles are read.
-pub fn plan_objects(p4k: &MappedP4k, planet: &Planet, area: &Area, choice: ObjectChoice) -> Result<ObjectPlan, Error> {
+/// It looks at each point where an object can stand: a forest of 6 km takes about a second, after the ground tiles are read, and
+/// an area of hundreds of kilometres takes minutes. When `stop` is set, it ends soon and fails.
+pub fn plan_objects(p4k: &MappedP4k, planet: &Planet, area: &Area, choice: ObjectChoice, stop: &AtomicBool) -> Result<ObjectPlan, Error> {
     let rules = ObjectRules::load(p4k, planet)?;
     let cover = match rules.cover_grid {
         Some(_) => choice.ground_cover(area).map_err(|reason| planet_error(&planet.container, reason))?,
@@ -125,7 +136,10 @@ pub fn plan_objects(p4k: &MappedP4k, planet: &Planet, area: &Area, choice: Objec
     let squares = Squares { large: Some(area.clone()), cover };
     let empty = ObjectCount { kinds: BTreeMap::new(), objects: 0, memory: 0, blocked: None, largest_width: None, largest_ground_cover_width: None };
     let mut plan = ObjectPlan { container: planet.container.clone(), choice, squares, rules, ground: Ground::load(p4k, planet)?, count: empty };
-    plan.count = plan.counted(area);
+    plan.count = plan.counted(area, stop);
+    if stop.load(Ordering::Relaxed) {
+        return Err(planet_error(&planet.container, "the count of its objects was stopped"));
+    }
     Ok(plan)
 }
 
@@ -166,8 +180,13 @@ impl ObjectPlan {
         }
     }
 
-    fn counted(&self, area: &Area) -> ObjectCount {
-        let of = |squares: Squares| self.rules.tally(self.parts(&squares), |part, add| self.fill(&squares, part, add));
+    /// After `stop` is set, the parts that are left have no objects, so the numbers are too small.
+    fn counted(&self, area: &Area, stop: &AtomicBool) -> ObjectCount {
+        let of = |squares: Squares| self.rules.tally(self.parts(&squares), |part, add| {
+            if !stop.load(Ordering::Relaxed) {
+                self.fill(&squares, part, add);
+            }
+        });
         let layers = [of(Squares { cover: None, ..self.squares.clone() }), of(Squares { large: None, ..self.squares.clone() })];
         let kinds: BTreeMap<_, _> = ObjectKind::ALL.into_iter()
             .filter(|kind| self.choice.has(*kind))
@@ -180,11 +199,11 @@ impl ObjectPlan {
         if objects > MOST_OBJECTS {
             let widest_area = widest(MOST_OBJECTS as usize, area.width(), |width| {
                 let cover = self.squares.cover.as_ref().map(|cover| cover.with_width(width.min(cover.width())));
-                self.widths(area, &Squares { large: Some(area.with_width(width)), cover })
+                self.widths(area, &Squares { large: Some(area.with_width(width)), cover }, stop)
             });
             let square = self.squares.cover.as_ref().filter(|_| large < MOST_OBJECTS);
             largest_ground_cover_width = square.map(|cover| {
-                widest((MOST_OBJECTS - large) as usize, cover.width(), |width| self.widths(area, &Squares { large: None, cover: Some(cover.with_width(width)) }))
+                widest((MOST_OBJECTS - large) as usize, cover.width(), |width| self.widths(area, &Squares { large: None, cover: Some(cover.with_width(width)) }, stop))
             });
             largest_width = Some(widest_area);
             let cover = self.ground_cover_width().map(|width| (cover, width));
@@ -194,11 +213,13 @@ impl ObjectPlan {
     }
 
     /// For each object of `squares` the width that a square around the centre of `area` needs to have it.
-    fn widths(&self, area: &Area, squares: &Squares) -> Vec<f64> {
+    fn widths(&self, area: &Area, squares: &Squares, stop: &AtomicBool) -> Vec<f64> {
         self.parts(squares).par_iter()
             .flat_map_iter(|part| {
                 let mut widths = Vec::new();
-                self.fill(squares, part, &mut |object| widths.push(area.width_to(object.position.normalize())));
+                if !stop.load(Ordering::Relaxed) {
+                    self.fill(squares, part, &mut |object| widths.push(area.width_to(object.position.normalize())));
+                }
                 widths
             })
             .collect()
@@ -255,6 +276,10 @@ mod tests {
         assert_eq!(chosen(ObjectChoice { rocks: true, ..Default::default() }), [true, false, false, true]);
         assert_eq!(chosen(ObjectChoice { trees: true, ..Default::default() }), [false, true, false, false]);
         assert_eq!(chosen(ObjectChoice { plants: true, ..Default::default() }), [false, false, true, false]);
+        assert!(ObjectChoice { ground_cover_width: Some(1000.0), ..Default::default() }.is_empty());
+        for choice in [ObjectChoice { rocks: true, ..Default::default() }, ObjectChoice { trees: true, ..Default::default() }, ObjectChoice { plants: true, ..Default::default() }] {
+            assert!(!choice.is_empty(), "{choice:?}");
+        }
     }
 
     #[test]
