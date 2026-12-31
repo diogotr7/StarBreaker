@@ -383,9 +383,19 @@ impl DdsFile {
             });
         }
 
-        let pf = &self.header.pixel_format;
         let (w, h) = self.dimensions(mip_level);
-        let data = &self.mip_data[mip_level];
+        self.decode_pixels(&self.mip_data[mip_level], w, h)
+    }
+
+    /// The bytes of one picture at a mip level.
+    pub(crate) fn mip_size(&self, mip_level: usize) -> usize {
+        let header = &self.header;
+        compute_mip_size(&header.pixel_format, self.dxt10_header.as_ref(), header.width, header.height, mip_level)
+    }
+
+    /// `data` in the format of the file, as RGBA8 pixels of a picture of `w` by `h`.
+    pub(crate) fn decode_pixels(&self, data: &[u8], w: u32, h: u32) -> Result<Vec<u8>, DdsError> {
+        let pf = &self.header.pixel_format;
 
         // Uncompressed: FourCC is zero and rgb_bit_count is set
         if pf.four_cc == [0; 4] && self.dxt10_header.is_none() && pf.rgb_bit_count > 0 {

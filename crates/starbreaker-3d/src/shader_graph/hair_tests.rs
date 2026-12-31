@@ -107,7 +107,7 @@ fn assert_two_lobe_graph(p4k: &MappedP4k, graphs: &mut ShaderGraphs, sub: &SubMa
 
     // The SRC1_ALPHA pass; its opacity root is target-one alpha, which reads
     // the instance opacity (target-zero alpha is depth metadata).
-    let table = graphs.shared.table("Hair").unwrap();
+    let table = graphs.shared.table(sub).unwrap();
     let prepared = graphs.prepare(table, sub).unwrap();
     assert_eq!(prepared.selected.colour.entry, entry, "{}", sub.name);
     assert_eq!(prepared.selected.blend, Some(Blend::Source1Alpha));
@@ -140,8 +140,8 @@ fn the_cap_gets_a_two_lobe_graph_through_the_cap_pass() {
 fn a_sorted_strand_material_gets_a_two_lobe_graph_through_the_transparent_pass() {
     let Some(p4k) = p4k() else { return };
     let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
-    let table = graphs.shared.table("Hair").unwrap();
     let file = load_material_file(&p4k, WITNESS).expect("the witness material file loads");
+    let table = graphs.shared.table(file.materials.iter().find(|s| s.shader == "Hair").expect("a hair material")).unwrap();
     let source = graphs.shared.opened().unwrap();
     let sorted: Vec<_> = file
         .materials

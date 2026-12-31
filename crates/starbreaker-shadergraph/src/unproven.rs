@@ -146,7 +146,7 @@ impl Translator<'_> {
         let Some(ins) = defs.get(&id) else {
             let known = env.borrow().get(id as usize).cloned().flatten();
             return match known {
-                Some(Val::Mem(p)) => Some(MemPtr { var: p.var, ty: p.ty, off: p.off, opaque: p.opaque }),
+                Some(Val::Mem(p)) => Some(MemPtr { var: p.var, ty: p.ty, off: p.off, opaque: p.opaque, pick: p.pick }),
                 _ => None,
             };
         };

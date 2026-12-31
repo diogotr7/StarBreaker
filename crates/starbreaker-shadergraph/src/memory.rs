@@ -11,14 +11,19 @@
 //! in a translation with a light rule (`light.rs`): the pointer is then
 //! opaque. A load through it gives light leaves, and a store through it makes
 //! each scalar of the variable a light leaf.
+//!
+//! The vertex probe of a grid of pictures takes one more index
+//! (`Dialect::VertexNumber`, WOR-4939): the shader picks the corner of its face
+//! from a local array by the number of the vertex. A load there is a select
+//! over the elements ([`Pick`]); a store there is refused.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::Error;
-use crate::graph::NodeId;
+use crate::graph::{Kind, NodeId, ScalarOp};
 use crate::module::Type;
-use crate::translate::{Env, Translator};
+use crate::translate::{Dialect, Env, Translator};
 
 /// Variable id to its scalars, in flat order, on one path.
 pub(crate) type Mem = Rc<HashMap<u32, Rc<[NodeId]>>>;
@@ -33,7 +38,20 @@ pub(crate) struct MemPtr {
     pub off: usize,
     /// The place is not known: an index was lit.
     pub opaque: bool,
+    /// The element of an array that an index picks, when it is no constant.
+    pub pick: Option<Pick>,
 }
+
+/// An index into a local array that is not a constant.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pick {
+    index: NodeId,
+    /// The elements of the array, and the scalars of each.
+    count: u32,
+    stride: usize,
+}
+
+const NOT_CONSTANT: &str = "index into a local variable that is not a constant in range";
 
 impl Translator<'_> {
     /// Zero for each scalar of type `ty`: the value of memory before a store.
@@ -44,7 +62,7 @@ impl Translator<'_> {
 
     /// Extend a pointer by the indices of an access chain.
     pub(crate) fn mem_access(&mut self, env: &Env, base: &MemPtr, indices: &[u32]) -> Result<MemPtr, Error> {
-        let mut p = MemPtr { var: base.var, ty: base.ty, off: base.off, opaque: base.opaque };
+        let mut p = MemPtr { var: base.var, ty: base.ty, off: base.off, opaque: base.opaque, pick: base.pick };
         for &i in indices {
             let index = self.scalar(env, i)?;
             let count = match self.m.ty(p.ty)? {
@@ -59,9 +77,16 @@ impl Translator<'_> {
                     p.opaque = true;
                     0
                 }
-                None => {
-                    return Err(Error::Unsupported("index into a local variable that is not a constant in range".into()));
+                None if self.dialect == Dialect::VertexNumber
+                    && p.pick.is_none()
+                    && self.g.const_bits(index).is_none()
+                    && matches!(self.m.ty(p.ty)?, Type::Array { .. }) =>
+                {
+                    let stride = self.m.flat_len(self.m.member(p.ty, 0)?.1)?;
+                    p.pick = Some(Pick { index, count, stride });
+                    0
                 }
+                None => return Err(Error::Unsupported(NOT_CONSTANT.into())),
             };
             let (off, member) = self.m.member(p.ty, c)?;
             (p.off, p.ty) = (p.off + off, member);
@@ -79,12 +104,28 @@ impl Translator<'_> {
             return self.light_leaves(p.ty, &format!("mem%{}@{}", p.var, self.g.len()));
         }
         let whole = self.variable(mem, p.var)?;
-        let part = whole.get(p.off..p.off + self.m.flat_len(p.ty)?);
-        part.map(<[NodeId]>::to_vec).ok_or_else(|| Error::Malformed(format!("load past the end of %{}", p.var)))
+        let len = self.m.flat_len(p.ty)?;
+        let at = |off: usize| {
+            let part = whole.get(off..off + len).map(<[NodeId]>::to_vec);
+            part.ok_or_else(|| Error::Malformed(format!("load past the end of %{}", p.var)))
+        };
+        let Some(Pick { index, count, stride }) = p.pick else { return at(p.off) };
+        // SPIR-V does not define a load past the last element.
+        let mut picked = at(p.off + (count as usize - 1) * stride)?;
+        for k in (0..count - 1).rev() {
+            let number = self.g.constant(Kind::I, k);
+            let hit = self.g.op(ScalarOp::IEq, &[index, number]);
+            let element = at(p.off + k as usize * stride)?;
+            picked = element.iter().zip(&picked).map(|(&a, &b)| self.g.select(hit, a, b)).collect();
+        }
+        Ok(picked)
     }
 
     /// Store `value` where `p` points to.
     pub(crate) fn mem_store(&mut self, mem: &mut Mem, p: &MemPtr, value: &[NodeId]) -> Result<(), Error> {
+        if p.pick.is_some() {
+            return Err(Error::Unsupported(NOT_CONSTANT.into()));
+        }
         if p.opaque {
             let kinds: Vec<_> = self.variable(mem, p.var)?.iter().map(|&s| self.g.node(s).kind).collect();
             let at = self.g.len();

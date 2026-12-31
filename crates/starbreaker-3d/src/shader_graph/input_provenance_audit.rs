@@ -20,7 +20,7 @@ fn indexed_input_provenance() {
     for (path, index) in rows {
         let mtl = load_material_file(&p4k, &path).unwrap();
         let sub = &mtl.materials[index];
-        let table = graphs.shared.table(&sub.shader).unwrap();
+        let table = graphs.shared.table(sub).unwrap();
         let prepared = graphs.prepare(table, sub).unwrap();
         let record = survey_record_of(&p4k, sub);
         let mut files = OutputFiles::new();

@@ -427,6 +427,49 @@ fn a_shader_with_no_position_stream_draws_no_mesh_and_is_not_probed() {
     assert_eq!(classify(&full_screen_shader()).unwrap(), None);
 }
 
+/// `corner = {1, 2, 3}; uv = corner[vertex]; one = Material.Opacity;`: a face
+/// whose corners are in a local array.
+fn face_shader() -> Module {
+    let mut s = Frag::new();
+    let vertex = s.variable("gl_VertexIndex", s.uint, StorageClass::Input);
+    s.b.decorate(vertex, Decoration::BuiltIn, [Operand::BuiltIn(BuiltIn::VertexIndex)]);
+    let opacity = s.variable("Material.Opacity", s.float, StorageClass::Uniform);
+    let uv = s.located("out.var.UV", s.float, StorageClass::Output, 0);
+    let same = s.located("out.var.SAME", s.float, StorageClass::Output, 1);
+    let (three, corners) = (s.u(3), [s.f(1.0), s.f(2.0), s.f(3.0)]);
+    let array_ty = s.b.type_array(s.float, three);
+    let element = s.pointer(s.float, StorageClass::Function);
+    s.begin();
+    let a = s.local(array_ty);
+    let whole = s.b.composite_construct(array_ty, None, corners).unwrap();
+    s.store(a, whole);
+    let n = s.load(s.uint, vertex);
+    let at = s.b.access_chain(element, None, a, [n]).unwrap();
+    let corner = s.load(s.float, at);
+    s.store(uv, corner);
+    let value = s.load(s.float, opacity);
+    s.store(same, value);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn the_corner_that_the_vertex_number_picks_from_a_local_array_has_no_name() {
+    let layout = Probed::of_pictures(&face_shader()).unwrap().expect("a face").layout();
+    assert_eq!(layout.outputs[&0], [Component::Derived(vec!["builtin.42".into()])]);
+    assert_eq!(layout.outputs[&1], [Component::Uniforms { factor: 1.0, leaves: vec!["Material.Opacity".into()] }]);
+}
+
+/// The vertex shader of a grid of pictures (WOR-4939) has no stream either,
+/// and is probed when the table asks for it. A value made from the vertex
+/// number has no name; the others are read as for a mesh.
+#[test]
+fn the_face_of_a_grid_of_pictures_is_probed_with_no_position_stream() {
+    let layout = Probed::of_pictures(&full_screen_shader()).unwrap().expect("a face").layout();
+    assert_eq!(layout.outputs[&0], [Component::Derived(vec!["builtin.42".into()])]);
+    assert!(Probed::of_pictures(&uniform_shader()).unwrap().is_none(), "a shader that reads a stream draws a mesh");
+}
+
 /// A vertex shader that writes a uniform of the material at location 0 and
 /// a literal number at location 1.
 fn uniform_shader() -> Module {

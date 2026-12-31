@@ -1,5 +1,5 @@
 {
- "contract_version": 17,
+ "contract_version": 18,
  "source": {"spirv_hash": "hand made", "translator_version": "hand made"},
  "family": "Test",
  "variant_key": "0123456789abcdef0123456789abcdef",

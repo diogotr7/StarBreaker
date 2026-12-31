@@ -147,6 +147,19 @@ pub trait Binding {
         None
     }
 
+    /// The value of the picture grid that a pixel input is ([`crate::picture`]).
+    /// Specialization puts it in place of the input with the calculations of
+    /// [`Binding::of_object`], and records it in the variant key.
+    fn picture(&self, _leaf: &str) -> Option<crate::picture::PictureInput> {
+        None
+    }
+
+    /// The number that times the `view` input `view_dither` is this float leaf:
+    /// the place of the pixel in a pattern of noise that the game makes from it.
+    fn dither(&self, _leaf: &str) -> Option<f32> {
+        None
+    }
+
     /// The expression of the time of a uniform leaf that the material moves
     /// with time (a texture matrix cell that a TexMod animates).
     fn moving(&self, _leaf: &str) -> Option<crate::time::TimeExpr> {
@@ -672,7 +685,7 @@ fn integer_sources(g: &Graph, roots: &[NodeId], binding: &dyn Binding, strict: b
 }
 
 /// Puts the calculations of the vertex shader in place of the pixel inputs
-/// ([`Binding::of_object`]).
+/// ([`Binding::of_object`], [`Binding::picture`]).
 struct OfObject<'a> {
     binding: &'a dyn Binding,
     key: &'a mut BTreeMap<String, u32>,
@@ -680,6 +693,10 @@ struct OfObject<'a> {
 
 impl Rules for OfObject<'_> {
     fn leaf(&mut self, out: &mut Graph, _kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
+        if let Some(picture) = self.binding.picture(name) {
+            self.key.insert(format!("picture:{name}:{picture:?}"), 0);
+            return Ok(Some(picture.emit(out)));
+        }
         Ok(self.binding.of_object(name).map(|expr| {
             self.key.insert(format!("of_object:{name}:{expr:?}"), 0);
             expr.emit(out)
@@ -804,6 +821,11 @@ impl Rules for Structural<'_> {
             }
             if let Some(input) = self.binding.view_input(name) {
                 return Ok(Some(out.leaf(Kind::F, &input)));
+            }
+            if let Some(scale) = self.binding.dither(name) {
+                self.affine.insert(format!("dither:{name}"), scale.to_bits());
+                let (dither, scale) = (out.leaf(Kind::F, crate::reads::VIEW_DITHER), out.float(scale));
+                return Ok(Some(out.op(ScalarOp::Mul, &[dither, scale])));
             }
             if let Some([a, b]) = self.binding.product(name) {
                 let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
@@ -1046,7 +1068,7 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     // 0. The calculations of the vertex shader, so that the steps below see
     //    their leaves.
     let mut affine = BTreeMap::new();
-    let calculated = |n: &NodeId| matches!(&graph.node(*n).op, Op::Leaf(name) if binding.of_object(name).is_some());
+    let calculated = |n: &NodeId| matches!(&graph.node(*n).op, Op::Leaf(name) if binding.of_object(name).is_some() || binding.picture(name).is_some());
     let whole;
     let (graph, roots) = if graph.live(roots).iter().any(calculated) {
         whole = rebuild(graph, roots, &mut OfObject { binding, key: &mut affine })?;

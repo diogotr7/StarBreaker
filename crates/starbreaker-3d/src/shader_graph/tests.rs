@@ -608,7 +608,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Result<DdsInfo, NoFormat> {
-    Ok(DdsInfo { unorm: false, channels: 4, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, average: None })
+    Ok(DdsInfo { unorm: false, channels: 4, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, pictures: 1, average: None })
 }
 
 #[test]
@@ -1018,7 +1018,7 @@ fn the_binding_table_of_a_family_is_found_without_case() {
     // material file names `HologramCIG` as `Hologramcig` (WOR-1124).
     let (p4k, dir) = game_and_root("table-case", b"not a shader cache");
     let graphs = super::ShaderGraphs::for_export(&p4k, None, 0).unwrap();
-    let table = graphs.shared.table("Hologramcig").unwrap();
+    let table = graphs.shared.table(&crate::mtl::SubMaterial { shader: "Hologramcig".into(), ..hull() }).unwrap();
     assert_eq!(graphs.shared.tables[table].family, "HologramCIG");
     std::fs::remove_dir_all(dir).ok();
 }
@@ -1033,7 +1033,7 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     unknown.public_params[0].value = "0.5".into();
     let record = serde_json::json!({"submaterial_name": "hull"});
     // An earlier export to the same root made the graph of `known`.
-    let table = graphs.shared.table(&known.shader).unwrap();
+    let table = graphs.shared.table(&known).unwrap();
     let request = request_hash(&record, &format!("{known:?}"), &graphs.contexts[table]);
     let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
     let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![], reduced_generation_key: None };
@@ -1090,7 +1090,7 @@ fn staged_packages_share_the_live_shader_graph_index() {
     let index_relative = format!("{}/{}", super::GRAPH_DIR, super::INDEX_FILE);
     let export_package = |package: &str, sub: &crate::mtl::SubMaterial| {
         let mut graphs = super::ShaderGraphs::for_decomposed_export(&p4k, &opts).unwrap();
-        let table = graphs.shared.table(&sub.shader).unwrap();
+        let table = graphs.shared.table(sub).unwrap();
         let record = serde_json::json!({"submaterial_name": "hull"});
         let request = request_hash(&record, &format!("{sub:?}"), &graphs.contexts[table]);
         let graph = serde_json::json!({"variant_key": package, "values": {}, "textures": {}});
@@ -1412,7 +1412,7 @@ fn a_lit_material_without_a_forward_blend_is_refused() {
     let tables = starbreaker_shadergraph::binding::tables().unwrap();
     let ui = tables.iter().find(|t| t.family == "UIMesh").unwrap();
     let rule = ui.lit.as_ref().expect("UIMesh has a lit rule");
-    let refused = super::translate_spirv(&[], None, Some((rule, &super::MeshBinding::new()))).err().unwrap();
+    let refused = super::translate_spirv(&[], None, Some((rule, &super::MeshBinding::new())), &Default::default()).err().unwrap();
     assert!(refused.contains("without a forward blend"), "{refused}");
 }
 
@@ -1740,7 +1740,7 @@ fn an_always_discarding_forward_shader_needs_no_colour_target() {
     ];
     let spirv: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
     for blend in [Blend::Alpha, Blend::DualSource] {
-        let translated = super::translate_spirv(&spirv, Some(blend), None).unwrap();
+        let translated = super::translate_spirv(&spirv, Some(blend), None, &Default::default()).unwrap();
         let (discard, colour) = translated.roots.split_last().unwrap();
         assert_eq!(translated.graph.const_bits(*discard), Some(1));
         assert_eq!(colour.len(), if blend == Blend::DualSource { 8 } else { 4 });
@@ -1792,7 +1792,7 @@ fn display_screen_live_blank_controls_keep_the_translated_surface() {
     assert_eq!(sub.name, "screen_blank");
     assert_eq!(sub.glow, 0.07);
     let mut graphs = super::ShaderGraphs::open(&p4k, None).unwrap();
-    let table = graphs.shared.table(&sub.shader).unwrap();
+    let table = graphs.shared.table(sub).unwrap();
     let prepared = graphs.prepare(table, sub).unwrap();
     assert_eq!(prepared.selected.colour.entry, "DisplayScreenZPassPS");
     let graph = graphs.material_graph(&p4k, sub).unwrap();

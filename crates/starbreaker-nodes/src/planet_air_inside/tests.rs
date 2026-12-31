@@ -125,6 +125,23 @@ fn a_few_steps_are_the_whole_sum() {
     assert_eq!(seen_cases, 56);
 }
 
+/// Cycles makes all that one shader needs before the next shader, and it can hold 255 numbers. A surface needs only what comes
+/// through and its haze needs the light, so the way must be one sum for both: else each step keeps its numbers for the haze.
+#[test]
+fn what_comes_through_waits_for_the_light() {
+    let (library, _) = shell();
+    let group = library.groups().find(|group| group.name() == "SB Air In Front").unwrap();
+    let end = group.tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+    let [light, through] = [0, 1].map(|output| group.tree.source((end, output)).unwrap().0);
+    let (mut open, mut needs) = (vec![through], std::collections::BTreeSet::new());
+    while let Some(node) = open.pop() {
+        if needs.insert(node) {
+            open.extend(group.tree.links().filter(|(_, (to, _))| *to == node).map(|((from, _), _)| from));
+        }
+    }
+    assert!(needs.contains(&light));
+}
+
 /// The shell shows the air to a camera outside, and the ground has the light of the sky already.
 #[test]
 fn only_a_camera_in_the_air_sees_it() {
