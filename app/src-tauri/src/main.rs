@@ -9,6 +9,7 @@ mod character_file;
 mod commands;
 mod datacore_commands;
 mod error;
+mod planet_area_commands;
 mod planet_commands;
 mod socpak_category;
 mod state;
@@ -266,6 +267,11 @@ fn main() {
             commands::reload_blender_addon,
             planet_commands::planet_list,
             planet_commands::planet_export,
+            planet_area_commands::planet_area_open,
+            planet_area_commands::planet_area_close,
+            planet_area_commands::planet_area_globe,
+            planet_area_commands::planet_area_preview,
+            planet_area_commands::planet_area_cost,
             character_commands::dna_preview_glb,
             character_commands::dna_head_id_max,
             character_commands::dna_export_chf_to,

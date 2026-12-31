@@ -4,7 +4,8 @@
 //! CLI gives one. Heavy: each test runs two exports, only when `SB_APP_EXPORT_COMPARE` (a scratch folder) and
 //! `STARBREAKER_CLI` are set, with `SB_APP_EXPORT_ENTITY` (a record name), `SB_APP_EXPORT_SOCPAK` (text that
 //! only one container path has, and that is its file name with no extension: it names the CLI's package) or
-//! `SB_APP_EXPORT_BODIES` (ids of stars, planets and moons with commas between them).
+//! `SB_APP_EXPORT_BODIES` (ids of stars, planets and moons with commas between them) or `SB_APP_EXPORT_AREA`
+//! (`<body>,<latitude>,<longitude>,<width in km>,<detail in m>`).
 //!
 //! One difference is known: the export stamp records the output root, which only the CLI has.
 
@@ -174,8 +175,25 @@ fn the_app_planet_export_is_the_cli_export() {
     let db = starbreaker_datacore::database::Database::from_bytes(&setup.dcb).unwrap();
     let ids: Vec<&str> = setup.name.split(',').collect();
     let root = setup.work.join("app-planet");
-    let bodies: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+    let bodies: Vec<_> = ids.iter().map(|id| crate::planet_commands::BodyExport { id: (*id).to_owned(), area: None }).collect();
     let done = crate::planet_commands::export_bodies(&setup.p4k, &db, &bodies, &root, &AtomicBool::new(false), &|_| {});
-    assert_eq!((done.exported, done.errors), (bodies, Vec::new()));
+    assert_eq!((done.exported, done.errors), (ids.iter().map(|id| (*id).to_owned()).collect(), Vec::new()));
     assert_same_as_cli(&setup, "planet", &ids, &[], &root);
+}
+
+#[test]
+fn the_app_area_export_is_the_cli_export() {
+    let Some(setup) = setup("SB_APP_EXPORT_AREA") else { return };
+    let db = starbreaker_datacore::database::Database::from_bytes(&setup.dcb).unwrap();
+    let [id, latitude, longitude, width, detail] = setup.name.split(',').collect::<Vec<_>>().try_into().unwrap();
+    let number = |text: &str| text.parse::<f64>().unwrap();
+    let area = crate::planet_area_commands::AreaChoice {
+        latitude: number(latitude), longitude: number(longitude), width: number(width) * 1000.0, detail: Some(number(detail)),
+    };
+    let bodies = [crate::planet_commands::BodyExport { id: id.to_owned(), area: Some(area) }];
+    let root = setup.work.join("app-area");
+    let done = crate::planet_commands::export_bodies(&setup.p4k, &db, &bodies, &root, &AtomicBool::new(false), &|_| {});
+    assert_eq!((done.exported, done.errors), (vec![id.to_owned()], Vec::new()));
+    let place = format!("--at={latitude},{longitude}");
+    assert_same_as_cli(&setup, "planet", &[id], &[&place, "--width", width, "--detail", detail], &root);
 }

@@ -4,15 +4,15 @@
 //! writes the same packages.
 //!
 //! - [`planet_list`]: the tree. A body that cannot be exported has the reason in `blocked`.
-//! - [`planet_export`]: one export job. It reports each body on `planet-export-progress` with the payload of
-//!   `export-progress`, so the frontend shows it with the shared progress overlay. `export_planet` has no progress
-//!   hook: a body reports its start and the start of the write.
+//! - [`planet_export`]: one export job. A planet or moon can have an area, chosen with `planet_area_commands`. It
+//!   reports each body on `planet-export-progress` with the payload of `export-progress`, so the frontend shows it with
+//!   the shared progress overlay. `export_planet` has no progress hook: a body reports its start and the start of the write.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Serialize;
-use starbreaker_3d::planet::{Body, StarSystem, export_planet, export_star, find_planet, find_star, planet_tree};
+use serde::{Deserialize, Serialize};
+use starbreaker_3d::planet::{Body, StarSystem, export_planet, export_planet_area, export_star, find_planet, find_star, planet_tree};
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use tauri::{AppHandle, Emitter, State};
@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::character_file::database_bytes;
 use crate::commands::{ExportProgress, decomposed_package_directory_name, prepare_decomposed_output_root, write_decomposed_file};
 use crate::error::AppError;
+use crate::planet_area_commands::AreaChoice;
 use crate::state::AppState;
 
 /// One star system of the list.
@@ -39,6 +40,8 @@ pub struct BodyDto {
     pub kind: Option<String>,
     /// Why the body cannot be exported.
     pub blocked: Option<String>,
+    /// Whether the user can choose an area of it: the ground of the body is known.
+    pub has_areas: bool,
     pub children: Vec<BodyDto>,
 }
 
@@ -55,9 +58,18 @@ impl From<&Body> for BodyDto {
             name: body.name.clone(),
             kind: body.kind.map(|kind| kind.to_string()),
             blocked: body.export_block(),
+            has_areas: matches!(&body.planet, Some(Ok(planet)) if planet.ground_block().is_none()),
             children: body.children.iter().map(Self::from).collect(),
         }
     }
+}
+
+/// One body of an export job.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BodyExport {
+    pub id: String,
+    /// `None` for the whole body.
+    pub area: Option<AreaChoice>,
 }
 
 /// The result of an export job.
@@ -82,12 +94,12 @@ pub async fn planet_list(state: State<'_, AppState>) -> Result<Vec<SystemDto>, A
     .map_err(|e| AppError::Internal(format!("planet list task: {e}")))?
 }
 
-/// Export `bodies` (ids of [`planet_list`]) to `output_dir`. `cancel_export` stops it before the next body.
+/// Export `bodies` (with ids of [`planet_list`]) to `output_dir`. `cancel_export` stops it before the next body.
 #[tauri::command]
 pub async fn planet_export(
     app: AppHandle,
     state: State<'_, AppState>,
-    bodies: Vec<String>,
+    bodies: Vec<BodyExport>,
     output_dir: String,
 ) -> Result<PlanetExportDone, AppError> {
     let p4k = state.p4k.lock().as_ref().cloned().ok_or_else(|| AppError::Internal("P4K not loaded".into()))?;
@@ -109,13 +121,13 @@ pub async fn planet_export(
 pub(crate) fn export_bodies(
     p4k: &MappedP4k,
     db: &Database,
-    bodies: &[String],
+    bodies: &[BodyExport],
     output_root: &Path,
     cancel: &AtomicBool,
     report: &dyn Fn(ExportProgress),
 ) -> PlanetExportDone {
     let mut done = PlanetExportDone::default();
-    for (current, id) in bodies.iter().enumerate() {
+    for (current, BodyExport { id, area }) in bodies.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             break;
         }
@@ -131,7 +143,7 @@ pub(crate) fn export_bodies(
             });
         };
         progress(0.05, "Building the package", None);
-        match export_body(p4k, db, id, output_root, &|| progress(0.9, "Writing the files", None)) {
+        match export_body(p4k, db, id, area.as_ref(), output_root, &|| progress(0.9, "Writing the files", None)) {
             Ok(()) => done.exported.push(id.clone()),
             Err(error) => {
                 let error = format!("{id}: {error}");
@@ -143,10 +155,14 @@ pub(crate) fn export_bodies(
     done
 }
 
-fn export_body(p4k: &MappedP4k, db: &Database, id: &str, output_root: &Path, writing: &dyn Fn()) -> Result<(), AppError> {
-    let export = match find_star(p4k, db, id)? {
-        Some(star) => export_star(p4k, &star)?,
-        None => export_planet(p4k, db, &find_planet(p4k, id)?)?,
+fn export_body(p4k: &MappedP4k, db: &Database, id: &str, area: Option<&AreaChoice>, output_root: &Path, writing: &dyn Fn()) -> Result<(), AppError> {
+    let export = if let Some(area) = area {
+        let planet = find_planet(p4k, id)?;
+        export_planet_area(p4k, db, &planet, &area.plan(p4k, &planet)?.0)?
+    } else if let Some(star) = find_star(p4k, db, id)? {
+        export_star(p4k, &star)?
+    } else {
+        export_planet(p4k, db, &find_planet(p4k, id)?)?
     };
     writing();
     prepare_decomposed_output_root(output_root, &decomposed_package_directory_name(&export.files, id), &export.files)?;

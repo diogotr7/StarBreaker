@@ -31,6 +31,7 @@ use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
 pub use area::{Area, AreaCost, plan_area};
+pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 
 use self::map::{Map, mix};
@@ -96,18 +97,24 @@ pub struct Ground {
     ice: Option<f32>,
 }
 
+impl Planet {
+    /// Why the body has no [`Ground`] and no [`Area`], or `None` when it has.
+    pub fn ground_block(&self) -> Option<&'static str> {
+        if self.tech != PlanetTech::V4 {
+            Some("its ground is of planet tech v5, which is not supported")
+        } else if self.gas_giant {
+            Some("a gas giant has no ground")
+        } else if self.hemisphere_mapping {
+            Some("its ground has the hemisphere mapping, which is not supported")
+        } else {
+            None
+        }
+    }
+}
+
 /// Fails for a body whose ground does not follow the rule.
 fn check(planet: &Planet) -> Result<(), Error> {
-    let reason = if planet.tech != PlanetTech::V4 {
-        "its ground is of planet tech v5, which is not supported"
-    } else if planet.gas_giant {
-        "a gas giant has no ground"
-    } else if planet.hemisphere_mapping {
-        "its ground has the hemisphere mapping, which is not supported"
-    } else {
-        return Ok(());
-    };
-    Err(planet_error(&planet.container, reason))
+    planet.ground_block().map_or(Ok(()), |reason| Err(planet_error(&planet.container, reason)))
 }
 
 /// How far from the centre of the body the ground can be at most, in metres: no map has more.

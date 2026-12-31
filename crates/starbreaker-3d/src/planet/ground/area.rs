@@ -58,12 +58,15 @@ impl Area {
         Self::around(planet.radius.into(), centre.into(), width, step).map_err(|reason| planet_error(&planet.container, reason))
     }
 
-    /// The same on a body of `radius`.
+    /// The widest area that a body can have, in metres.
+    pub fn widest(planet: &Planet) -> f64 {
+        widest(planet.radius.into())
+    }
+
+    /// [`Self::new`] on a body of `radius`.
     pub(in crate::planet) fn around(radius: f64, centre: DVec3, width: f64, step: f64) -> Result<Self, String> {
         let centre = centre.try_normalize().ok_or_else(|| format!("{centre} is not a direction"))?;
-        // The grid and its rings are one side of a cube around the body, a quarter of the way around it. The rings need the
-        // outer half to go over into the smooth sphere.
-        let widest = 2.0 * FULL_RELIEF * radius;
+        let widest = widest(radius);
         if !(width > 0.0 && width <= widest) {
             return Err(format!("an area {} km wide does not fit: the width is more than 0 and at most {:.0} km", width / 1000.0, widest / 1000.0));
         }
@@ -174,6 +177,12 @@ impl Area {
             .flat_map_iter(|row| { let answer = &answer; (0..self.side()).map(move |column| answer(self.up(column, row))) })
             .collect()
     }
+}
+
+/// The grid and its rings are one side of a cube around the body, a quarter of the way around it. The rings need the outer
+/// half to go over into the smooth sphere.
+fn widest(radius: f64) -> f64 {
+    2.0 * FULL_RELIEF * radius
 }
 
 /// The area of [`Area::new`] and what it costs. It reads no image, so it is quick enough to follow a slider.

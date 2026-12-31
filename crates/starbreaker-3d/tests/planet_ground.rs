@@ -6,7 +6,7 @@
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use starbreaker_3d::planet::{Area, Ground, Planet, find_planet, named_places, plan_area};
+use starbreaker_3d::planet::{Area, Ground, GroundView, Picture, Planet, direction, find_planet, named_places, plan_area};
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
@@ -141,4 +141,46 @@ fn an_area_of_daymar_has_heights_colours_and_a_cost() {
     let colors = ground.colors(&coarse);
     assert_eq!(colors.len() as u64, coarse.points());
     assert!(colors.iter().flatten().all(|channel| (0.0..=1.0).contains(channel)) && colors.iter().any(|color| color != &colors[0]));
+}
+
+fn mean(picture: &Picture, pixels: impl Iterator<Item = (u32, u32)>) -> [f64; 3] {
+    let (mut sum, mut count) = ([0.0; 3], 0.0);
+    for (column, row) in pixels {
+        let at = ((row * picture.width + column) * 3) as usize;
+        sum.iter_mut().zip(&picture.rgb[at..at + 3]).for_each(|(sum, channel)| *sum += f64::from(*channel));
+        count += 1.0;
+    }
+    sum.map(|sum| sum / count)
+}
+
+/// The globe and the picture of an area show the same place in the same colour, so neither is turned or mirrored.
+#[test]
+fn the_globe_and_an_area_from_above_show_the_same_ground() {
+    let Some(p4k) = p4k() else { return };
+    for id in ["stanton2b", "stanton4"] {
+        let planet = find_planet(&p4k, id).unwrap();
+        let view = GroundView::load(&p4k, &planet).unwrap();
+        let globe = view.globe();
+        assert_eq!((globe.width, globe.height, globe.rgb.len()), (2048, 1024, 2048 * 1024 * 3));
+        // A quarter of an area is a square around another place, so a turned or a mirrored picture does not fit.
+        let (mut right, mut wrong) = (0.0, 0.0);
+        for (latitude, longitude) in [(10.0, 20.0), (-15.0, 100.0), (18.0, -140.0), (-5.0, -60.0)] {
+            let width = 20.0_f64.to_radians() * f64::from(planet.radius);
+            let area = Area::new(&planet, direction(latitude, longitude), width, width / 199.0).unwrap();
+            let relief = view.relief(&area);
+            let quarter = |east: u32, south: u32| mean(&relief, (0..100).flat_map(move |row| (0..100).map(move |column| (column + east * 100, row + south * 100))));
+            let on_globe = |latitude: f64, longitude: f64| {
+                let [column, row] = [(longitude + 180.0) * 2048.0 / 360.0, (90.0 - latitude) * 2048.0 / 360.0].map(|at| at as u32);
+                mean(&globe, (row - 28..row + 28).flat_map(move |row| (column - 28..column + 28).map(move |column| (column, row))))
+            };
+            let far = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f64>();
+            for (east, south) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let wanted = on_globe(latitude + 5.0 - 10.0 * f64::from(south), longitude - 5.0 + 10.0 * f64::from(east));
+                right += far(quarter(east, south), wanted);
+                wrong += (far(quarter(1 - east, south), wanted) + far(quarter(east, 1 - south), wanted)) / 2.0;
+            }
+        }
+        println!("{id}: {:.1} of 255 per channel, mirrored {:.1}", right / 48.0, wrong / 48.0);
+        assert!(right < wrong / 2.0 && right / 48.0 < 6.0, "{id}: {right} {wrong}");
+    }
 }

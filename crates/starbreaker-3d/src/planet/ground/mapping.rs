@@ -40,7 +40,7 @@ impl Mapping {
     /// `up` has the length 1.
     pub(super) fn spot(&self, up: DVec3) -> Spot {
         let [width, height] = self.cells;
-        let global = [0.5 + (-up.y).atan2(-up.x) / TAU, 0.5 - game_asin(up.z) / PI];
+        let global = longitude_latitude_uv(up);
         // Seen from the pole on the side of the point.
         let above = 1.0 + up.z.abs();
         // With 2D offsets the shader makes the tiles of the pole mapping smaller.
@@ -86,6 +86,11 @@ impl Mapping {
         };
         size / rows as f64
     }
+}
+
+/// The place of a direction in the global maps, 0 to 1. `up` has the length 1.
+pub(in crate::planet) fn longitude_latitude_uv(up: DVec3) -> [f64; 2] {
+    [0.5 + (-up.y).atan2(-up.x) / TAU, 0.5 - game_asin(up.z) / PI]
 }
 
 /// The directions on the ground in which the two numbers of the equator mapping grow: east and south.

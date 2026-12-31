@@ -1,10 +1,11 @@
-// The Planets section: the body tree, the selection and the export job. The job
+// The Planets section: the body tree, the selection, the chosen areas and the export job. The job
 // uses the output folder and the progress overlay of the export store.
 import { create } from "zustand";
 import {
   onPlanetExportProgress,
   planetExport,
   planetList,
+  type PlanetArea,
   type PlanetExportDone,
   type PlanetSystem,
 } from "../lib/commands";
@@ -17,11 +18,15 @@ interface PlanetState {
   /** Why the list did not load. */
   listError: string | null;
   selected: Set<string>;
+  /** The area to export of a body, by id. A body that is not here is exported whole. */
+  areas: Record<string, PlanetArea>;
   result: PlanetExportDone | null;
   load: () => Promise<void>;
   toggle: (id: string) => void;
   selectAll: () => void;
   clear: () => void;
+  /** Choose an area of a body and select the body. null is the whole body again. */
+  setArea: (id: string, area: PlanetArea | null) => void;
   /** Export the selection. It runs on when the user opens another section. */
   exportSelected: (outputDir: string) => Promise<void>;
 }
@@ -31,6 +36,7 @@ export const usePlanetStore = create<PlanetState>()((set, get) => ({
   loading: false,
   listError: null,
   selected: new Set(),
+  areas: {},
   result: null,
 
   load: async () => {
@@ -53,11 +59,17 @@ export const usePlanetStore = create<PlanetState>()((set, get) => ({
     }),
   selectAll: () => set((s) => ({ selected: new Set(exportableIds(s.systems)) })),
   clear: () => set({ selected: new Set() }),
+  setArea: (id, area) =>
+    set((s) => {
+      const { [id]: _, ...others } = s.areas;
+      return area ? { areas: { ...others, [id]: area }, selected: new Set(s.selected).add(id) } : { areas: others };
+    }),
 
   exportSelected: async (outputDir) => {
     const { setExporting, setProgress, addExportError } = useExportStore.getState();
     // In the order of the list, not of the clicks.
-    const ids = exportableIds(get().systems).filter((id) => get().selected.has(id));
+    const { areas, selected, systems } = get();
+    const ids = exportableIds(systems).filter((id) => selected.has(id));
     set({ result: null });
     setExporting(true);
     setProgress(0, 0, ids.length, "", "Preparing export");
@@ -66,7 +78,7 @@ export const usePlanetStore = create<PlanetState>()((set, get) => ({
       if (p.error) addExportError(p.error);
     });
     try {
-      const result = await planetExport(ids, outputDir);
+      const result = await planetExport(ids.map((id) => ({ id, area: areas[id] ?? null })), outputDir);
       // What failed or was cancelled stays selected.
       set((s) => ({ result, selected: new Set([...s.selected].filter((id) => !result.exported.includes(id))) }));
     } catch (err) {
