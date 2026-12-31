@@ -7,7 +7,7 @@
 //! With `density` and `edge` from the image, the depths of the layer are
 //!
 //! * to the viewer: `(extinction * density + edge) * way`,
-//! * to the sun: `extinction * density * way to the sun`, with the mean of the three colours: the game has one number there,
+//! * to the sun: `extinction * density * way to the sun`, with the largest of the three colours ([`extinction_to_sun`]),
 //!
 //! where a `way` is 1 straight up and grows to the horizon as it does in a shell with the thickness of the layer.
 //! The light is the sum over the layer of the rule of the game. With `mean(x) = (1 - exp(-x)) / x` that is
@@ -22,6 +22,7 @@
 //! the clouds ([`AirLayout`]). What is behind the clouds, the air too, is dimmed by them.
 //!
 //! The inner side of the shell shows nothing, but it takes the light from a shadow ray: so the clouds give shadow.
+//! Such a ray goes to the sun, so its depth is that to the sun with the way of the ray.
 //! The object can turn, and the clouds drift. For that reason the way to the sun comes from three empties, as in
 //! [`crate::planet_water`].
 
@@ -83,6 +84,11 @@ pub struct CloudPhases {
     pub forward_through: [f64; 3],
 }
 
+/// The extinction on each way to the sun (`BetaExShadow` of the game): the largest of the three colours, for each of them.
+pub fn extinction_to_sun(extinction: [f64; 3]) -> f64 {
+    extinction.into_iter().fold(0.0, f64::max)
+}
+
 impl Library {
     /// The material of the shell. It is for a camera outside it.
     pub fn cloud_tree(&mut self, ptrs: &mut PtrAlloc, shell: &CloudShell) -> NodeTree {
@@ -107,10 +113,8 @@ impl Library {
         let straight = builder.scaled(shell.extinction.into(), density.into(), "");
         let to_viewer = builder.vector("ADD", &[straight.into(), edge.into()], "");
         let to_viewer = builder.scaled(to_viewer.into(), way.into(), "Depth To Viewer");
-        // One number for the three colours, as in the game (`BetaExShadow`).
-        let extinction = shell.extinction.iter().sum::<f64>() / 3.0;
-        let to_sun = builder.scaled([extinction; 3].into(), density.into(), "");
-        let to_sun = builder.scaled(to_sun.into(), sun_way.into(), "Depth To Sun");
+        let straight = builder.scaled([extinction_to_sun(shell.extinction); 3].into(), density.into(), "");
+        let [to_sun, on_ray] = [(sun_way, "Depth To Sun"), (way, "Depth On Ray To Sun")].map(|(way, label)| builder.scaled(straight.into(), way.into(), label));
 
         let direct = builder.octaves(&shell.phases, place.to_sun, to_viewer, to_sun, sunlight);
         let even = builder.mean_through(to_viewer);
@@ -130,7 +134,11 @@ impl Library {
         let hides = builder.vector("SUBTRACT", &[[1.0; 3].into(), through.into()], "");
         let air = builder.vector("MULTIPLY", &[hides.into(), air_light.into()], "");
         let light = builder.vector("MULTIPLY_ADD", &[light.into(), air_through.into(), air.into()], "Light Of Clouds And Air");
-        let shown = builder.shown(&line);
+        let path = builder.add("ShaderNodeLightPath");
+        let is_shadow = builder.output(path, "Is Shadow Ray");
+        let shown = builder.shown(&line, is_shadow);
+        let sun_through = builder.lets_through(on_ray, "");
+        let through = builder.mixed(through.into(), sun_through.into(), is_shadow, "");
         let through = builder.mixed([1.0; 3].into(), through.into(), shown, "Seen Through Clouds");
 
         let emission = builder.add("ShaderNodeEmission");
@@ -226,12 +234,10 @@ impl Builder<'_> {
     }
 
     /// 1 where this side of the shell shows clouds, else 0.
-    fn shown(&mut self, line: &SightLine) -> SocketRef {
+    fn shown(&mut self, line: &SightLine, is_shadow: SocketRef) -> SocketRef {
         let hits = self.number("GREATER_THAN", &[1.0.into(), line.nearest.into()], "Hits Clouds");
         let geometry = self.add("ShaderNodeNewGeometry");
         let is_back = self.output(geometry, "Backfacing");
-        let path = self.add("ShaderNodeLightPath");
-        let is_shadow = self.output(path, "Is Shadow Ray");
         let is_front = self.number("SUBTRACT", &[1.0.into(), is_back.into()], "");
         let counts = self.number("MAXIMUM", &[is_front.into(), is_shadow.into()], "");
         self.number("MULTIPLY", &[hits.into(), counts.into()], "Shows Clouds")

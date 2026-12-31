@@ -4,8 +4,8 @@
 //! from the file of a [`ModelLibrary`], so each is stored one time. The collection of the models has a child for each
 //! model and is not in the scene: only the modifier reads it.
 //!
-//! A point also has the values that the material of its model takes from the ground there, and its own number
-//! ([`point_values`]).
+//! A point also has the values that the material of its model takes from the ground there, its own number
+//! and its season ([`point_values`]).
 
 use std::collections::HashMap;
 
@@ -40,8 +40,9 @@ pub(crate) struct PlacedScene<'a> {
 impl PlanetScene<'_> {
     /// Adds one object for each kind to `objects`, and their datablocks to `blocks`. Gives the blocks of the linked
     /// models, which come after all other datablocks.
+    /// `air_shell` is the address of the shell of the air, for a camera inside it.
     pub(super) fn write_placed(
-        &self, scene: &PlacedScene, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
+        &self, scene: &PlacedScene, air_shell: Option<u64>, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
     ) -> Result<Vec<u8>, Error> {
         let PlacedScene { placed, library, origin, place } = *scene;
         let count = library.models.len();
@@ -74,7 +75,7 @@ impl PlanetScene<'_> {
             child
         }).collect();
         write_collection(ptrs, blocks, models, &format!("{} Models", self.body), &[], &children);
-        let group = placed_objects_group(ptrs, models);
+        let group = placed_objects_group(ptrs, models, air_shell);
 
         for kind in ObjectKind::ALL {
             let of_kind: Vec<&PlacedObject> = placed.objects.iter().filter(|object| object.kind == kind).collect();
@@ -124,5 +125,7 @@ fn point_values(objects: &[&PlacedObject], placed: &PlacedObjects, place: Place)
         numbers("cover_falloff", cover(|cover| cover.falloff)),
         numbers("cover_faces_up", cover(|cover| f32::from(u8::from(cover.faces_up)))),
         numbers("object_number", objects.iter().map(|object| f32::from(object.number)).collect()),
+        numbers("season_offset", objects.iter().map(|object| object.season.offset).collect()),
+        numbers("health", objects.iter().map(|object| object.season.health).collect()),
     ]
 }

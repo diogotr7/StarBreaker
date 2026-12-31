@@ -1,6 +1,6 @@
 //! Pictures of the ground of a body from above, to choose an [`Area`] on: [`GroundView`].
 //!
-//! They have the colours that the package of an area gets ([`BodyGround`]), with the sea as [`Sea`] has it. The water has its
+//! They have the colours that the package of an area gets for its far ground ([`BodyGround`]), with the sea as [`Sea`] has it. The water has its
 //! authored colour: in the package it also depends on the sun and the sight. There is no air and there are no clouds.
 
 use std::f64::consts::PI;
@@ -95,7 +95,7 @@ impl GroundView {
     fn color(&self, up: DVec3, step: f64, height: f64) -> [f32; 3] {
         match &self.sea {
             Some((sea, level)) if height < *level => sea.look.color(up, (level - height) as f32),
-            _ => self.ground.mean_color(up, step),
+            _ => self.ground.far_color(up, step),
         }
     }
 }

@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, Camera, Ground, GroundAir, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, Camera, Ground, GroundAir, GroundFades, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::placed_objects::{PlacedScene, LEAF_DEPTH};
@@ -86,6 +86,8 @@ pub(crate) struct AreaScene<'a> {
     pub ground: &'a MeshData,
     /// The sphere of the body without that part, around its centre.
     pub rest: &'a MeshData,
+    /// In Blender units.
+    pub color_fades: GroundFades,
     /// For a camera near the ground. The path of its image is relative to the export root.
     pub air: AirInside<'a>,
 }
@@ -144,15 +146,18 @@ impl PlanetScene<'_> {
         let body = object(self.body, Shows::Mesh { ptr: mesh, slots: &[0] }, turned).write(&mut ptrs, &mut blocks);
         let mut objects = vec![body];
         let (mut library, mut groups) = (Library::default(), Vec::new());
-        let tree = match self.surface {
-            BodySurface::Planet(planet) => self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut groups, &mut blocks)?,
+        let (tree, air_shell) = match self.surface {
+            BodySurface::Planet(planet) => {
+                let (tree, shell) = self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut groups, &mut blocks)?;
+                (tree, self.area.map(|_| shell))
+            }
             BodySurface::Star(star) => {
                 let path = star.image.map(|image| self.from_package(image.path));
                 let image = star.image.zip(path.as_deref()).map(|(image, path)| StarImage { path, ..image });
-                library.star_tree(&mut ptrs, &StarSurface { image, ..star })
+                (library.star_tree(&mut ptrs, &StarSurface { image, ..star }), None)
             }
         };
-        let linked = self.placed.map(|placed| self.write_placed(&placed, &mut ptrs, &mut objects, &mut blocks)).transpose()?;
+        let linked = self.placed.map(|placed| self.write_placed(&placed, air_shell, &mut ptrs, &mut objects, &mut blocks)).transpose()?;
         let camera = object("Camera", Shows::Camera(camera_data), self.camera).write(&mut ptrs, &mut blocks);
         objects.push(camera);
         let material = SceneMaterial::plain(&mut ptrs, tree);
@@ -180,11 +185,12 @@ impl PlanetScene<'_> {
     }
 
     /// Adds the area, the sun lamp, the air and what the sea needs to the `objects`, which have the body, and all their datablocks to
-    /// `blocks`. With clouds, the air and the clouds are two `groups`. Gives the tree of the ground.
+    /// `blocks`. With clouds, the air and the clouds are two `groups`. Gives the tree of the ground and
+    /// the address of the shell of the air.
     fn write_planet(
         &self, planet: &PlanetBody, ptrs: &mut PtrAlloc, library: &mut Library, objects: &mut Vec<u64>, groups: &mut Vec<Group>,
         blocks: &mut Vec<u8>,
-    ) -> Result<NodeTree, Error> {
+    ) -> Result<(NodeTree, u64), Error> {
         let (air, sun) = (planet.air, planet.sun);
         let [light, air_mesh, air_material_ptr] = std::array::from_fn(|_| ptrs.alloc());
         let air_name = format!("{} Air", self.body);
@@ -243,7 +249,7 @@ impl PlanetScene<'_> {
             // The water needs the sight in the axes of the body, so the area has the turn of the body.
             let place = Place { rotation: self.body_rotation, ..Place::default() };
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
-            let tree = library.area_tree(ptrs, &surface, objects[0]);
+            let tree = library.area_tree(ptrs, &surface, area.color_fades, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
             // The ground gives back the light of the sky. Cycles would take each of its millions of faces for a lamp, which
             // is most of the memory and of the time of a render.
@@ -268,7 +274,7 @@ impl PlanetScene<'_> {
         }
         Sun { name: "Sun", color: sun.color.map(|channel| channel as f32), strength: sun.strength as f32, angle: sun.angle as f32 }
             .write(blocks, light);
-        Ok(ground_tree)
+        Ok((ground_tree, shell))
     }
 
     /// Three empties on the axes of the object `parent` that turn with the lamp.
@@ -343,6 +349,9 @@ impl PlanetScene<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::ModelLibrary;
+    use crate::planet::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects, Season, SoilLook};
+    use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use starbreaker_nodes::{AirPart, SeaPart, Water};
     use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
@@ -489,7 +498,7 @@ mod tests {
         let air = AirInside {
             light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, air };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, color_fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.
@@ -506,6 +515,24 @@ mod tests {
             mesh.mesh.arrays.positions
         };
         assert_eq!([points(0), points(6)], [rest.vertices.clone(), ground.vertices.clone()]);
+
+        // The objects of an area find the planet and the sun at the shell of the air. With no area there is no haze for them.
+        let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()]] };
+        let look = SoilLook { ground: [0.5; 4], bedrock: [0.5; 4], cover: None };
+        let tree = PlacedObject { kind: ObjectKind::Tree, model: 0, position: DVec3::Z, rotation: Quat::IDENTITY, size: 1.0, climate: [0; 2], number: 1, season: Season::SINGLE };
+        let placed = PlacedObjects {
+            models: vec![ObjectModel { geometry: "oak.cgf".into(), material: None, cover: None }], objects: vec![tree], soils: [([0; 2], look)].into(),
+        };
+        let placed = Some(PlacedScene { placed: &placed, library: &library, origin: DVec3::ZERO, place: Place::default() });
+        let reads_shell = |area| {
+            let blend = PlanetScene { area, placed, ..scene.clone() }.write().unwrap();
+            let file = BlendFile::parse(&blend).unwrap();
+            let shell = file.ids(b"OB").find(|object| object.id_name() == "moon1 Air").unwrap().old_ptr;
+            // The value of an object socket is one address.
+            let size = layout("bNodeSocketValueObject").size;
+            file.blocks().any(|block| block.code == *b"DATA" && block.data.len() == size && ptr_at(block.data, 0) == shell)
+        };
+        assert_eq!([Some(area), None].map(reads_shell), [true, false]);
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

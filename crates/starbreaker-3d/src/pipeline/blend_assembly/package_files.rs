@@ -16,7 +16,7 @@ use super::holo_volumes::PngImage;
 use super::{scene_library_blend_path, sidecar_default_palette_id};
 use super::scene_palettes::Palettes;
 use crate::decomposed::ExistingAssetPaths;
-use crate::pipeline::ExportedFile;
+use crate::pipeline::{ExportedFile, ObjectAir};
 use crate::shader_graph::graph_path;
 use crate::shader_graph::textures::{PALETTE_DECAL_TEXTURE, RENDER_TO_TEXTURE};
 
@@ -33,6 +33,8 @@ pub(super) struct PackageFiles<'a> {
     root: Option<&'a Path>,
     /// The files that this export wrote to disk and does not hold in memory, and their root.
     streamed: Option<(&'a HashSet<String>, &'a Path)>,
+    /// `ExportOptions::object_air`.
+    pub(super) object_air: Option<&'a ObjectAir>,
 }
 
 impl<'a> PackageFiles<'a> {
@@ -48,12 +50,17 @@ impl<'a> PackageFiles<'a> {
             loader,
             root,
             streamed: None,
+            object_air: None,
         }
     }
 
     /// `paths`: `DecomposedExport::streamed_paths`. `root`: `ExportOptions::stream_output_root`.
     pub(super) fn with_streamed(self, paths: &'a HashSet<String>, root: Option<&'a Path>) -> Self {
         Self { streamed: root.map(|root| (paths, root)), ..self }
+    }
+
+    pub(super) fn with_object_air(self, object_air: Option<&'a ObjectAir>) -> Self {
+        Self { object_air, ..self }
     }
 }
 

@@ -179,6 +179,7 @@ fn test_phase_6b_export_aurora_mk2_full_integration() {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         };
 
         // Run the full export pipeline
@@ -268,6 +269,7 @@ fn test_phase_6b_aurora_mesh_file_count_and_headers() {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -361,6 +363,7 @@ fn test_phase_6b_aurora_scene_json_valid() {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -446,6 +449,7 @@ fn test_phase_6b_aurora_validation_framework() {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -525,6 +529,7 @@ fn test_phase_6b_aurora_texture_export() {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
