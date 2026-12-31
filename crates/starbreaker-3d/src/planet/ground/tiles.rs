@@ -9,6 +9,7 @@ use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
 use super::map::Map;
+use super::processor::Footing;
 use crate::Error;
 use crate::planet::images::{map_values, read_dds};
 use crate::planet::material::image_path;
@@ -27,6 +28,7 @@ pub(super) struct TileFiles {
     height: String,
     climate: String,
     normal: String,
+    spawn_mask: String,
 }
 
 /// The images of a tile.
@@ -37,6 +39,7 @@ pub(super) struct Tile {
     pub climate: Map<2>,
     /// The part of the normal along the second axis of the mapping, then the part along the first.
     pub normal: Map<2>,
+    pub footing: Footing,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +58,8 @@ struct Textures {
     climate: String,
     #[serde(rename = "ecoSystemNormalTexture")]
     normal: String,
+    #[serde(rename = "ObjectPresetSpawnMask")]
+    spawn_mask: String,
 }
 
 /// The files of the tiles of `planet`, by tile number.
@@ -81,6 +86,7 @@ pub(super) fn tile_files(p4k: &MappedP4k, planet: &Planet) -> Result<Vec<TileFil
                 height: image("elevationTexture", &textures.height)?,
                 climate: image("ecoSystemClimateTexture", &textures.climate)?,
                 normal: image("ecoSystemNormalTexture", &textures.normal)?,
+                spawn_mask: image("ObjectPresetSpawnMask", &textures.spawn_mask)?,
             })
         })
         .collect()
@@ -110,6 +116,7 @@ impl TileFiles {
             climate: Map::repeating(climate_size, climate, 0.5).map_err(|reason| planet_error(&self.climate, reason))?,
             normal: Map::repeating(image.dimensions(0).into(), normal.as_chunks::<2>().0.to_vec(), 0.5)
                 .map_err(|reason| planet_error(&self.normal, reason))?,
+            footing: Footing::load(p4k, &self.climate, &self.spawn_mask)?,
         })
     }
 }

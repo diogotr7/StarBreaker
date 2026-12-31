@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
@@ -19,7 +20,7 @@ use crate::Error;
 /// Where the `.opr` files are.
 const DIRECTORY: &str = r"data\libs\objectpresets\";
 /// The GUID of an entry with no object preset.
-const NO_PRESET: &str = "00000000-0000-0000-0000-000000000000";
+pub(super) const NO_PRESET: &str = "00000000-0000-0000-0000-000000000000";
 
 /// The object preset of each entry of the colour tables.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,10 +31,17 @@ pub struct ObjectPresets {
     pub table: Vec<Vec<u8>>,
 }
 
+/// An `.opr` file: its GUID, and what the caller reads of the rest.
 #[derive(Deserialize)]
-struct ObjectPreset {
+struct ObjectPreset<T> {
     #[serde(rename = "GUID")]
     guid: String,
+    #[serde(flatten)]
+    rest: T,
+}
+
+#[derive(Deserialize)]
+struct Cover {
     /// Linear RGB, and how much of the ground it covers.
     color: [f32; 4],
 }
@@ -54,12 +62,12 @@ pub fn far_colors(p4k: &MappedP4k, planet: &Planet) -> Result<ColorTable, Error>
             Ok((guid != NO_PRESET).then(|| guid.to_ascii_lowercase()))
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let colors = preset_colors(p4k, presets.iter().flatten().collect())?;
+    let colors: HashMap<_, Cover> = read_presets(p4k, &presets.iter().flatten().map(String::as_str).collect())?;
 
     let texels = near.texels.iter().zip(&presets)
         .map(|(&[red, green, blue, _], preset)| {
             let Some(guid) = preset else { return Ok([red, green, blue, 0]) };
-            let [r, g, b, cover] = colors.get(guid)
+            let Cover { color: [r, g, b, cover] } = colors.get(guid)
                 .ok_or_else(|| lacks(format!("no .opr file has the GUID {guid} of an object preset")))?;
             // `as` drops the fraction, as the game does.
             Ok(if *cover > 0.0 { [srgb_byte(*r), srgb_byte(*g), srgb_byte(*b), (cover * 255.0) as u8] } else { [red, green, blue, 0] })
@@ -72,8 +80,8 @@ pub fn far_colors(p4k: &MappedP4k, planet: &Planet) -> Result<ColorTable, Error>
     Ok(ColorTable { mips })
 }
 
-/// The colours of the object presets `wanted`, by GUID. A file that is not there is not in the map.
-fn preset_colors(p4k: &MappedP4k, wanted: HashSet<&String>) -> Result<HashMap<String, [f32; 4]>, Error> {
+/// The object presets `wanted`, by GUID in lower case. A file that is not there is not in the map.
+pub(super) fn read_presets<T: DeserializeOwned + Send>(p4k: &MappedP4k, wanted: &HashSet<&str>) -> Result<HashMap<String, T>, Error> {
     if wanted.is_empty() {
         return Ok(HashMap::new());
     }
@@ -87,11 +95,11 @@ fn preset_colors(p4k: &MappedP4k, wanted: HashSet<&String>) -> Result<HashMap<St
     let presets = files.into_par_iter()
         .map(|entry| {
             let text = p4k.read(entry).map_err(|error| planet_error(&entry.name, error))?;
-            let preset: ObjectPreset = serde_json::from_slice(&text).map_err(|error| planet_error(&entry.name, error))?;
-            Ok((preset.guid.to_ascii_lowercase(), preset.color))
+            let preset: ObjectPreset<T> = serde_json::from_slice(&text).map_err(|error| planet_error(&entry.name, error))?;
+            Ok((preset.guid.to_ascii_lowercase(), preset.rest))
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    Ok(presets.into_iter().filter(|(guid, _)| wanted.contains(guid)).collect())
+    Ok(presets.into_iter().filter(|(guid, _)| wanted.contains(guid.as_str())).collect())
 }
 
 /// The next mip: the mean of 4 texels. The game takes it of the sRGB bytes, not of the light, and drops the fraction.

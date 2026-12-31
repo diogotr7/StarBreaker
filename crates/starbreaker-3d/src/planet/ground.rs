@@ -4,7 +4,8 @@
 //! The global maps have a texel every few kilometres. The game puts ground tiles of a few kilometres on top of
 //! them: a splat map names a tile for each of its cells, and each point is a mix of the tiles of the four cells
 //! around it. `mapping` says where a point falls, `tiles` reads the files of the tiles, `map` filters an image,
-//! `area` has the grid and what it costs, `rings` the ground around it.
+//! `area` has the grid and what it costs, `rings` the ground around it, `processor` the same ground in the numbers that
+//! decide where objects stand.
 //!
 //! The rule is that of the shader `PlanetTerrain` (WOR-4736). The height is checked against the places of the system
 //! files, which stand on the ground: `tests/planet_ground.rs`. The colour and the bedrock are checked against GPU
@@ -12,11 +13,12 @@
 //! mappings of the tiles mix.
 //!
 //! What is not in the rule: rivers, the ground that was shaped by hand (`geometryModifiers`) and the holes under
-//! cities and caves (`areas`), plants and rocks, and what the game adds nearer than 300 m.
+//! cities and caves (`areas`), and what the game adds nearer than 300 m.
 
 mod area;
 mod map;
 mod mapping;
+mod processor;
 mod rings;
 #[cfg(test)]
 mod tests;
@@ -33,6 +35,7 @@ pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 
 use self::map::{Map, mix};
 use self::mapping::{Mapping, Spot, TilePlace, equator_axes, pole_axes};
+use self::processor::{Blocks, ice};
 use self::tiles::{Tile, tile_files};
 use super::images::{colors, height_values, map_values, read_dds};
 use super::{ColorTable, Planet, PlanetTech, planet_error};
@@ -87,6 +90,10 @@ pub struct Ground {
     tiles: Vec<Tile>,
     near_colors: Map<3>,
     bedrock_colors: Map<3>,
+    /// The climate map again, as the processor reads it.
+    footing_climate: Blocks,
+    /// The height of the sea level over the radius, where the sea is ice.
+    ice: Option<f32>,
 }
 
 /// Fails for a body whose ground does not follow the rule.
@@ -165,6 +172,8 @@ impl Ground {
             tiles,
             near_colors: color_map(&planet.near_colors),
             bedrock_colors: color_map(&planet.bedrock_colors),
+            footing_climate: Blocks::load(p4k, &surface.climate_map)?,
+            ice: ice(planet),
         })
     }
 
@@ -273,7 +282,8 @@ impl Ground {
 /// Whether the ground has the colour of bedrock (`ApplyMediumNormals`). `humidity` is that of the tile. The shader
 /// also adds a small normal map and a noise to the slope, which an area cannot show.
 fn is_bedrock(slope: f64, start: f64, humidity: f64) -> bool {
-    let steep = (slope - start).clamp(0.0, 1.0) / (1.0 - start);
+    // The game has the 0.001 too: a group of objects can move `start` up to 1.
+    let steep = (slope - start).clamp(0.0, 1.0) / (1.0 - start).max(0.001);
     let wet = (1.0 + BEDROCK_HUMIDITY * (humidity - 1.0)).clamp(0.0, 1.0);
     steep * wet >= BEDROCK_MASK
 }

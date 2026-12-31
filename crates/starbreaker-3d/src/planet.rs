@@ -21,7 +21,8 @@
 //! of the game. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
 //! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
 //!
-//! [`PlacedObjects`] lists the rocks, trees and plants of an area for the scene. No rule makes it yet.
+//! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them. [`PlacedObjects`] is the list
+//! of them for the scene, which no command writes yet.
 //!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).
@@ -45,6 +46,7 @@ mod far_colors;
 mod ground;
 mod images;
 mod material;
+mod objects;
 mod placed;
 mod places;
 mod sea;
@@ -66,6 +68,7 @@ pub use export::{area_scene_path, export_planet, export_planet_area, planet_scen
 pub use far_colors::{ObjectPresets, far_colors};
 pub use ground::{Area, AreaCost, Ground, GroundSettings, plan_area};
 pub use material::SurfaceMaterial;
+pub use objects::ObjectRules;
 pub use placed::{ObjectKind, ObjectModel, PlacedObject, PlacedObjects};
 pub use places::{NamedPlace, find_place, named_places};
 pub use star::{Star, StarImage, export_star, find_star, star_scene_path};
@@ -295,6 +298,19 @@ fn in_system_directory(path: &str) -> bool {
 /// The body in a `.socpak`, or `None` when the container is not a body.
 fn read_container(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<Planet>, Error> {
     let container = entry.name.as_str();
+    let Some((file, json)) = read_text(p4k, entry)? else { return Ok(None) };
+    let source = ale::parse(&json).map_err(|error| planet_error(&file, error))?;
+    build(p4k, container, &file, source).map(Some)
+}
+
+/// The planet data in the container at the P4k path `container`, as [`read_text`] gives it.
+fn planet_text(p4k: &MappedP4k, container: &str) -> Result<Option<(String, Vec<u8>)>, Error> {
+    read_text(p4k, p4k.entry_case_insensitive(container).ok_or_else(|| planet_error(container, "not in the game data"))?)
+}
+
+/// The file with the planet data in a `.socpak` and its JSON text, or `None` when the container is not a body.
+fn read_text(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<(String, Vec<u8>)>, Error> {
+    let container = entry.name.as_str();
     let bytes = p4k.read(entry).map_err(|error| planet_error(container, error))?;
     let archive = P4kArchive::from_bytes(&bytes).map_err(|error| planet_error(container, error))?;
     let id = stem(container);
@@ -303,11 +319,8 @@ fn read_container(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<Planet>, E
     };
     let file = format!("{container}::{}", member.name);
     let ale = archive.read(member).map_err(|error| planet_error(&file, error))?;
-    let Some(json) = ale::planet_json(&ale).map_err(|reason| planet_error(&file, reason))? else {
-        return Ok(None);
-    };
-    let source = ale::parse(json).map_err(|error| planet_error(&file, error))?;
-    build(p4k, container, &file, source).map(Some)
+    let json = ale::planet_json(&ale).map_err(|reason| planet_error(&file, reason))?;
+    Ok(json.map(|json| (file, json.to_vec())))
 }
 
 fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> Result<Planet, Error> {
