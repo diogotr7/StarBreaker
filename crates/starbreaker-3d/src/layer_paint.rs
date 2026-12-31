@@ -7,7 +7,8 @@
 //! and "Diffuse tint of a layer"). The surface colour is the layer's texture
 //! times two linear factors: [`own_colour`], which the base colour texture
 //! holds, and [`palette_colour`], which the base colour factor holds. The
-//! roughness factor is [`roughness`], and [`has_clear_coat`] gives the coat.
+//! roughness factor is [`roughness`], and [`has_clear_coat`] gives the coat. All
+//! textures of the layer repeat [`uv_tiling`] times over the first UV set.
 
 use crate::mtl::{MatLayer, TintPalette, TintPaletteFinishEntry};
 
@@ -65,6 +66,12 @@ pub(crate) fn roughness(layer: &MatLayer, palette: Option<&TintPalette>, texture
 /// 3 (ClearCoat Paint), and none to the others.
 pub(crate) fn has_clear_coat(layer: &MatLayer) -> bool {
     matches!(param(layer, "ShadingModel"), Some(1.0 | 3.0))
+}
+
+/// How often the textures of the layer repeat: the packer multiplies the two
+/// (`docs/shader-graph-contract.md`, "Detail tiling of a layer").
+pub(crate) fn uv_tiling(layer: &MatLayer) -> f32 {
+    param(layer, "LayerTiling").unwrap_or(1.0) * layer.uv_tiling
 }
 
 fn palette_entry<'a>(

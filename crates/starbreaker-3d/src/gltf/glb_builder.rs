@@ -2667,16 +2667,24 @@ fn build_normal_texture(
     tex_idx: u32,
     transform: Option<&TextureTransformInfo>,
 ) -> json::material::NormalTexture {
-    let tex_coord = transform.map(|transform| transform.tex_coord).unwrap_or(0);
+    let (tex_coord, extensions) = texture_transform_parts(transform);
+    // `gltf-json` has no typed transform for a normal texture.
+    let extensions = extensions.and_then(|info| info.texture_transform).map(|transform| {
+        let mut extension = json::extensions::material::NormalTexture::default();
+        extension.others.insert("KHR_texture_transform".to_string(), serde_json::json!(transform));
+        extension
+    });
     json::material::NormalTexture {
         index: json::Index::new(tex_idx),
         scale: 1.0,
         tex_coord,
-        extensions: None,
+        extensions,
         extras: Default::default(),
     }
 }
 
+/// The scale of `transform` is not written: for a layered material it is the
+/// repeat of the layer, and the shaders read the mask over the mesh with none.
 fn build_occlusion_texture(
     tex_idx: u32,
     transform: Option<&TextureTransformInfo>,
@@ -2955,13 +2963,12 @@ fn build_material(
         .flatten();
     let base_color_texture =
         base_color_texture_idx.map(|tex_idx| build_texture_info(tex_idx, diffuse_transform));
-    // Only apply per-pixel normal/roughness when the material has a direct TexSlot1 diffuse.
-    // When textures come from MatLayer .mtl files (HardSurface/LayerBlend shaders), they are
-    // tileable detail patterns for one layer of CryEngine's multi-layer blending system.
-    // Applied standalone in glTF, the roughness variation creates extreme specular noise
-    // and the normals add unwanted surface perturbation. Use scalar values instead.
-    let allow_detail_textures =
-        experimental_textures || mtl_sub.is_some_and(|m| m.diffuse_tex.is_some());
+    // A material with a direct diffuse map has a normal map of its own, and a layered
+    // paint has that of its surface layer, each with its own repeat (`normal_transform`).
+    // Any other normal map has no picture that it belongs to.
+    let allow_detail_textures = experimental_textures
+        || layered_base.is_some()
+        || mtl_sub.is_some_and(|m| m.diffuse_tex.is_some());
     let normal_texture_idx = if allow_detail_textures {
         submaterial_normal_idx
             .get(sub.material_id as usize)

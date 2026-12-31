@@ -54,7 +54,7 @@ fn palette(picture: &str) -> TintPalette {
 }
 
 fn load(game: &SyntheticArchive, materials: &MtlFile, palette: Option<&TintPalette>) -> MaterialTextures {
-    load_material_textures(&game.p4k, materials, palette, 0, &mut PngCache::new(), false, false)
+    load_material_textures(&game.p4k, materials, palette, 0, &mut PngCache::new(), true, false)
 }
 
 /// The top row of the base colour texture.

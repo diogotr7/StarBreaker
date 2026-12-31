@@ -341,6 +341,44 @@ pub(super) fn load_layer_colour_png(
     load_texture_png(p4k, texture_path, mip, png_cache)
 }
 
+/// The normal map of a layer. Its alpha is the gloss texture.
+fn layer_normal_gloss_path(p4k: &MappedP4k, layer: &mtl::MatLayer) -> Option<String> {
+    if layer.path.is_empty() {
+        return None;
+    }
+    let layer_mtl = try_load_mtl(p4k, &datacore_path_to_p4k(&layer.path))?;
+    material_normal_gloss_path(mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?)
+}
+
+/// The normal map of a layered paint, and its repeat.
+///
+/// The shader adds a large normal map over the mesh to that of the layer
+/// (`LayerAttribs_AddMacroSurface`), both in full. They repeat differently and
+/// glTF has one normal map, so a material with the large one shows that one: it
+/// holds the shape of the part.
+fn layered_normal_map(
+    p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
+    layer: &mtl::MatLayer,
+) -> Option<(String, Option<TextureTransformInfo>)> {
+    let flags = material.decoded_string_gen_mask();
+    let has = |flag: &str| flags.tokens.iter().any(|token| token.eq_ignore_ascii_case(flag));
+    let large_repeat = match material.shader_family() {
+        mtl::ShaderFamily::HardSurface if has("MACRO_NORMAL_MAP") => {
+            let tiling = material.public_param_f32(&["MacroTiling"]).unwrap_or(1.0);
+            Some(make_texture_transform([tiling; 2], u32::from(has("USE_UV2_FOR_MACRO_MAPS"))))
+        }
+        mtl::ShaderFamily::LayerBlendV2 if has("NORMAL_MAP") => Some(None),
+        _ => None,
+    };
+    let large_map = material.texture_slots.iter().find(|slot| !slot.is_virtual && slot.slot == "TexSlot3");
+    if let (Some(repeat), Some(map)) = (large_repeat, large_map) {
+        return Some((map.path.clone(), repeat));
+    }
+    let repeat = make_texture_transform([layer_paint::uv_tiling(layer); 2], 0);
+    Some((layer_normal_gloss_path(p4k, layer)?, repeat))
+}
+
 /// The mean smoothness in the gloss texture of a layer: the alpha of its normal map.
 fn load_layer_gloss(
     p4k: &MappedP4k,
@@ -348,12 +386,7 @@ fn load_layer_gloss(
     mip: u32,
     png_cache: &mut PngCache,
 ) -> Option<f32> {
-    if layer.path.is_empty() {
-        return None;
-    }
-    let layer_mtl = try_load_mtl(p4k, &datacore_path_to_p4k(&layer.path))?;
-    let layer_material = mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?;
-    let path = material_normal_gloss_path(layer_material)?;
+    let path = layer_normal_gloss_path(p4k, layer)?;
     let mean = cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
         let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
         loaded.smoothness_mean.map(|mean| vec![mean])
@@ -937,80 +970,33 @@ pub(crate) fn load_material_textures(
             }
         }
 
-        let normal_path = if let Some(path) = material_normal_gloss_path(material) {
-            Some(path)
-        } else {
-            material.layers.first().and_then(|layer| {
-                let p4k_path = datacore_path_to_p4k(&layer.path);
-                try_load_mtl(p4k, &p4k_path).and_then(|layer_mtl| {
-                    layer_mtl
-                        .materials
-                        .first()
-                        .and_then(material_normal_gloss_path)
-                })
-            })
-        };
-
-        let normal = if !include_normals {
-            None
-        } else if let Some(path) = normal_path.as_ref() {
-            if !experimental_textures {
-                if let Some(diffuse_path) = material.diffuse_tex.as_ref() {
-                    if !textures_share_uv_space(diffuse_path, path) {
-                        log::debug!(
-                            "  skipping mismatched normal: diffuse={diffuse_path}, normal={path}"
-                        );
-                        None
-                    } else {
-                        cached_load_keyed(
-                            p4k,
-                            path,
-                            mip,
-                            "@ng",
-                            png_cache,
-                            load_gltf_normal_texture,
-                        )
-                    }
-                } else {
-                    cached_load_keyed(
-                        p4k,
-                        path,
-                        mip,
-                        "@ng",
-                        png_cache,
-                        load_gltf_normal_texture,
-                    )
-                }
-            } else {
-                cached_load_keyed(
-                    p4k,
-                    path,
-                    mip,
-                    "@ng",
-                    png_cache,
-                    load_gltf_normal_texture,
-                )
+        let surface_layer = material.layers.first().filter(|_| used_layered_base);
+        let (normal_path, normal_transform) = match surface_layer {
+            Some(layer) => layered_normal_map(p4k, material, layer).unzip(),
+            None => {
+                let path = material_normal_gloss_path(material)
+                    .or_else(|| layer_normal_gloss_path(p4k, material.layers.first()?));
+                (path, Some(simple_texture_transform(material, Some(mtl::TextureSemanticRole::NormalGloss))))
             }
-        } else {
-            None
         };
-
-        let roughness = if !include_normals {
-            None
-        } else if let Some(path) = normal_path.as_ref() {
-            if !texture_path_is_ddna_normal_gloss(path) {
-                None
-            } else if !experimental_textures
-                && let Some(diffuse_path) = material.diffuse_tex.as_ref()
-                && !textures_share_uv_space(diffuse_path, path)
-            {
-                None
-            } else {
-                cached_load_keyed(p4k, path, mip, "@r", png_cache, load_roughness_texture)
+        let normal_transform = normal_transform.flatten();
+        // A layered paint does not show the diffuse map of the material.
+        let normal_path = normal_path.filter(|path| {
+            let shares_uv_space = experimental_textures
+                || used_layered_base
+                || material.diffuse_tex.as_ref().is_none_or(|diffuse| textures_share_uv_space(diffuse, path));
+            if !shares_uv_space {
+                log::debug!("  skipping mismatched normal: diffuse={:?}, normal={path}", material.diffuse_tex);
             }
-        } else {
-            None
-        };
+            include_normals && shares_uv_space
+        });
+        let normal = normal_path
+            .as_ref()
+            .and_then(|path| cached_load_keyed(p4k, path, mip, "@ng", png_cache, load_gltf_normal_texture));
+        let roughness = normal_path
+            .as_ref()
+            .filter(|path| texture_path_is_ddna_normal_gloss(path))
+            .and_then(|path| cached_load_keyed(p4k, path, mip, "@r", png_cache, load_roughness_texture));
 
         let emissive = if relief {
             None
@@ -1059,16 +1045,8 @@ pub(crate) fn load_material_textures(
             .push(diffuse.as_ref().and_then(|_| {
                 simple_texture_transform(material, Some(mtl::TextureSemanticRole::BaseColor))
             }));
-        textures
-            .normal_transform
-            .push(normal.as_ref().and_then(|_| {
-                simple_texture_transform(material, Some(mtl::TextureSemanticRole::NormalGloss))
-            }));
-        textures
-            .roughness_transform
-            .push(roughness.as_ref().and_then(|_| {
-                simple_texture_transform(material, Some(mtl::TextureSemanticRole::NormalGloss))
-            }));
+        textures.normal_transform.push(normal_transform.filter(|_| normal.is_some()));
+        textures.roughness_transform.push(normal_transform.filter(|_| roughness.is_some()));
         textures
             .emissive_transform
             .push(emissive.as_ref().and_then(|_| {
@@ -1107,7 +1085,6 @@ pub(crate) fn load_material_textures(
                 }
             }));
         textures.layered_base.push(used_layered_base);
-        let surface_layer = material.layers.first().filter(|_| used_layered_base);
         textures
             .layer_gloss
             .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, layer, mip, png_cache)));
