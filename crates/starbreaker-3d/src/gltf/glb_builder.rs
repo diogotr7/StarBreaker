@@ -1782,15 +1782,6 @@ impl GlbBuilder {
             material
                 .extensions
                 .as_ref()
-                .and_then(|extensions| extensions.volume.as_ref())
-                .is_some()
-        }) {
-            extensions_used.push("KHR_materials_volume".to_string());
-        }
-        if self.materials_json.iter().any(|material| {
-            material
-                .extensions
-                .as_ref()
                 .and_then(|extensions| extensions.emissive_strength.as_ref())
                 .is_some()
         }) {
@@ -2485,6 +2476,12 @@ fn hash_textures_for_reuse(textures: Option<&MaterialTextures>) -> u64 {
                 hash_optional_f32(&mut hasher, mean);
                 hash_optional_f32(&mut hasher, gloss.as_ref().map(|gloss| gloss.large_map));
             }
+            textures.glass_maps.len().hash(&mut hasher);
+            for maps in &textures.glass_maps {
+                hash_optional_f32(&mut hasher, maps.map(|maps| maps.gloss));
+                hash_optional_f32(&mut hasher, maps.map(|maps| maps.thickness));
+                hash_vec3(&mut hasher, &maps.unwrap_or_default().tint);
+            }
             textures.bundled_fallbacks.len().hash(&mut hasher);
             for fallbacks in &textures.bundled_fallbacks {
                 fallbacks.hash(&mut hasher);
@@ -2875,6 +2872,8 @@ fn build_material(
         }
     };
 
+    let glass_maps = texture_set.and_then(|t| *t.glass_maps.get(sub.material_id as usize)?).unwrap_or_default();
+
     let (base_color_factor, alpha_mode, alpha_cutoff_value, double_sided, mat_name) =
         if let Some(m) = mtl_sub {
             let ac = texture_set
@@ -2913,7 +2912,6 @@ fn build_material(
                 1 => Some(p.primary),
                 2 => Some(p.secondary),
                 3 => Some(p.tertiary),
-                _ if m.is_glass() => Some(p.glass),
                 _ => None,
             });
             let layer_color = m
@@ -2924,6 +2922,7 @@ fn build_material(
             let has_texture = matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_)));
             let color = match layered_base {
                 _ if is_relief_shade => [0.0; 3],
+                _ if m.is_glass() => crate::glass::transmitted_colour(m, palette, glass_maps),
                 _ if has_texture && crate::stencil_decal::ignores_diffuse(m) => [1.0; 3],
                 // The texture holds the layers' own colours.
                 Some(layer) => crate::layer_paint::palette_colour(layer, palette),
@@ -3008,11 +3007,15 @@ fn build_material(
             Some((1.0 - mean * factor).sqrt())
         }
     });
+    let own_roughness = |m: &crate::mtl::SubMaterial| match layer_roughness {
+        _ if m.is_glass() => crate::glass::roughness(m, glass_maps),
+        Some(roughness) => roughness,
+        None => m.roughness(),
+    };
     let (roughness, metallic) = mtl_sub
-        .map(|m| (layer_roughness.unwrap_or_else(|| m.roughness()), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
+        .map(|m| (own_roughness(m), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
     let (roughness, metallic) = if is_relief_shade { (1.0, 0.0) } else { (roughness, metallic) };
-    let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
 
     // The roughness texture of a layered paint has the repeat and the gloss of the game
     // (`layer_gloss`). That of any other material holds the gloss map alone, which can make
@@ -3065,55 +3068,23 @@ fn build_material(
         ];
     }
 
-    let transmission_factor = mtl_sub
-        .and_then(|material| material.public_param_f32(&["Transmission", "GlassTransmission"]))
-        .unwrap_or(if is_glass { 0.96 } else { 0.0 })
-        .clamp(0.0, 1.0);
-    let ior = mtl_sub
-        .and_then(|material| material.public_param_f32(&["IOR", "GlassIOR", "RefractiveIndex"]))
-        .unwrap_or(1.5)
-        .clamp(1.0, 2.5);
-    let thickness_factor = mtl_sub
-        .and_then(|material| {
-            material.public_param_f32(&["Thickness", "GlassThickness", "RefractionDepth"])
-        })
-        .unwrap_or(0.02)
-        .max(0.0);
-    let attenuation_distance = mtl_sub
-        .and_then(|material| {
-            material.public_param_f32(&["AttenuationDistance", "AbsorptionDistance"])
-        })
-        .unwrap_or(0.25)
-        .max(0.001);
-    let attenuation_color = mtl_sub
-        .and_then(|material| {
-            material.public_param_rgb(&["AbsorptionColor", "AttenuationColor", "TintColor"])
-        })
-        .or_else(|| palette.map(|palette| palette.glass))
-        .unwrap_or([1.0, 1.0, 1.0]);
-
     let mut mat_extensions = json::extensions::material::Material::default();
-    if is_glass {
+    if let Some(glass) = mtl_sub.filter(|m| m.is_glass()) {
+        // All light passes that the surface does not reflect (`crate::glass`).
         mat_extensions.transmission = Some(json::extensions::material::Transmission {
-            transmission_factor: json::extensions::material::TransmissionFactor(
-                transmission_factor,
-            ),
+            transmission_factor: json::extensions::material::TransmissionFactor(1.0),
             transmission_texture: None,
             extras: Default::default(),
         });
+        // The view is straight and the coat reflects.
         mat_extensions.ior = Some(json::extensions::material::Ior {
-            ior: json::extensions::material::IndexOfRefraction(ior),
+            ior: json::extensions::material::IndexOfRefraction(1.0),
             extras: Default::default(),
         });
-        mat_extensions.volume = Some(json::extensions::material::Volume {
-            thickness_factor: json::extensions::material::ThicknessFactor(thickness_factor),
-            thickness_texture: None,
-            attenuation_distance: json::extensions::material::AttenuationDistance(
-                attenuation_distance,
-            ),
-            attenuation_color: json::extensions::material::AttenuationColor(attenuation_color),
-            extras: Default::default(),
-        });
+        mat_extensions.others.insert(
+            CLEAR_COAT_EXTENSION.to_string(),
+            serde_json::json!({ "clearcoatFactor": crate::glass::coat(glass), "clearcoatRoughnessFactor": roughness }),
+        );
     }
     mat_extensions.emissive_strength = emissive_strength_ext;
     if layered_base.is_some_and(crate::layer_paint::has_clear_coat) {
@@ -3126,7 +3097,6 @@ fn build_material(
     }
     let mat_extensions = if mat_extensions.transmission.is_some()
         || mat_extensions.ior.is_some()
-        || mat_extensions.volume.is_some()
         || mat_extensions.emissive_strength.is_some()
         || !mat_extensions.others.is_empty()
     {

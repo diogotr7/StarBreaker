@@ -11,6 +11,7 @@ pub(crate) mod landing_states;
 pub mod error;
 mod export_stamp;
 pub use export_stamp::{StampedExport, archive_directory_build_id, request_of as export_request_of_stamp};
+pub(crate) mod glass;
 pub(crate) mod gltf;
 pub(crate) mod included_objects;
 mod included_projector;
