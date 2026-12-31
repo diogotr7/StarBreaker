@@ -14,10 +14,12 @@ another lens and at two frames of an animation. The rule is written here a secon
 import json
 import sys
 import time
+from array import array
+from itertools import chain
 
 import bpy
 import numpy as np
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Quaternion
 
 #: The order of `ObjectKind::ALL`.
 KINDS = ["Rocks", "Trees", "Plants", "Other Objects"]
@@ -43,14 +45,18 @@ class ReadInstances(bpy.types.RenderEngine):
 
 
 def instances(depsgraph):
-    """For each points object: the matrix, the name of the shown object and the size of its mesh, in the order of the points."""
-    found = {}
+    """For each points object the matrices and the meshes that it shows, in the order of the points; and what each mesh is."""
+    found, meshes = {}, {}
     for instance in depsgraph.object_instances:
         if instance.is_instance:
             shown = instance.object
-            found.setdefault(instance.parent.original.name, []).append(
-                (np.array(instance.matrix_world), shown.original.name, len(shown.data.vertices), [tuple(corner) for corner in shown.bound_box]))
-    return found
+            mesh = shown.original.name, shown.data.as_pointer()
+            matrices, shown_meshes = found.setdefault(instance.parent.original.name, (array("f"), []))
+            matrices.extend(chain.from_iterable(instance.matrix_world))
+            shown_meshes.append(mesh)
+            if mesh not in meshes:
+                meshes[mesh] = len(shown.data.vertices), [tuple(corner) for corner in shown.bound_box]
+    return found, meshes
 
 
 def bounds(corners):
@@ -87,37 +93,49 @@ def wanted_models(expected, levels, camera, body_turn, zoom):
     return shown, margin
 
 
-def check(label, found, expected, models, in_view, shown):
+def check(label, read, expected, models, in_view, shown):
+    found, meshes = read
+    found = dict(found)
+    parts = [part for model in models for part in model]
+    counts = np.array([len(model) for model in models])
+    first = np.cumsum(counts) - counts
+    # A model can have a part twice, so a part has the number of its name.
+    number_of = {part: number for number, part in enumerate(dict.fromkeys(parts))}
+    numbers = np.array([number_of[part] for part in parts])
+    sources = [bpy.data.objects[part] for part in number_of]
+    mesh_keys = list(meshes)
+    mesh_number = {mesh: number for number, mesh in enumerate(mesh_keys)}
+    from_part = np.array([source.matrix_world.inverted() for source in sources])
     for kind, plural in enumerate(KINDS):
-        rows = expected[expected[:, 0] == kind]
-        got = iter(found.pop(f"{name} {plural}", []))
-        off = np.zeros(3)
-        for row, number in zip(rows, shown[expected[:, 0] == kind]):
-            model = models[number]
-            wanted = Matrix.LocRotScale(Vector(row[2:5] / METRES), Quaternion(row[5:9]), Vector([row[9] / METRES] * 3))
-            for part in model:
-                source = bpy.data.objects[part]
-                item = next(got, None)
-                if item is None:
-                    problems.append(f"{label} {plural}: too few instances")
-                    return
-                matrix, shown, vertices, corners = item
-                matrix = Matrix(matrix)
-                # A box has the 8 corners of the model.
-                same(f"{label} {plural} vertices of {part}", vertices, 8 if in_view else len(source.data.vertices))
-                if not in_view:
-                    same(f"{label} {plural} model", shown, part)
-                if max(abs(got - want).max() for got, want in zip(bounds(corners), bounds(source.bound_box))) > 1e-4:
-                    problems.append(f"{label} {plural}: the bounds are not those of {part}")
-                matrix = matrix @ source.matrix_world.inverted()
-                got_place, got_turn, got_size = matrix.decompose()
-                place, turn, size = wanted.decompose()
-                off = np.maximum(off, [
-                    (got_place - place).length * METRES, got_turn.rotation_difference(turn).angle % (2 * np.pi), abs(got_size.x / size.x - 1)])
-        same(f"{label} {plural} instances left", len(list(got)), 0)
-        print(f"{label} {plural}: {len(rows)} objects, at most {off[0]:.4f} m, {np.degrees(off[1]):.5f} degrees and {off[2]:.2e} of the size off")
+        own = expected[:, 0] == kind
+        rows, model = expected[own], shown[own]
+        matrices, shown_meshes = found.pop(f"{name} {plural}", (array("f"), []))
+        # One item for each part of each object.
+        item_row = np.repeat(np.arange(len(rows)), counts[model])
+        starts = np.cumsum(counts[model]) - counts[model]
+        wanted_part = numbers[first[model][item_row] + np.arange(len(item_row)) - starts[item_row]]
+        same(f"{label} {plural} instances", len(shown_meshes), len(item_row))
+        if len(shown_meshes) != len(item_row) or not shown_meshes:
+            continue
+        got_mesh = np.array([mesh_number[mesh] for mesh in shown_meshes])
+        for mesh, part in (divmod(pair, len(sources)) for pair in np.unique(got_mesh * len(sources) + wanted_part)):
+            (got_name, _), source = mesh_keys[mesh], sources[part]
+            vertices, corners = meshes[mesh_keys[mesh]]
+            if not in_view:
+                same(f"{label} {plural} model", got_name, source.name)
+            # A box has the 8 corners of the model.
+            same(f"{label} {plural} vertices of {source.name}", vertices, 8 if in_view else len(source.data.vertices))
+            if max(abs(got - want).max() for got, want in zip(bounds(corners), bounds(source.bound_box))) > 1e-4:
+                problems.append(f"{label} {plural}: the bounds are not those of {source.name}")
+        got = np.frombuffer(matrices, dtype=np.float32).reshape(-1, 4, 4) @ from_part[wanted_part]
+        rows = rows[item_row]
+        got_size = np.linalg.norm(got[:, :3, :3], axis=1)
+        turn_off = np.linalg.norm(got[:, :3, :3] / got_size[:, None] - quaternion_matrices(rows[:, 5:9]), axis=(1, 2))
+        off = [np.linalg.norm(got[:, :3, 3] * METRES - rows[:, 2:5], axis=1).max(),
+               2 * np.arcsin(min(turn_off.max() / np.sqrt(8), 1.0)), abs(got_size * METRES / rows[:, 9, None] - 1).max()]
+        print(f"{label} {plural}: {own.sum()} objects, at most {off[0]:.4f} m, {np.degrees(off[1]):.5f} degrees and {off[2]:.2e} of the size off")
         # One step of a 32-bit float at 295 km is 0.03 m, and the angle of a 32-bit rotation is 0.05 degrees off at most.
-        if off[0] > 0.06 or off[1] > np.radians(0.06) or off[2] > 1e-4:
+        if not (off[0] <= 0.06 and off[1] <= np.radians(0.06) and off[2] <= 1e-4):
             problems.append(f"{label} {plural}: too far off")
     same(f"{label} other instances", sorted(found), [])
 
@@ -156,7 +174,16 @@ body_turn = points[0].matrix_world.to_quaternion()
 camera = scene.camera
 camera.rotation_mode = "QUATERNION"
 switch = next(item.identifier for item in group.interface.items_tree if item.name == "Simpler Models Far Away")
-same("switch", [thing.modifiers[0][switch] for thing in points], [True] * len(points))
+
+
+def switch_of(thing):
+    """Where the input of the modifier is: from Blender 5.2 on it is a property, before it a custom property."""
+    modifier = thing.modifiers[0]
+    inputs = getattr(getattr(modifier, "properties", None), "inputs", None)
+    return (modifier, f'["{switch}"]') if inputs is None else (getattr(inputs, switch), "value")
+
+
+same("switch", [owner.path_resolve(path) for owner, path in map(switch_of, points)], [True] * len(points))
 
 
 def render(label, wanted):
@@ -166,7 +193,11 @@ def render(label, wanted):
 
 def set_switch(is_on):
     for thing in points:
-        thing.modifiers[0][switch] = is_on
+        owner, path = switch_of(thing)
+        if path == "value":
+            owner.value = is_on
+        else:
+            owner[switch] = is_on
         thing.update_tag()
     bpy.context.view_layer.update()
 
@@ -179,7 +210,7 @@ def rule(label):
     shown, margin = wanted_models(expected, levels, at, body_turn, 2 * camera.data.lens / camera.data.sensor_width * side)
     # The place of the camera has 32 bits, so an object right at a change can be on either side of it.
     close = margin < 1e-3
-    print(f"{label}: {np.bincount(np.where(shown == full, 0, 1), minlength=2)[1]} of {len(shown)} objects have a simpler model, {close.sum()} are at a change")
+    print(f"{time.time() - start:.0f} s, {label}: {np.bincount(np.where(shown == full, 0, 1), minlength=2)[1]} of {len(shown)} objects have a simpler model, {close.sum()} are at a change")
     return shown, close
 
 
@@ -187,17 +218,16 @@ def check_rule(label):
     shown, close = rule(label)
     bpy.ops.render.render()
     # Which model an object at a change has: that of the render, if it is one of the model's own.
-    if close.any():
-        for kind, plural in enumerate(KINDS):
-            rows = np.flatnonzero(expected[:, 0] == kind)
-            got = [item[1] for item in ReadInstances.read[f"{name} {plural}"]]
-            at = 0
-            for row in rows:
-                if close[row]:
-                    level = levels[full[row]]
-                    own = [full[row], *range(level["first"], level["first"] + len(level["from"]))]
-                    shown[row] = next((number for number in own if got[at] == models[number][0]), shown[row])
-                at += len(models[shown[row]])
+    counts = np.array([len(model) for model in models])
+    for kind, plural in enumerate(KINDS):
+        rows = np.flatnonzero(expected[:, 0] == kind)
+        got = ReadInstances.read[0].get(f"{name} {plural}", (None, []))[1]
+        starts, moved = np.cumsum(counts[shown[rows]]) - counts[shown[rows]], 0
+        for at, row in ((starts[index], rows[index]) for index in np.flatnonzero(close[rows])):
+            level, before = levels[full[row]], counts[shown[row]]
+            own = [full[row], *range(level["first"], level["first"] + len(level["from"]))]
+            shown[row] = next((number for number in own if got[at + moved][0] == models[number][0]), shown[row])
+            moved += counts[shown[row]] - before
     check(label, ReadInstances.read, expected, models, False, shown)
     return shown
 
@@ -214,8 +244,18 @@ for label, place in places.items():
     camera.location = place
     seen[label] = check_rule(label)
 same("the camera changes the models", len({tuple(shown) for shown in seen.values()}), 3)
-same("levels that no camera shows", sorted({number for level in levels for number in range(level["first"], level["first"] + len(level["from"]))}
-                                          - {int(number) for shown in seen.values() for number in shown}), [])
+
+
+def unseen_levels():
+    every = {number for level in levels for number in range(level["first"], level["first"] + len(level["from"]))}
+    return sorted(every - {int(number) for shown in seen.values() for number in np.unique(shown)})
+
+
+for step in range(1, 8):
+    if unseen_levels():
+        camera.location = middle + up * 0.02 * 2 ** step
+        seen[step] = check_rule(f"{20 * 2 ** step} m up")
+same("levels that no camera shows", unseen_levels(), [])
 camera.location = places["far"]
 camera.data.lens *= 4
 same("the lens changes the models", (check_rule("far, long lens") == seen["far"]).all(), False)

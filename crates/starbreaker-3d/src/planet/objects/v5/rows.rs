@@ -476,7 +476,7 @@ mod tests {
                 r#"{{"geomPath": "a.cgf", "matPath": "", "bGroundCover": false, "bGravityAligned": true, "fSlopeAlignmentAmount": 0,
                 "vRandomRotationMin": [0, 0, 0], "vRandomRotationMax": [0, 0, 0], "vRandomRotationQuantization": [0, 0, 0], "vRandomScale": [1, 1],
                 "fRandomZOffsetMin": 0, "fRandomZOffsetMax": 0, "size": [4, 1.5], "vSlopeRangeDeg": [0, 90], "fAggregateSize": 0, "fAggregateSizeMax": 1,
-                "fMaxSoilDepth": 1, "fBedrockPointOfMaxInfluence": 1, "fBedrockScaleRatio": 0, "bAlignToProjectionDirection": false{flags}}}"#
+                "fMaxSoilDepth": 1, "fBedrockPointOfMaxInfluence": 1, "fBedrockScaleRatio": 0, "bAlignToProjectionDirection": false, "LODRatio": 100{flags}}}"#
             );
             serde_json::from_str::<RockSource>(&json).unwrap().sink()
         };

@@ -28,7 +28,7 @@ fn brush(change: impl Fn(&mut Value)) -> Brush {
 pub(super) fn cover(change: impl Fn(&mut Value)) -> Cover {
     let mut source = json!({
         "sPath": "objects/x/flora/grass.cgf", "sMaterialOverride": "", "nInstances": 1, "fMinScale": 1.0, "fMaxScale": 1.0,
-        "fPlaneMaxDistError": 1.0, "fZOffset": 0.0, "fXYOffset": 0.0, "bAlignToSurface": false,
+        "fPlaneMaxDistError": 1.0, "fZOffset": 0.0, "fXYOffset": 0.0, "bAlignToSurface": false, "nLodRatio": 15,
     });
     change(&mut source);
     Cover { model: 0, kind: ObjectKind::Plant, source: serde_json::from_value(source).unwrap() }
