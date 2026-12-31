@@ -142,9 +142,9 @@ fn a_model_that_is_left_out_does_not_move_the_others() {
 #[test]
 fn each_model_of_a_group_has_a_number_of_its_own() {
     let mut three = Group { brushes: vec![brush(|_| {}), brush(|_| {}), brush(|source| source["nNumInstances"] = json!(2))], ..group(100.0) };
-    let numbers = |stand: Stand, group: &Group| spawned(stand, group, 0.0).iter().map(|object| object.number).collect::<Vec<_>>();
+    let numbers = |stand: Stand, group: &Group| spawned(stand, group, 0.0).iter().map(|object| object.number().unwrap()).collect::<Vec<_>>();
     assert_eq!(numbers(STAND, &three), [11, 12, 13, 14]);
-    assert!(spawned(STAND, &three, 0.0).iter().all(|object| object.season == Season::SINGLE));
+    assert!(spawned(STAND, &three, 0.0).iter().all(|object| object.season() == Some(Season::SINGLE)));
     assert_eq!(numbers(Stand { seed: 0x5fe, ..STAND }, &three), [255, 1, 1, 2]);
     three.brushes[1].mask = [101, 255];
     assert_eq!(numbers(STAND, &three), [11, 13, 14]);
@@ -219,7 +219,7 @@ fn a_model_has_an_entry_for_each_cover() {
     let stand = |place_climate| Stand { place_climate, ..STAND };
     let points = vec![stand([0, 0]), stand([65535, 0]), stand([100, 0]), stand([65535, 65535])];
     let placed = rules.collect(&ground, points, |stand, add| rules.spawn(stand, &group(100.0), |_| 0.0, |object| add(object)));
-    assert_eq!(placed.objects.iter().map(|object| (object.model, object.climate[0])).collect::<Vec<_>>(), [(0, 0), (1, 65535), (0, 100), (2, 65535)]);
+    assert_eq!(placed.objects.iter().map(|object| (object.model, object.climate().unwrap()[0])).collect::<Vec<_>>(), [(0, 0), (1, 65535), (0, 100), (2, 65535)]);
     assert_eq!(placed.models.iter().map(|model| (&*model.geometry, model.cover.as_deref())).collect::<Vec<_>>(), [("stone", Some("sand.mtl")), ("stone", Some("snow.mtl")), ("stone", None)]);
     assert_eq!(placed.soils.len(), 4);
     assert_eq!(placed.soils[&[100, 0]], rules.surfaces.look(&ground, [100, 0]).0);

@@ -158,7 +158,7 @@ fn check(planet: &Planet) -> Result<(), Error> {
 pub(super) fn check_v4(planet: &Planet) -> Result<(), Error> {
     match planet.tech {
         PlanetTech::V4 => Ok(()),
-        PlanetTech::V5 => Err(planet_error(&planet.container, "its ground is of planet tech v5, and the objects on it are not supported yet")),
+        PlanetTech::V5 => Err(planet_error(&planet.container, "its ground and its objects are of planet tech v5, which has other rules")),
     }
 }
 

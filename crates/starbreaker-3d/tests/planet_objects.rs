@@ -99,9 +99,9 @@ fn a_rock_has_the_climate_and_the_cover_of_the_game() {
                 .min_by(|(_, a), (_, b)| a.position.distance(position(row)).total_cmp(&b.position.distance(position(row))));
             let (placed, object) = found.unwrap_or_else(|| panic!("no {row:?}"));
             assert!(object.position.distance(position(row)) < 0.3, "{row:?}: {}", object.position);
-            assert_eq!(object.climate.map(f64::from), [number(row[5]), number(row[6])], "{row:?}");
+            assert_eq!(object.climate().unwrap().map(f64::from), [number(row[5]), number(row[6])], "{row:?}");
 
-            let look = placed.soils[&object.climate];
+            let look = placed.soils[&object.climate().unwrap()];
             let cover = look.cover.unwrap();
             let model = &placed.models[object.model as usize];
             let material = model.cover.as_deref().unwrap();
@@ -143,7 +143,7 @@ fn compare(
         assert!(found.position.distance(object.position) < 0.04, "{} at {}: {}", object.geometry, object.position, found.position);
         let turn = found.rotation.angle_between(object.rotation).to_degrees();
         assert!(turn < 0.3 && (found.size - object.size).abs() < 1e-3, "{} at {}: {turn} degrees, size {} and {}", object.geometry, object.position, found.size, object.size);
-        assert_eq!(found.number, object.number, "{} at {}", object.geometry, object.position);
+        assert_eq!(found.number(), Some(object.number), "{} at {}", object.geometry, object.position);
     }
 
     let counts = count(&rules, &ground, &area);

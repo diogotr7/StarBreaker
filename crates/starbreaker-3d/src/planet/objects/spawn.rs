@@ -7,7 +7,7 @@ use super::ObjectRules;
 use super::areas::{AreaKind, KeepOut};
 use super::chance::{own_number, table};
 use super::presets::{Brush, BrushSource, Group};
-use crate::planet::{PlacedObject, Season};
+use crate::planet::{ObjectValues, PlacedObject, Season};
 
 /// How far around the place of a model an area must be, in metres.
 const ROOM: f64 = 2.0;
@@ -55,9 +55,7 @@ impl ObjectRules {
                 position,
                 rotation: DQuat::from_mat3(&turn).normalize().as_quat(),
                 size: size(source, stand.climate, numbers.at(0)),
-                climate: stand.place_climate,
-                number: own_number(numbers.seed),
-                season: Season::SINGLE,
+                values: ObjectValues::V4 { climate: stand.place_climate, number: own_number(numbers.seed), season: Season::SINGLE },
             });
         }
     }

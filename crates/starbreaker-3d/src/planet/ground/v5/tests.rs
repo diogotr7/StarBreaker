@@ -148,7 +148,7 @@ fn an_area_of_nyx1_has_heights_colours_and_a_cost() {
 }
 
 #[test]
-fn a_v5_body_has_no_older_ground_and_no_objects() {
+fn the_older_rules_refuse_a_v5_body() {
     let Some((p4k, planet)) = body() else { return };
     assert_eq!(planet.ground_block(), None);
     let errors = [Ground::load(&p4k, &planet).err(), ObjectRules::load(&p4k, &planet).err()].map(|error| error.unwrap().to_string());
