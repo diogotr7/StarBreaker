@@ -106,7 +106,7 @@ fn export(
     let ground_radius = units(planet.air_radius()).into();
     let inside = light_inside.as_deref().map(|light| air.inside(light, ground_radius, sunlight));
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
-        let object_air = ObjectAir { image, air: air.inside("", ground_radius, sunlight) };
+        let object_air = ObjectAir { image, air: air.inside("", ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT };
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
     let sun_color = air.sun_color.to_array();

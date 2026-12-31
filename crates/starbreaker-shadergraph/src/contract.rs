@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 16;
+pub const CONTRACT_VERSION: u32 = 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -312,6 +312,10 @@ pub struct SurfaceOutputs {
     /// albedo: the transmittance that the G-buffer stores for lighting model 11. Since version 16.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translucency: Option<Ref>,
+    /// The share of the grass lighting: the value that the G-buffer stores for lighting model 6
+    /// (0 is none). Since version 17.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grass: Option<Ref>,
     /// The clear coat amount of lighting type `clear_coat`: the value that
     /// the G-buffer stores for it (0 is none). Since version 7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -338,7 +342,7 @@ pub struct SurfaceOutputs {
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 20] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 21] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -354,6 +358,7 @@ impl SurfaceOutputs {
             ("refraction", Vector, self.refraction.as_ref()),
             ("transmittance", Float, self.transmittance.as_ref()),
             ("translucency", Vector, self.translucency.as_ref()),
+            ("grass", Float, self.grass.as_ref()),
             ("coat", Float, self.coat.as_ref()),
             ("hair_tangent", Vector, self.hair_tangent.as_ref()),
             ("hair_exponent", Float, self.hair_exponent.as_ref()),

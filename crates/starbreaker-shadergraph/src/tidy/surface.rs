@@ -34,6 +34,7 @@
 //! | cloth amount, lighting model 4 | `DecodeGBufferLightingModelProperties` | `bufferB.w` ([`CLOTH_MODEL`]) |
 //! | clear coat amount, lighting model 5 | `DecodeGBufferLightingModelProperties` | `bufferB.w` ([`CLEAR_COAT_MODEL`]) |
 //! | reflectance, lighting model 6 | `DecodeGBufferLightingModelProperties` | from the albedo, by the share in `bufferB.w` ([`GRASS_MODEL`]) |
+//! | share of the grass lighting, lighting model 6 | `DecodeGBufferLightingModelProperties` | `bufferB.w` ([`GRASS_MODEL`]) |
 //! | transmittance colour, lighting model 11 | `DecodeGBufferLightingModelProperties` | `DecodeColorYCC` of `bufferB.w`, `bufferC.z`, `bufferC.w` ([`TRANSMITTANCE_MODEL`]) |
 //!
 //! The reflectance decode depends on the lighting model
@@ -280,6 +281,7 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         transmission: None,
         transmittance: only_for(g, t, &SKIN_MODELS, t.specular[2]),
         translucency: colour_only_for(g, t, &[TRANSMITTANCE_MODEL], |g| colour(g, t.stored_transmittance())),
+        grass: only_for(g, t, &[GRASS_MODEL], t.albedo[3]),
         coat: only_for(g, t, &[CLEAR_COAT_MODEL], t.albedo[3]),
         ..Surface::default()
     })
@@ -366,6 +368,9 @@ pub const CLEAR_COAT_MODEL: u32 = 5;
 /// no light goes through the blade. It takes the reflectance from the albedo
 /// (`DecodeGBufferLightingModelProperties`), so a blade shines in its own colour, and the grey
 /// that the shader stored is not used where the share is 1.
+///
+/// The output `grass` is the share. The pass lights the blade by its normal alone, which points up
+/// along the blade, and never asks which side of the flat face the light is on.
 pub const GRASS_MODEL: u32 = 6;
 
 /// How far `GetApproxVegSpec` in `common` takes the colour of a plant towards its largest channel.
@@ -562,6 +567,7 @@ pub fn standard(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), crate::E
     s.emission = s.emission.filter(|e| e.iter().any(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0)));
     s.transmittance = s.transmittance.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
     s.coat = s.coat.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
+    s.grass = s.grass.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
     // A luma of 0 is black: no light goes through.
     let luma = only_for(g, t, &[TRANSMITTANCE_MODEL], t.albedo[3]);
     if luma.is_some_and(|y| g.const_bits(y).map(f32::from_bits) == Some(0.0)) {
@@ -635,6 +641,8 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     // A decal keeps the transmittance of the surface below.
     surface.transmittance = None;
     surface.translucency = None;
+    // The fourth channel of target 1 is the colour opacity, not a share of grass.
+    surface.grass = None;
     // The fourth channel of target 1 is the colour opacity, not a coat amount.
     surface.coat = None;
     Ok((surface, forms))
