@@ -25,11 +25,11 @@ thread_local! {
     pub(crate) static BUNDLED_TEXTURE_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 use self::textures::*;
-pub(crate) use self::textures::cached_load;
+pub(crate) use self::textures::{cached_load, decode_png, encode_png, is_srgb_png, srgb_byte};
 pub(crate) use self::textures::{
     PngCache, RoughnessCache, encode_png_rgba, is_normal_map, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding, has_png_color_encoding,
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
-    png_cache_key, take_cached_load_keyed,
+    pack_perceptual_roughness_as_metallic_roughness_png, png_cache_key, take_cached_load_keyed,
 };
 mod container_frame;
 mod interiors;
@@ -527,7 +527,8 @@ pub fn socpaks_to_glb(
             false,
         ) {
             Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
-                let mesh = flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path);
+                let mut mesh = flatten_interior_nodes(mesh, nmc.as_ref(), &entry.cgf_path);
+                blend_assembly::glb_decal_lift::lift_interior(&mut mesh, &mtl);
                 Some((mesh, mtl, nmc))
             }
             Err(e) => {

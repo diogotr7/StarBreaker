@@ -5795,6 +5795,7 @@ mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;
 mod free_memory;
+pub(crate) mod glb_decal_lift;
 mod mesh_cuts;
 mod decal_host_cut_path;
 mod decal_host_light;
