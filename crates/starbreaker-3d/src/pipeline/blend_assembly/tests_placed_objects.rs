@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use glam::{DQuat, DVec3, EulerRot, Quat};
 use starbreaker_blend::dna::layout;
 use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, Block, BlendFile};
-use starbreaker_nodes::StarSurface;
+use starbreaker_nodes::{AirInside, AirPart, StarSurface};
 
+use super::package_files::PackageFiles;
 use super::placed_objects::PlacedScene;
+use super::tests_scene_materials::{instance, package_files, record, slot, write_scene_of, GRAPH};
 use super::*;
-use crate::pipeline::{export_models, ExportKind, ModelLibrary};
+use crate::pipeline::{export_models, ExportKind, ModelLibrary, ObjectAir};
 use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, PlacedObject, PlacedObjects, SoilLook, find_planet};
 
 /// A small star: the scene that needs no image but the sky.
@@ -94,6 +96,33 @@ fn a_list_that_does_not_fit_the_models_is_an_error() {
     };
     assert!(refused(&["oak.cgf"], 1).contains("model 1 of 1"));
     assert!(refused(&["oak.cgf", "fern.cgf"], 0).contains("1 models"));
+}
+
+/// The materials of the models have the haze of their planet, and nothing else of the file changes.
+#[test]
+fn the_models_of_a_planet_are_behind_its_air() {
+    let files = package_files(GRAPH, vec![record("bark", 1), record("leaf", 2)]);
+    let write = |air: Option<&ObjectAir>| write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot("bark", 1), slot("leaf", 2)])]);
+    let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air })));
+    assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air })), "the file is the same each time");
+
+    let [plain, hazy] = [&plain, &hazy].map(|bytes| BlendFile::parse(bytes).unwrap());
+    let names = |file: &BlendFile, code: &[u8; 2]| file.ids(code).map(|block| block.id_name().to_owned()).collect::<Vec<_>>();
+    let images = |file: &BlendFile| file.ids(b"IM").filter(|image| cstr(image.data, layout("Image").offset("name"), 1024) == "//../../Data/x/inside.exr").count();
+    assert_eq!([images(&plain), images(&hazy)], [0, 1]);
+    let mut groups = names(&hazy, b"NT");
+    groups.retain(|name| !names(&plain, b"NT").contains(name));
+    groups.sort();
+    assert_eq!(groups, ["SB Air In Front", "SB Air In Front Of Object", "SB Air Step"]);
+    assert_eq!([names(&plain, b"MA"), names(&plain, b"OB")], [names(&hazy, b"MA"), names(&hazy, b"OB")]);
+    // Cycles does not take a leaf with haze for a lamp.
+    let sampling = |file: &BlendFile| {
+        let name = layout("IDProperty").offset("name");
+        file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_IDPROPERTY && block.data[name..].starts_with(b"emission_sampling\0")).count()
+    };
+    assert_eq!(sampling(&hazy), 2);
 }
 
 /// Each point has the values that the materials read, by name. Two models with the same objects link them one time.

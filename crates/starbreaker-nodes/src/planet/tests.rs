@@ -57,6 +57,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) near_color: [f64; 4],
     pub(crate) close_colors: [[f64; 3]; 2],
     pub(crate) height: f64,
+    /// The attributes of the instance, by name.
+    pub(crate) instance: &'a [(&'a str, [f64; 3])],
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
     /// The way from the camera, and if the ray comes from there.
@@ -73,7 +75,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
             tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
-            view_distance: f64::NAN, is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
+            view_distance: f64::NAN, instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), known: RefCell::default(),
         }
     }
 
@@ -135,6 +137,14 @@ impl<'a> Reader<'a> {
                     layer => panic!("{layer:?}"),
                 }
             }
+            "ShaderNodeAttribute" if has_setting(data, "attribute_type", "INSTANCER") => {
+                let there = self.instance.iter().find(|(name, _)| Some(*name) == text_setting(data, "attribute_name"));
+                match &*data.outputs().nth(output).unwrap().name {
+                    "Vector" => there.map_or([0.0; 3], |(_, value)| *value),
+                    "Alpha" => [f64::from(there.is_some()); 3],
+                    name => panic!("{name}"),
+                }
+            }
             "ShaderNodeAttribute" => {
                 assert_eq!((text_setting(data, "attribute_name"), &*data.outputs().nth(output).unwrap().name), (Some(GROUND_HEIGHT), "Factor"));
                 [self.height; 3]
@@ -142,6 +152,7 @@ impl<'a> Reader<'a> {
             "ShaderNodeNewGeometry" => {
                 match &*data.outputs().nth(output).unwrap().name {
                     "Incoming" => self.incoming,
+                    "Position" => self.point,
                     "Backfacing" => [f64::from(self.is_back); 3],
                     name => panic!("{name}"),
                 }

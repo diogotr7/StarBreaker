@@ -11,6 +11,8 @@ use starbreaker_blend::node_tree::SocketRef;
 use crate::builder::Builder;
 use crate::group_copy::{named_input, Fed};
 
+/// The node of the light through a sheet.
+pub(crate) const THROUGH_SHEET: &str = "ShaderNodeBsdfTranslucent";
 /// The weights of the luma in the deferred pass (`TiledDeferredShadingCS`).
 const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
@@ -31,7 +33,7 @@ impl Builder<'_> {
         let share = self.number("MULTIPLY", &[rest.into(), drawn.into()], "");
         let light = self.scaled((colour, 0).into(), share.into(), "Light Through The Sheet");
 
-        let through = self.labelled("ShaderNodeBsdfTranslucent", "Light Through The Sheet");
+        let through = self.labelled(THROUGH_SHEET, "Light Through The Sheet");
         let input = self.input(through, "Color");
         self.link(light, input);
         // With no link the node has the normal of the mesh.

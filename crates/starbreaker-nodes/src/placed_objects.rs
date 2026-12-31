@@ -6,6 +6,9 @@
 //! child of one collection. `Collection Info` sorts the children by name, with a number in the name as a number, so the
 //! caller starts the names with the number of the model.
 //!
+//! On a planet with air, each instance also gets where the centre of the planet and the sun are. The haze in its material needs
+//! them (`object_air.rs`). They come from an object of the scene, so the haze follows when the sun turns.
+//!
 //! The viewport shows a box for each object, the render shows the model: a view of a million trees is slow (WOR-4696).
 
 use starbreaker_blend::node_tree::{NodeGroup, SocketValue, TreeKind};
@@ -15,6 +18,7 @@ use crate::builder::{Builder, Setting};
 use crate::emit::object_value_attribute;
 use crate::mesh_data::{write_attributes, Attribute};
 use crate::mesh_object::new_mesh;
+use crate::object_air::{AIR_CENTER, TO_SUN};
 
 /// The name of the modifier and of its node group.
 pub const PLACED_OBJECTS_MODIFIER: &str = "StarBreaker Placed Objects";
@@ -77,13 +81,14 @@ pub fn write_points(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str
     write_attributes(ptrs, out, attributes_ptr, &attributes, Vec::new());
 }
 
-/// The group that puts a child of the collection at the address `models` on each point.
-pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64) -> NodeGroup {
+/// The group that puts a child of the collection at the address `models` on each point. `air_shell` is the address of the shell
+/// around the air of the planet: its origin is the centre, and its +Z points to the sun. `None`: the objects have no haze.
+pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64, air_shell: Option<u64>) -> NodeGroup {
     let geometry = [("Geometry", SocketValue::Geometry)];
     let mut group = NodeGroup::new(ptrs, PLACED_OBJECTS_MODIFIER, &geometry, &geometry);
     group.kind = TreeKind::Geometry;
     let input = group.input_node(ptrs, [600.0, 200.0]);
-    let output = group.output_node(ptrs, [1000.0, 0.0]);
+    let output = group.output_node(ptrs, [1400.0, 0.0]);
     let mut builder = Builder { ptrs, tree: &mut group.tree };
     let set = |builder: &mut Builder, node: usize, name: &str, value: SocketValue| {
         let socket = builder.input(node, name);
@@ -132,13 +137,38 @@ pub fn placed_objects_group(ptrs: &mut PtrAlloc, models: u64) -> NodeGroup {
         node.retype_output(number.1, value);
         builder.link(number, builder.input(instances, socket));
     }
-    builder.link((instances, 0), (output, 0));
+    let mut placed = (instances, 0);
+    if let Some(shell) = air_shell {
+        let object = builder.add("GeometryNodeObjectInfo");
+        builder.tree.node_mut(object).location = [800.0, -300.0];
+        set(&mut builder, object, "Object", SocketValue::Object(shell));
+        let turned = builder.labelled("FunctionNodeRotateVector", "To Sun");
+        builder.tree.node_mut(turned).location = [1000.0, -400.0];
+        set(&mut builder, turned, "Vector", SocketValue::Vector([0.0, 0.0, 1.0]));
+        builder.link(builder.output(object, "Rotation"), builder.input(turned, "Rotation"));
+        let values = [(AIR_CENTER, builder.output(object, "Location")), (TO_SUN, builder.output(turned, "Vector"))];
+        for (column, (name, value)) in (1u8..).zip(values) {
+            let store = builder.labelled("GeometryNodeStoreNamedAttribute", name);
+            builder.set(store, "data_type", Setting::Text("FLOAT_VECTOR"));
+            builder.set(store, "domain", Setting::Text("INSTANCE"));
+            set(&mut builder, store, "Name", SocketValue::Text(name));
+            let input = builder.input(store, "Value");
+            let node = builder.tree.node_mut(store);
+            node.location = [800.0 + 200.0 * f32::from(column), 0.0];
+            node.retype_input(input.1, SocketValue::Vector([0.0; 3]));
+            builder.link(value, input);
+            builder.link(placed, builder.input(store, "Geometry"));
+            placed = (store, 0);
+        }
+    }
+    builder.link(placed, (output, 0));
     group
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::has_setting;
     use crate::mesh_object::{SceneObject, Shows};
     use starbreaker_blend::dna::layout;
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
@@ -183,7 +213,7 @@ mod tests {
     #[test]
     fn the_modifier_puts_the_picked_model_on_each_point_and_a_box_in_the_view() {
         let mut ptrs = PtrAlloc::new(0x1000);
-        let group = placed_objects_group(&mut ptrs, 0x77);
+        let group = placed_objects_group(&mut ptrs, 0x77, None);
         let tree = &group.tree;
         let node = |idname: &str| tree.nodes().iter().position(|node| node.idname() == idname).unwrap();
         let (instances, shown) = (node("GeometryNodeInstanceOnPoints"), node("GeometryNodeSwitch"));
@@ -199,6 +229,7 @@ mod tests {
             assert_eq!(value(source(instances, socket), "Name"), SocketValue::Text(name));
         }
         assert!(tree.nodes().iter().all(|node| !node.idname().contains("Random") && !node.idname().contains("Distribute")));
+        assert!(tree.nodes().iter().all(|node| node.idname() != "GeometryNodeStoreNamedAttribute"), "no air");
 
         let modifier = NodesModifier::new(&mut ptrs, group.ptr());
         let object = SceneObject {
@@ -213,5 +244,28 @@ mod tests {
         assert_eq!(ptr_at(object.data, layout("Object").offset("data")), 0x99);
         let [stored] = file.list(object.data, layout("Object").offset("modifiers"))[..] else { panic!("one modifier") };
         assert_eq!(ptr_at(stored.data, layout("NodesModifierData").offset("node_group")), file.ids(b"NT").next().unwrap().old_ptr);
+    }
+
+    /// The two are attributes of the instances, after the points have become instances: a point would need them a second time.
+    #[test]
+    fn each_instance_gets_where_the_planet_and_the_sun_are() {
+        let group = placed_objects_group(&mut PtrAlloc::new(0x1000), 0x77, Some(0x55));
+        let tree = &group.tree;
+        let source = |to: usize, socket: &str| tree.source(tree.input(to, socket).unwrap()).unwrap();
+        let value = |node: usize, socket: &str| tree.node_ref(node).inputs().nth(tree.input(node, socket).unwrap().1).unwrap().value;
+        let end = tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+        let sun = tree.source((end, 0)).unwrap().0;
+        let center = source(sun, "Geometry").0;
+        assert_eq!(tree.node_ref(source(center, "Geometry").0).idname(), "GeometryNodeInstanceOnPoints");
+        assert_eq!([center, sun].map(|node| value(node, "Name")), [AIR_CENTER, TO_SUN].map(SocketValue::Text));
+        for node in [center, sun] {
+            assert!(has_setting(tree.node_ref(node), "data_type", "FLOAT_VECTOR") && has_setting(tree.node_ref(node), "domain", "INSTANCE"));
+        }
+        // The sun is on +Z of the shell, and the planet at its origin, both in the axes of the scene.
+        let (shell, location) = source(center, "Value");
+        assert_eq!((value(shell, "Object"), &*tree.node_ref(shell).outputs().nth(location).unwrap().name), (SocketValue::Object(0x55), "Location"));
+        assert!(has_setting(tree.node_ref(shell), "transform_space", "ORIGINAL"));
+        let (turned, _) = source(sun, "Value");
+        assert_eq!((value(turned, "Vector"), source(turned, "Rotation")), (SocketValue::Vector([0.0, 0.0, 1.0]), tree.output(shell, "Rotation").unwrap()));
     }
 }

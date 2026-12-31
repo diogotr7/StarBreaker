@@ -3766,7 +3766,7 @@ and the light that is scattered many times. A column is a height of the sun over
 - The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`). Change
   them there too when you change the lamp.
 - An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
-  own material needs the group `SB Air In Front`.
+  own material needs the group `SB Air In Front`. The [objects of an area](#objects-of-an-area) have it, a ship that you add does not.
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
   too bright or too dark: it reads a smaller copy of the images there.
 
@@ -3987,6 +3987,22 @@ Without it, the package is the one of the chapter above. A body whose ground or 
 **Package.** The models are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
 each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
 and the object has the turn from the axes of the body to `area.axes`.
+
+**Haze** (WOR-4804). With the camera inside the air, an object has the same air in front of it as the ground at that place. The haze is in the materials of the
+models, because they are in another file. The modifier gives each instance two attributes, in the axes of the scene, from the object `<body> Air`:
+
+| Attribute of the instance | Meaning |
+| --- | --- |
+| `starbreaker_air_center` | The centre of the body, in Blender units. |
+| `starbreaker_to_sun` | The direction to the sun. It follows the sun lamp. |
+
+The group `SB Air In Front Of Object` reads them. A camera ray sees a second copy of the surface (`Behind Air`): what it gives back times what the air lets
+through, plus the light of the air. All other rays see the surface as it was. Without the attributes, as when you open the file of the models itself, there is no
+haze. A copy of a model that you place by hand has none either.
+
+- Each material with haze has the Cycles setting `emission_sampling` `NONE`, as the ground. So an object that gives light itself is no lamp for Cycles.
+- The light through a leaf is a shader beside that surface. It has a second copy for the camera too (`Light Behind Air`), dimmed by the same air.
+- A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.
 
 **The record `objects`** (in `planet`; only with `--objects`)
 

@@ -14,7 +14,7 @@ use starbreaker_p4k::MappedP4k;
 use super::{Area, ObjectPlan, PlacedObjects, Planet, planet_error};
 use crate::Error;
 use crate::pipeline::blend_assembly::{Place, PlacedScene};
-use crate::pipeline::{DecomposedExport, ExportFormat, ExportKind, ExportOptions, ModelLibrary, export_models};
+use crate::pipeline::{DecomposedExport, ExportFormat, ExportKind, ExportOptions, ModelLibrary, ObjectAir, export_models};
 
 /// The objects of a package and the files with their models.
 pub(super) struct ObjectFiles<'a> {
@@ -25,9 +25,10 @@ pub(super) struct ObjectFiles<'a> {
 }
 
 impl<'a> ObjectFiles<'a> {
-    /// `package` is the folder of the area below `Packages/`, `root` the export root.
+    /// `package` is the folder of the area below `Packages/`. The objects come with the export root. `air` is what their
+    /// materials have in front of them.
     pub(super) fn of(
-        p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, package: &str, plan: &'a ObjectPlan, root: &Path,
+        p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, package: &str, (plan, root): (&'a ObjectPlan, &Path), air: ObjectAir,
     ) -> Result<Self, Error> {
         if !plan.is_of(planet, area) {
             return Err(planet_error(&planet.container, "the objects were counted for another area"));
@@ -40,6 +41,7 @@ impl<'a> ObjectFiles<'a> {
             shader_graphs: true,
             decomposed_package_subdir: Some(package.to_owned()),
             decomposed_output_root: Some(root.to_owned()),
+            object_air: Some(air),
             ..ExportOptions::default()
         };
         let models = (!placed.models.is_empty()).then(|| export_models(db, p4k, "models", &placed.models, &options)).transpose()?;

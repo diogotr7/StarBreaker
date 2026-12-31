@@ -40,8 +40,9 @@ pub(crate) struct PlacedScene<'a> {
 impl PlanetScene<'_> {
     /// Adds one object for each kind to `objects`, and their datablocks to `blocks`. Gives the blocks of the linked
     /// models, which come after all other datablocks.
+    /// `air_shell` is the address of the shell of the air, for a camera inside it.
     pub(super) fn write_placed(
-        &self, scene: &PlacedScene, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
+        &self, scene: &PlacedScene, air_shell: Option<u64>, ptrs: &mut PtrAlloc, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
     ) -> Result<Vec<u8>, Error> {
         let PlacedScene { placed, library, origin, place } = *scene;
         let count = library.models.len();
@@ -74,7 +75,7 @@ impl PlanetScene<'_> {
             child
         }).collect();
         write_collection(ptrs, blocks, models, &format!("{} Models", self.body), &[], &children);
-        let group = placed_objects_group(ptrs, models);
+        let group = placed_objects_group(ptrs, models, air_shell);
 
         for kind in ObjectKind::ALL {
             let of_kind: Vec<&PlacedObject> = placed.objects.iter().filter(|object| object.kind == kind).collect();
