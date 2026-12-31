@@ -157,6 +157,17 @@ impl Area {
         (self.centre + self.east * east.tan() + self.north * north.tan()).normalize()
     }
 
+    /// The angle from the centre to a corner, seen from the centre of the body.
+    pub(in crate::planet) fn corner(&self) -> f64 {
+        (self.half_angle().tan() * std::f64::consts::SQRT_2).atan()
+    }
+
+    /// Whether a point in the direction `up` is inside, or at most `margin` metres outside.
+    pub(in crate::planet) fn contains(&self, up: DVec3, margin: f64) -> bool {
+        let ahead = up.dot(self.centre);
+        ahead > 0.0 && [self.east, self.north].into_iter().all(|axis| (up.dot(axis) / ahead).atan().abs() * self.radius <= self.width / 2.0 + margin)
+    }
+
     /// `answer` for each point.
     pub(super) fn collect<T: Send>(&self, answer: impl Fn(DVec3) -> T + Sync) -> Vec<T> {
         (0..self.side()).into_par_iter()

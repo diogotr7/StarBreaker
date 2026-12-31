@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use super::processor::{Blocks, Footing, Mask};
 use super::*;
 use crate::planet::tests::{SURFACE, ale, archive, body_json, zip};
 use starbreaker_chunks::known_types::crch;
@@ -14,7 +15,13 @@ fn tile(size: u32, value: impl Fn(u32, u32) -> f32) -> Tile {
         height: Map::repeating([size; 2], texels(&value), 0.0).unwrap(),
         climate: Map::repeating([1; 2], vec![[0.5, 0.5]], 0.5).unwrap(),
         normal: Map::repeating([1; 2], vec![[0.0, 0.0]], 0.5).unwrap(),
+        footing: Footing { climate: blocks(128, 128), spawn_mask: Mask::new(vec![0]).unwrap() },
     }
+}
+
+/// An image of 4 x 4 texels with the same two values everywhere.
+fn blocks(humidity: u8, temperature: u8) -> Blocks {
+    Blocks::new(4, 4, [humidity, temperature].into_iter().flat_map(|value| [value, value, 0, 0, 0, 0, 0, 0]).collect()).unwrap()
 }
 
 /// A body whose height is the value of its tiles. `cells` has the tile and the offset of a column and a row.
@@ -33,6 +40,8 @@ fn ground(offsets_in_2d: bool, tiles: Vec<Tile>, cells: impl Fn(usize, usize) ->
         tiles,
         near_colors: color(1.0),
         bedrock_colors: color(2.0),
+        footing_climate: blocks(128, 128),
+        ice: None,
     }
 }
 
@@ -174,6 +183,7 @@ fn a_body_with_another_kind_of_ground_is_refused() {
 fn the_cost_of_an_area_comes_from_its_points() {
     let eco = |guid: &str| json!({ "GUID": guid, "Textures": {
         "elevationTexture": "a/A.r16", "ecoSystemClimateTexture": "a/c.dds", "ecoSystemNormalTexture": "a/n.tif",
+        "ObjectPresetSpawnMask": "a/m.r8",
     }}).to_string().into_bytes();
     let files = [
         // The case of the GUID and of the path is not that of the planet data.
@@ -181,6 +191,7 @@ fn the_cost_of_an_area_comes_from_its_points() {
         (r"Data\Textures\planets\terrain\a\a.r16", vec![0; 2 * 64 * 64]),
         (r"Data\Textures\planets\terrain\a\c.dds", vec![0]),
         (r"Data\Textures\planets\terrain\a\n.dds", vec![0]),
+        (r"Data\Textures\planets\terrain\a\m.r8", vec![0]),
     ];
     let (archive, planet) = planet(|_| {}, &files);
     // 4 cells and 2 cells per tile: 2 tiles from pole to pole, 64 texels each.
@@ -252,4 +263,57 @@ fn a_wide_step_keeps_its_share_of_bedrock() {
     let red = ground.mean_color(up, step)[0];
     assert!((1.2..1.8).contains(&red), "{red}");
     assert_eq!(ground.mean_color(up, 0.0), ground.color_at(up, 0.0));
+}
+
+/// An object stands on the same ground, in steps of 32-bit numbers: 1/32 m on a body of 295 km.
+#[test]
+fn an_object_stands_on_the_ground_in_steps() {
+    let mut ground = ground(true, vec![tile(64, |column, _| column as f32), tile(64, |_, row| 100.0 + row as f32)], |column, row| ((column + row) as u8 % 2, 0x21));
+    ground.mapping.radius = 295_000.0;
+    for (x, y) in [(4.2, 4.1), (1.7, 3.6), (6.3, 0.9), (2.5, 7.2)] {
+        let up = direction(x / CELLS as f64, y / CELLS as f64).normalize();
+        let (found, exact) = (ground.object_height(up), ground.height_at(up, 0.0));
+        assert!((found - exact).abs() < 0.03 && (found * 32.0).fract() == 0.0, "{x}, {y}: {found} is not {exact}");
+    }
+    // Ice hides the ground, and what is far below it does not count.
+    ground.ice = Some(900.0);
+    assert_eq!(ground.object_height(direction(0.5, 0.5).normalize()), 860.0);
+}
+
+#[test]
+fn the_soil_of_an_object_is_the_mix_of_the_maps() {
+    let mut ground = ground(true, vec![tile(1, |_, _| 0.0), tile(1, |_, _| 0.0)], |column, _| ((column % 2) as u8, 0));
+    ground.influence = [64.0 / 255.0; 2];
+    ground.tiles[1].footing = Footing { climate: blocks(255, 0), spawn_mask: Mask::new(vec![201]).unwrap() };
+    let soil = |x: f64| ground.object_soil(direction(x / CELLS as f64, 0.5));
+    // 1/10 of the way the part of the next cell is 0.00856: 1.7, 100.5 and 199.3 lose their fraction.
+    assert_eq!([4.1, 4.5, 4.9].map(|x| soil(x).mask), [1, 100, 199]);
+    // The body has 128 of 255, which is entry 64 of 128. 255 and 0 in the tile move it by half of 64, a little less here.
+    assert_eq!([4.1, 4.9].map(|x| soil(x).entry), [[64, 64], [80, 48]]);
+    assert_eq!(soil(4.5).climate, [191, 64]);
+}
+
+#[test]
+fn the_normal_of_an_object_points_up_and_leans_down_the_slope() {
+    // 1 m of height for each texel, and 4 tiles of 64 texels from pole to pole.
+    let mut ground = ground(true, vec![tile(64, |_, row| row as f32)], |_, _| (0, 0));
+    let up = direction(4.3 / CELLS as f64, 4.3 / CELLS as f64).normalize();
+    let height = ground.object_height(up);
+    let texel = std::f64::consts::PI * 1000.0 / 256.0;
+    let normal = ground.object_normal(up, height, 2.0);
+    // The height grows to the south, so the normal leans to the north.
+    let north = (DVec3::Z - up * up.z).normalize();
+    assert!((normal.dot(north) - 1.0 / texel.hypot(1.0)).abs() < 5e-3 && normal.dot(up) > 0.99, "{normal}");
+    ground.tiles[0] = tile(1, |_, _| 0.0);
+    assert!(ground.object_normal(up, ground.object_height(up), 2.0).dot(up) > 0.999_99);
+}
+
+#[test]
+fn an_area_knows_what_is_inside() {
+    let (_archive, planet) = planet(|_| {}, &[]);
+    let area = Area::new(&planet, CENTRE, 2000.0, 1000.0).unwrap();
+    let at = |east: f64, north: f64| DVec3::new(1.0, (east / 295_000.0).tan(), (north / 295_000.0).tan()).normalize();
+    assert!(area.contains(at(999.0, -999.0), 0.0) && !area.contains(at(1001.0, 0.0), 0.0) && area.contains(at(1001.0, 0.0), 2.0) && !area.contains(at(0.0, -1003.0), 2.0));
+    assert!(!area.contains(-DVec3::X, 1e9));
+    assert!((area.corner() * 295_000.0 - 2.0_f64.sqrt() * 1000.0).abs() < 0.1);
 }

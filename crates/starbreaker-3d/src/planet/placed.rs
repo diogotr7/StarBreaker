@@ -1,5 +1,5 @@
 //! The list of the objects that stand on a body: [`PlacedObjects`]. The rule that places the rocks, trees and plants
-//! makes it, and the writer of `scene.blend` takes it as it is.
+//! (`objects`) makes it, and the writer of `scene.blend` takes it as it is.
 
 use glam::{DVec3, Quat};
 
@@ -9,10 +9,12 @@ pub enum ObjectKind {
     Rock,
     Tree,
     Plant,
+    /// Junk, buildings, icebergs and piles of snow.
+    Other,
 }
 
 impl ObjectKind {
-    pub const ALL: [Self; 3] = [Self::Rock, Self::Tree, Self::Plant];
+    pub const ALL: [Self; 4] = [Self::Rock, Self::Tree, Self::Plant, Self::Other];
 
     /// The name of all objects of this kind.
     pub fn plural(self) -> &'static str {
@@ -20,6 +22,7 @@ impl ObjectKind {
             Self::Rock => "Rocks",
             Self::Tree => "Trees",
             Self::Plant => "Plants",
+            Self::Other => "Other Objects",
         }
     }
 }
