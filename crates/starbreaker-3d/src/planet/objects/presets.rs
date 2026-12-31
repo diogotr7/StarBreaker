@@ -287,7 +287,7 @@ fn mask_value(part: f32) -> i32 {
 
 /// What a model is. The game has the models of its planets in a folder for each kind: `geology`, and `flora` with a
 /// folder `tree`.
-fn kind(path: &str) -> ObjectKind {
+pub(super) fn kind(path: &str) -> ObjectKind {
     let path = path.to_ascii_lowercase();
     let mut folders = path.split(['/', '\\']);
     match folders.find(|folder| matches!(*folder, "geology" | "flora")) {
