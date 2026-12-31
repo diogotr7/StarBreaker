@@ -59,7 +59,7 @@ impl Area {
     }
 
     /// The same on a body of `radius`.
-    pub(super) fn around(radius: f64, centre: DVec3, width: f64, step: f64) -> Result<Self, String> {
+    pub(in crate::planet) fn around(radius: f64, centre: DVec3, width: f64, step: f64) -> Result<Self, String> {
         let centre = centre.try_normalize().ok_or_else(|| format!("{centre} is not a direction"))?;
         // The grid and its rings are one side of a cube around the body, a quarter of the way around it. The rings need the
         // outer half to go over into the smooth sphere.

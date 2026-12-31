@@ -38,24 +38,24 @@ pub(super) fn map_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<[f32; 2]>, 
 /// The height map at the P4k path `path`, 0 to 1 in red, and its width and height.
 pub(super) fn height_exr(p4k: &MappedP4k, path: &str) -> Result<(Vec<u8>, [u32; 2]), Error> {
     let (values, [width, height]) = height_values(p4k, path)?;
-    let rgb: Vec<f32> = values.into_iter().flat_map(|height| [height, 0.0, 0.0]).collect();
+    let rgb: Vec<f32> = values.into_iter().flat_map(|height| [f32::from(height) / f32::from(u16::MAX), 0.0, 0.0]).collect();
     let file = exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the height map could not be written as EXR"))?;
     Ok((file, [width, height]))
 }
 
-/// The texels of the height map at `path`, 0 to 1, and its width and height.
-pub(super) fn height_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<f32>, [u32; 2]), Error> {
+/// The texels of the height map at `path` as the file has them, and its width and height.
+pub(super) fn height_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<u16>, [u32; 2]), Error> {
     let image = read_dds(p4k, path)?;
     let values = heights(&image).ok_or_else(|| planet_error(path, "the height map is not one channel of 16 bits"))?;
     Ok((values, image.dimensions(0).into()))
 }
 
-/// The heights of an image with one channel of 16 bits, 0 to 1.
-fn heights(image: &DdsFile) -> Option<Vec<f32>> {
+/// The heights of an image with one channel of 16 bits.
+fn heights(image: &DdsFile) -> Option<Vec<u16>> {
     let format = image.header.pixel_format;
     let has_one_channel = format.four_cc == [0; 4] && (format.rgb_bit_count, format.r_bit_mask) == (16, 0xffff);
     let values = image.mip_data.first().filter(|_| has_one_channel)?.as_chunks::<2>().0;
-    Some(values.iter().map(|value| f32::from(u16::from_le_bytes(*value)) / f32::from(u16::MAX)).collect())
+    Some(values.iter().map(|value| u16::from_le_bytes(*value)).collect())
 }
 
 /// The image at the P4k path `path` as linear RGB, with all its rows. A gradient or a pattern that the game stores
@@ -128,7 +128,7 @@ mod tests {
             file[place..place + 4].copy_from_slice(&u32::to_le_bytes(value));
         }
         file.extend([0x00, 0x40, 0xff, 0xff, 0x01, 0x00]);
-        assert_eq!(heights(&DdsFile::from_bytes(&file).unwrap()).unwrap(), [16384.0 / 65535.0, 1.0, 1.0 / 65535.0]);
+        assert_eq!(heights(&DdsFile::from_bytes(&file).unwrap()).unwrap(), [16384, 65535, 1]);
         file[88] = 8;
         assert_eq!(heights(&DdsFile::from_bytes(&file).unwrap()), None);
     }

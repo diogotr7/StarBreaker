@@ -21,8 +21,8 @@
 //! of the game. [`named_places`] lists the places on it and [`find_place`] finds one. [`plan_area`] makes an [`Area`] around a place
 //! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
 //!
-//! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them. [`PlacedObjects`] is the list
-//! of them for the scene, which no command writes yet.
+//! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them, and in a layer of its own the
+//! grass and the small stones. [`PlacedObjects`] is the list of them for the scene, which no command writes yet.
 //!
 //! A star is no [`Planet`]: its container has no planet chunk. `star` reads it ([`find_star`]) and writes its
 //! package ([`export_star`]).

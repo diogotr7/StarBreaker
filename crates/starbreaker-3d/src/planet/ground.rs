@@ -35,7 +35,7 @@ pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 
 use self::map::{Map, mix};
 use self::mapping::{Mapping, Spot, TilePlace, equator_axes, pole_axes};
-use self::processor::{Blocks, ice};
+use self::processor::{Blocks, height_part, ice};
 use self::tiles::{Tile, tile_files};
 use super::images::{colors, height_values, map_values, read_dds};
 use super::{ColorTable, Planet, PlanetTech, planet_error};
@@ -157,7 +157,7 @@ impl Ground {
 
         let (heights, height_size) = height_values(p4k, &surface.height_map)?;
         let (climate, climate_size) = map_values(p4k, &surface.climate_map)?;
-        let heights = heights.into_iter().map(|height| [height]).collect();
+        let heights = heights.into_iter().map(|height| [height_part(height)]).collect();
         let bad = |path: &str| { let path = path.to_owned(); move |reason: String| planet_error(path, reason) };
         Ok(Self {
             mapping,

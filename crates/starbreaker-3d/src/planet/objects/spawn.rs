@@ -161,7 +161,7 @@ fn fits_slope(source: &BrushSource, slope: f64) -> bool {
 
 /// The axes of a model with the upward axis `axis`, turned around it. A short `axis` changes the turn a little, as in the
 /// game.
-fn upright(axis: DVec3, turn: f64) -> DMat3 {
+pub(super) fn upright(axis: DVec3, turn: f64) -> DMat3 {
     let side = DVec3::new(axis.y, -axis.x, 0.0);
     let side = if side.length_squared() < f64::from(f32::EPSILON) { DVec3::X } else { side };
     let x = side * turn.cos() + axis.cross(side) * turn.sin();
@@ -180,6 +180,10 @@ fn size(source: &BrushSource, [humidity, temperature]: [u8; 2], number: f32) -> 
     } else {
         source.largest
     };
+    size_between(smallest, largest, number)
+}
+
+pub(super) fn size_between(smallest: f32, largest: f32, number: f32) -> f32 {
     let size = smallest + number * (largest - smallest);
     if smallest > size { smallest } else { size.min(largest) }
 }

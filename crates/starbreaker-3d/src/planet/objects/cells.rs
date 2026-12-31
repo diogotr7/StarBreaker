@@ -16,7 +16,7 @@ const STEP: f64 = 4.5;
 const LONGEST_SIDE: f32 = 20_000.0;
 
 /// The axes along the columns and the rows of a face, its own axis, and the side of the body.
-const FACES: [(usize, usize, usize, f64); 6] = [(1, 2, 0, 1.0), (1, 2, 0, -1.0), (0, 2, 1, 1.0), (0, 2, 1, -1.0), (0, 1, 2, 1.0), (0, 1, 2, -1.0)];
+pub(super) const FACES: [(usize, usize, usize, f64); 6] = [(1, 2, 0, 1.0), (1, 2, 0, -1.0), (0, 2, 1, 1.0), (0, 2, 1, -1.0), (0, 1, 2, 1.0), (0, 1, 2, -1.0)];
 
 /// A point of the table, in steps from the corner of the cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,16 +45,8 @@ pub(super) fn cells_near(radius: f64, centre: DVec3, angle: f64) -> Vec<Cell> {
     let nearest = angle.min(std::f64::consts::PI).cos();
     (0..FACES.len()).into_par_iter()
         .flat_map(|face| {
-            let (along_columns, along_rows, axis, side) = FACES[face];
-            // No direction is nearer to its face than this, and none in the circle has a part that differs by more than
-            // the angle.
-            let toward = [(centre[axis] * side - angle).max(1.0 / 3.0_f64.sqrt()), (centre[axis] * side + angle).min(1.0)];
-            let range = |along: usize| {
-                let ends = [centre[along] - angle, centre[along] + angle].into_iter().flat_map(|part| toward.map(|toward| part / toward * radius / CELL));
-                let (low, high) = ends.fold((f64::MAX, f64::MIN), |(low, high), end| (low.min(end), high.max(end)));
-                (low.floor() as i32).max(-last)..(high.ceil() as i32).min(last) + 1
-            };
-            let (columns, rows) = if toward[0] <= toward[1] { (range(along_columns), range(along_rows)) } else { (0..0, 0..0) };
+            let range = |[low, high]: [f64; 2]| ((low * radius / CELL).floor() as i32).max(-last)..((high * radius / CELL).ceil() as i32).min(last) + 1;
+            let [columns, rows] = span(face, centre, angle).map_or([0..0, 0..0], |spans| spans.map(range));
             columns.into_par_iter().flat_map_iter(move |column| {
                 rows.clone().filter_map(move |row| {
                     (direction(radius, face, [column, row]).dot(centre) >= nearest).then(|| Cell::new(radius, face, [column, row]))
@@ -64,13 +56,31 @@ pub(super) fn cells_near(radius: f64, centre: DVec3, angle: f64) -> Vec<Cell> {
         .collect()
 }
 
-fn direction(radius: f64, face: usize, [column, row]: [i32; 2]) -> DVec3 {
+/// Where the circle of `angle` around the direction `centre` can be on a face: the lowest and the highest place along the
+/// columns and along the rows, as parts of the radius. `None` if it is not on the face.
+pub(super) fn span(face: usize, centre: DVec3, angle: f64) -> Option<[[f64; 2]; 2]> {
+    let (along_columns, along_rows, axis, side) = FACES[face];
+    // No direction is nearer to its face than this, and none in the circle has a part that differs by more than the
+    // angle.
+    let toward = [(centre[axis] * side - angle).max(1.0 / 3.0_f64.sqrt()), (centre[axis] * side + angle).min(1.0)];
+    (toward[0] <= toward[1]).then(|| [along_columns, along_rows].map(|along| {
+        let ends = [centre[along] - angle, centre[along] + angle].into_iter().flat_map(|part| toward.map(|toward| part / toward));
+        ends.fold([f64::MAX, f64::MIN], |[low, high], end| [low.min(end), high.max(end)])
+    }))
+}
+
+/// The direction of a place on a face, in metres from the middle of the face.
+pub(super) fn on_face(radius: f64, face: usize, [x, y]: [f64; 2]) -> DVec3 {
     let (along_columns, along_rows, axis, side) = FACES[face];
     let mut at = DVec3::ZERO;
-    at[along_columns] = f64::from(column) * CELL;
-    at[along_rows] = f64::from(row) * CELL;
+    at[along_columns] = x;
+    at[along_rows] = y;
     at[axis] = side * radius;
     at.normalize()
+}
+
+fn direction(radius: f64, face: usize, place: [i32; 2]) -> DVec3 {
+    on_face(radius, face, place.map(|at| f64::from(at) * CELL))
 }
 
 impl Cell {

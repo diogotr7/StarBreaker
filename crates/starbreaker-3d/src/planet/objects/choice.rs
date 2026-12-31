@@ -5,7 +5,7 @@
 //! the other. The first one that passes its tests wins the point.
 
 use super::ObjectRules;
-use super::chance::Rolls;
+use super::chance::{Rolls, percent};
 use super::presets::{Group, Preset};
 
 /// What the game adds to the seed when the picked preset had no group for the point.
@@ -42,7 +42,7 @@ impl ObjectRules {
         let (mut seed, mut tries, mut tried) = (site.seed, 1, 0);
         while tried < tries {
             tried += 1;
-            let pick = self.pick(site, seed);
+            let pick = self.pick(site.ground, site.preset, seed);
             tries = pick.of;
             // The groups always get the first seed.
             if let Some(found) = self.first_group(site, &self.presets.presets[pick.preset], coast, &on_bedrock) {
@@ -53,13 +53,13 @@ impl ObjectRules {
         None
     }
 
-    /// The preset for one try.
-    fn pick(&self, site: &Site, seed: u32) -> Pick {
-        let lists = &self.ground_kinds[site.ground].lists;
+    /// The preset for one try on a kind of ground, in place of `preset`.
+    pub(super) fn pick(&self, ground: usize, preset: usize, seed: u32) -> Pick {
+        let lists = &self.ground_kinds[ground].lists;
         let mut of = 1;
         for index in 0..lists.len() as u32 {
             let list = &lists[seed.wrapping_add(index) as usize % lists.len()];
-            if list.first().is_none_or(|(_, preset)| *preset != site.preset) {
+            if list.first().is_none_or(|(_, first)| *first != preset) {
                 continue;
             }
             of = list.len();
@@ -68,15 +68,15 @@ impl ObjectRules {
             }
             let Some(roll) = seed.checked_rem(list.iter().map(|(weight, _)| weight).sum()) else { continue };
             let mut before = 0;
-            for (weight, preset) in list {
+            for (weight, picked) in list {
                 // A roll on a limit is in no part, so the game goes on to the next list.
                 if roll > before && roll < before + weight {
-                    return Pick { preset: *preset, of, next: NEXT_PICK };
+                    return Pick { preset: *picked, of, next: NEXT_PICK };
                 }
                 before += weight;
             }
         }
-        Pick { preset: site.preset, of, next: 0 }
+        Pick { preset, of, next: 0 }
     }
 
     fn first_group<'a>(&self, site: &Site, preset: &'a Preset, coast: Option<&'a Preset>, on_bedrock: impl Fn(f64) -> bool) -> Option<(&'a Group, u32)> {
@@ -87,9 +87,9 @@ impl ObjectRules {
             let group = groups[start.wrapping_add(index) as usize % groups.len()];
             let [lowest, highest] = group.elevation;
             let wins = !(coast.is_some() && group.on_bedrock)
-                && !group.ground_cover
+                && group.ground_cover.is_empty()
                 && !group.brushes.is_empty()
-                && roll as f32 * 100.0 * 2.0_f32.powi(-32) < group.chance
+                && percent(roll) < group.chance
                 // A body with no sea has no such limits.
                 && (self.sea.is_none() || site.height > lowest && site.height <= highest)
                 && (group.mask[0]..=group.mask[1]).contains(&site.mask)
@@ -101,8 +101,8 @@ impl ObjectRules {
 
 /// A picked preset.
 #[derive(Debug, PartialEq)]
-struct Pick {
-    preset: usize,
+pub(super) struct Pick {
+    pub preset: usize,
     /// How many presets the list has: the game tries as often.
     of: usize,
     /// What the seed grows by for the next try.
@@ -111,7 +111,7 @@ struct Pick {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{group, rules};
+    use super::super::tests::{cover, group, rules};
     use super::*;
 
     const SITE: Site = Site { seed: 0, ground: 0, preset: 0, coast: None, height: 10.0, mask: 100 };
@@ -140,7 +140,7 @@ mod tests {
             (|group| group.mask = [101, 255], false),
             (|group| group.mask = [100, 100], true),
             (|group| group.on_bedrock = true, false),
-            (|group| group.ground_cover = true, false),
+            (|group| group.ground_cover = vec![cover(|_| {})], false),
             (|group| group.brushes.clear(), false),
         ];
         for (index, (change, wins)) in changes.into_iter().enumerate() {
@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn the_chance_uses_the_roll_of_the_group() {
         let rolls: Vec<u32> = Rolls::new(7).take(2).collect();
-        let percent = rolls[1] as f32 * 100.0 * 2.0_f32.powi(-32);
+        let percent = percent(rolls[1]);
         for (chance, wins) in [(percent + 0.01, true), (percent - 0.01, false)] {
             // Seed 7 starts with group 1 of 2.
             let rules = rules(&[&[group(chance), group(0.0)]], &[]);
@@ -191,10 +191,10 @@ mod tests {
         let presets: [&[Group]; 4] = [&[group(101.0)], &[group(102.0)], &[group(103.0)], &[group(104.0)]];
         // The first list is for another preset.
         let rules = rules(&presets, &[&[(10, 3), (10, 2)], &[(30, 0), (20, 1)]]);
-        let picked = |seed: u32| rules.pick(&SITE, seed).preset;
+        let picked = |seed: u32| rules.pick(0, 0, seed).preset;
         assert_eq!([1, 29, 31, 49, 51].map(picked), [0, 0, 1, 1, 0]);
         // Limits are in no part. Then the preset of the point stays, and the next try gets the same seed.
-        assert_eq!([0, 30].map(|seed| rules.pick(&SITE, seed)), [0, 30].map(|_| Pick { preset: 0, of: 2, next: 0 }));
+        assert_eq!([0, 30].map(|seed| rules.pick(0, 0, seed)), [0, 30].map(|_| Pick { preset: 0, of: 2, next: 0 }));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
 use super::map::Map;
-use super::processor::Footing;
+use super::processor::{Footing, height_part};
 use crate::Error;
 use crate::planet::images::{map_values, read_dds};
 use crate::planet::material::image_path;
@@ -105,7 +105,7 @@ impl TileFiles {
         let size = self.height_size(p4k)?;
         let bytes = p4k.read_file(&self.height).map_err(|error| planet_error(&self.height, error))?;
         let heights = bytes.as_chunks::<2>().0.iter()
-            .map(|value| [f32::from(u16::from_be_bytes(*value)) / f32::from(u16::MAX)])
+            .map(|value| [height_part(u16::from_be_bytes(*value))])
             .collect();
         let (climate, climate_size) = map_values(p4k, &self.climate)?;
         let image = read_dds(p4k, &self.normal)?;
