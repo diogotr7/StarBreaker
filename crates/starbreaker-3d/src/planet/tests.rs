@@ -164,7 +164,7 @@ fn with(container: Vec<u8>, surface: &str) -> Archive {
     ])
 }
 
-fn read(json: &Value) -> Result<Planet, Error> {
+pub(super) fn read(json: &Value) -> Result<Planet, Error> {
     find_planet(&with(body(json), SURFACE).p4k, "moon1")
 }
 
