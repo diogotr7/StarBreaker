@@ -20,7 +20,7 @@ use json::validation::Checked;
 use crate::error::Error;
 use crate::nmc::NodeMeshCombo;
 use crate::pipeline::tint_palette_hash;
-use crate::types::{MaterialTextures, Mesh, SubMesh, TextureTransformInfo};
+use crate::types::{LayerGlossMap, MaterialTextures, Mesh, SubMesh, TextureTransformInfo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct PackedTextureKey {
@@ -93,7 +93,10 @@ pub(crate) struct VertexAccessors {
 }
 
 impl VertexAccessors {
-    fn attributes(&self) -> BTreeMap<Checked<json::mesh::Semantic>, json::Index<json::Accessor>> {
+    /// The attributes of one primitive. The vertex colour goes to `COLOR_0` only
+    /// if it is paint, because a glTF viewer multiplies that into the base colour;
+    /// else to the custom attribute `_COLOR_0`, which viewers do not draw.
+    fn attributes(&self, color_is_paint: bool) -> BTreeMap<Checked<json::mesh::Semantic>, json::Index<json::Accessor>> {
         use json::mesh::Semantic;
         let mut attributes = BTreeMap::new();
         let mut put = |semantic: Semantic, accessor: Option<u32>| {
@@ -105,7 +108,8 @@ impl VertexAccessors {
         put(Semantic::TexCoords(0), self.uv0);
         put(Semantic::TexCoords(1), self.uv1);
         put(Semantic::Normals, self.normal);
-        put(Semantic::Colors(0), self.color);
+        let color = if color_is_paint { Semantic::Colors(0) } else { Semantic::Extras("COLOR_0".into()) };
+        put(color, self.color);
         put(Semantic::Tangents, self.tangent);
         for (set, &(joints, weights)) in self.skin_sets.iter().enumerate() {
             put(Semantic::Joints(set as u32), Some(joints));
@@ -161,6 +165,8 @@ pub(crate) struct GlbBuilder {
     pub meshes_json: Vec<json::Mesh>,
     pub nodes_json: Vec<json::Node>,
     tex_cache: TexCache,
+    /// The roughness texture of a layered paint, by its gloss texture and gloss factor.
+    layer_roughness_cache: HashMap<(PackedTextureKey, u32), Option<TextureRegion>>,
     tex_json_dedup: HashMap<TextureRegion, u32>,
     mat_dedup: HashMap<MaterialIdentity, u32>,
     scene_mesh_cache: HashMap<SceneMeshReuseKey, PackedMeshInfo>,
@@ -186,7 +192,8 @@ type TexCache = HashMap<PackedTextureKey, TextureRegion>;
 /// Result of packing a single entity's mesh into the builder.
 #[derive(Clone)]
 pub(crate) struct PackedMeshInfo {
-    pub mesh_idx: u32,
+    /// `None` when every submesh is left out: glTF wants a primitive in each mesh.
+    pub mesh_idx: Option<u32>,
     /// True only for the pack call that appended the flat mesh. Cache hits reuse
     /// an existing mesh and must not remove it when building an NMC hierarchy.
     pub newly_added_flat_mesh: bool,
@@ -195,6 +202,8 @@ pub(crate) struct PackedMeshInfo {
     pub submesh_mat_indices: Vec<u32>,
     /// Per-submesh: the index accessor for this submesh, or None if skipped (e.g. NoDraw).
     pub submesh_idx_accessors: Vec<Option<u32>>,
+    /// Per-submesh: whether the vertex colour is written as `COLOR_0`.
+    pub submesh_color_is_paint: Vec<bool>,
 }
 
 /// Convert a 4×4 column-major matrix to a flat [f32; 16] for glTF.
@@ -251,6 +260,7 @@ impl GlbBuilder {
             meshes_json: Vec::new(),
             nodes_json: Vec::new(),
             tex_cache: HashMap::new(),
+            layer_roughness_cache: HashMap::new(),
             tex_json_dedup: HashMap::new(),
             mat_dedup: HashMap::new(),
             scene_mesh_cache: HashMap::new(),
@@ -990,11 +1000,12 @@ impl GlbBuilder {
                 let child_node_base = self.nodes_json.len() as u32;
                 let child_root_nodes = self.build_nmc_hierarchy(
                     child_packed.as_ref().unwrap_or(&PackedMeshInfo {
-                        mesh_idx: 0,
+                        mesh_idx: None,
                         newly_added_flat_mesh: false,
                         vertex: VertexAccessors::default(),
                         submesh_mat_indices: Vec::new(),
                         submesh_idx_accessors: Vec::new(),
+                        submesh_color_is_paint: Vec::new(),
                     }),
                     child_nmc,
                     &child.mesh.submeshes,
@@ -1094,7 +1105,8 @@ impl GlbBuilder {
                     name: Some(child.entity_name.clone()),
                     mesh: child_packed
                         .as_ref()
-                        .map(|cp| json::Index::new(cp.mesh_idx)),
+                        .and_then(|cp| cp.mesh_idx)
+                        .map(json::Index::new),
                     matrix: offset_matrix,
                     ..Default::default()
                 });
@@ -1115,7 +1127,8 @@ impl GlbBuilder {
                 name: Some(child.entity_name.clone()),
                 mesh: child_packed
                     .as_ref()
-                    .map(|cp| json::Index::new(cp.mesh_idx)),
+                    .and_then(|cp| cp.mesh_idx)
+                    .map(json::Index::new),
                 matrix: offset_matrix,
                 ..Default::default()
             });
@@ -1213,7 +1226,8 @@ impl GlbBuilder {
 
         // Cache packed glTF mesh indices by (cgf_index, palette_key).
         // Same CGF + same palette = reuse. Different palette = separate mesh.
-        let mut packed_cache: HashMap<PackedInteriorMeshKey, u32> = HashMap::new();
+        // `None`: the CGF did not load, or has nothing to draw.
+        let mut packed_cache: HashMap<PackedInteriorMeshKey, Option<u32>> = HashMap::new();
 
         let mut all_lights: Vec<crate::types::LightInfo> = Vec::new();
         let mut container_scene_nodes: Vec<json::Index<json::Node>> = Vec::new();
@@ -1245,7 +1259,7 @@ impl GlbBuilder {
                     palette_hash: palette_key,
                 };
                 let gltf_mesh_idx = if let Some(&idx) = packed_cache.get(&cache_key) {
-                    Some(idx)
+                    idx
                 } else {
                     // Load mesh data (cached by CGF index).
                     if mesh_cache[mesh_array_idx].is_none() {
@@ -1254,7 +1268,7 @@ impl GlbBuilder {
                                 .map(|(mesh, mtl, _nmc)| (mesh, mtl));
                     }
                     let Some((ref mesh, ref mtl)) = mesh_cache[mesh_array_idx] else {
-                        packed_cache.insert(cache_key, u32::MAX);
+                        packed_cache.insert(cache_key, None);
                         continue;
                     };
                     let textures = load_textures(mtl.as_ref(), effective_palette);
@@ -1268,10 +1282,10 @@ impl GlbBuilder {
                         false,
                     );
                     packed_cache.insert(cache_key, packed.mesh_idx);
-                    Some(packed.mesh_idx)
+                    packed.mesh_idx
                 };
 
-                let Some(gltf_mesh_idx) = gltf_mesh_idx.filter(|&i| i != u32::MAX) else {
+                let Some(gltf_mesh_idx) = gltf_mesh_idx else {
                     continue;
                 };
                 let node_idx = self.nodes_json.len() as u32;
@@ -1306,6 +1320,7 @@ impl GlbBuilder {
                                 light: json::Index::new(light_idx as u32),
                             },
                         ),
+                        others: Default::default(),
                     }),
                     ..Default::default()
                 });
@@ -1415,12 +1430,18 @@ impl GlbBuilder {
                     &mut self.tex_cache,
                 ));
             }
-            for png_opt in &tex.roughness {
-                roughness_regions.push(pack_texture_deduped(
-                    png_opt.as_deref(),
-                    &mut self.bin,
-                    &mut self.tex_cache,
-                ));
+            for (i, png_opt) in tex.roughness.iter().enumerate() {
+                let layer = materials.and_then(|m| m.materials.get(i)?.layers.first());
+                let layer_gloss = tex.layer_gloss.get(i).and_then(Option::as_ref);
+                roughness_regions.push(match layer.zip(layer_gloss) {
+                    Some((layer, gloss)) => match &gloss.map {
+                        LayerGlossMap::Picture(picture) => {
+                            self.pack_layer_roughness(layer, picture, gloss.large_map, palette)
+                        }
+                        LayerGlossMap::Mean(_) => None,
+                    },
+                    None => pack_texture_deduped(png_opt.as_deref(), &mut self.bin, &mut self.tex_cache),
+                });
             }
             for png_opt in &tex.emissive {
                 emissive_regions.push(pack_texture_deduped(
@@ -1515,6 +1536,17 @@ impl GlbBuilder {
         // Build mesh primitives (skip NoDraw and textureless decal submeshes unless preserved)
         let mut primitives = Vec::new();
         let mut submesh_idx_accessors: Vec<Option<u32>> = Vec::with_capacity(mesh.submeshes.len());
+        let submesh_color_is_paint: Vec<bool> = mesh
+            .submeshes
+            .iter()
+            .map(|sub| {
+                // A decomposed mesh keeps `COLOR_0` (its file format): its materials are in the sidecar.
+                self.preserve_material_slots
+                    || materials
+                        .and_then(|m| m.materials.get(sub.material_id as usize))
+                        .is_some_and(super::vertex_color::is_paint)
+            })
+            .collect();
         for (i, sub) in mesh.submeshes.iter().enumerate() {
             let mtl_sub = materials.and_then(|m| m.materials.get(sub.material_id as usize));
             if mtl_sub.is_some_and(|m| m.should_hide()) {
@@ -1535,7 +1567,7 @@ impl GlbBuilder {
             let acc_idx = geometry.submesh_idx_accessors[i];
             submesh_idx_accessors.push(Some(acc_idx));
 
-            let attributes = geometry.vertex.attributes();
+            let attributes = geometry.vertex.attributes(submesh_color_is_paint[i]);
 
             primitives.push(json::mesh::Primitive {
                 attributes,
@@ -1548,16 +1580,19 @@ impl GlbBuilder {
             });
         }
 
-        let mesh_idx = self.meshes_json.len() as u32;
-        if !geometry.vertex.morph_target_names.is_empty() {
-            self.morph_names.insert(self.meshes_json.len() as u32, geometry.vertex.morph_target_names.clone());
-        }
-        self.meshes_json.push(json::Mesh {
-            primitives,
-            weights: geometry.vertex.mesh_weights(),
-            name: mesh_name.map(String::from),
-            extensions: None,
-            extras: geometry.vertex.mesh_extras(),
+        let mesh_idx = (!primitives.is_empty()).then(|| {
+            let mesh_idx = self.meshes_json.len() as u32;
+            if !geometry.vertex.morph_target_names.is_empty() {
+                self.morph_names.insert(mesh_idx, geometry.vertex.morph_target_names.clone());
+            }
+            self.meshes_json.push(json::Mesh {
+                primitives,
+                weights: geometry.vertex.mesh_weights(),
+                name: mesh_name.map(String::from),
+                extensions: None,
+                extras: geometry.vertex.mesh_extras(),
+            });
+            mesh_idx
         });
 
         let packed = PackedMeshInfo {
@@ -1566,11 +1601,12 @@ impl GlbBuilder {
             vertex: geometry.vertex.clone(),
             submesh_mat_indices,
             submesh_idx_accessors,
+            submesh_color_is_paint,
         };
 
         self.scene_mesh_cache.insert(reuse_key, packed.clone());
         PackedMeshInfo {
-            newly_added_flat_mesh: true,
+            newly_added_flat_mesh: mesh_idx.is_some(),
             ..packed
         }
     }
@@ -1588,10 +1624,10 @@ impl GlbBuilder {
     ) -> Vec<u32> {
         // A cache hit did not append a flat mesh. Its existing index may be in
         // use by an earlier node, so only remove the mesh from this pack call.
-        if has_mesh && packed.newly_added_flat_mesh {
-            assert_eq!(packed.mesh_idx as usize + 1, self.meshes_json.len());
+        if let Some(flat_mesh_idx) = packed.mesh_idx.filter(|_| has_mesh && packed.newly_added_flat_mesh) {
+            assert_eq!(flat_mesh_idx as usize + 1, self.meshes_json.len());
             self.meshes_json.pop();
-            self.morph_names.remove(&packed.mesh_idx);
+            self.morph_names.remove(&flat_mesh_idx);
             // The cached mesh index is no longer valid after the pop. Geometry
             // and material dedup caches remain available for the next pack.
             self.scene_mesh_cache
@@ -1618,14 +1654,11 @@ impl GlbBuilder {
         let mut node_mesh_idx: Vec<Option<u32>> = vec![None; nmc.nodes.len()];
         if has_mesh {
             for (nmc_idx, submesh_indices) in node_submeshes.iter().enumerate() {
-                if submesh_indices.is_empty() {
-                    continue;
-                }
                 let mut primitives = Vec::new();
                 for &si in submesh_indices {
                     // Skip submeshes that were excluded during packing (e.g. NoDraw).
                     let Some(idx_acc) = packed.submesh_idx_accessors[si] else { continue };
-                    let attributes = packed.vertex.attributes();
+                    let attributes = packed.vertex.attributes(packed.submesh_color_is_paint[si]);
                     primitives.push(json::mesh::Primitive {
                         attributes,
                         indices: Some(json::Index::new(idx_acc)),
@@ -1635,6 +1668,9 @@ impl GlbBuilder {
                         extensions: None,
                         extras: Default::default(),
                     });
+                }
+                if primitives.is_empty() {
+                    continue;
                 }
                 node_mesh_idx[nmc_idx] = Some(self.meshes_json.len() as u32);
                 if !packed.vertex.morph_target_names.is_empty() {
@@ -1746,19 +1782,18 @@ impl GlbBuilder {
             material
                 .extensions
                 .as_ref()
-                .and_then(|extensions| extensions.volume.as_ref())
+                .and_then(|extensions| extensions.emissive_strength.as_ref())
                 .is_some()
         }) {
-            extensions_used.push("KHR_materials_volume".to_string());
+            extensions_used.push("KHR_materials_emissive_strength".to_string());
         }
         if self.materials_json.iter().any(|material| {
             material
                 .extensions
                 .as_ref()
-                .and_then(|extensions| extensions.emissive_strength.as_ref())
-                .is_some()
+                .is_some_and(|extensions| extensions.others.contains_key(CLEAR_COAT_EXTENSION))
         }) {
-            extensions_used.push("KHR_materials_emissive_strength".to_string());
+            extensions_used.push(CLEAR_COAT_EXTENSION.to_string());
         }
         if self
             .materials_json
@@ -1825,6 +1860,7 @@ impl GlbBuilder {
                 khr_lights_punctual: Some(json::extensions::root::KhrLightsPunctual {
                     lights: gltf_lights,
                 }),
+                others: Default::default(),
             })
         } else {
             None
@@ -2428,6 +2464,24 @@ fn hash_textures_for_reuse(textures: Option<&MaterialTextures>) -> u64 {
                 hash_optional_transform(&mut hasher, transform.as_ref());
             }
 
+            textures.layered_base.hash(&mut hasher);
+            textures.layer_gloss.len().hash(&mut hasher);
+            for gloss in &textures.layer_gloss {
+                let (picture, mean) = match gloss.as_ref().map(|gloss| &gloss.map) {
+                    Some(LayerGlossMap::Picture(picture)) => (Some(picture.as_slice()), None),
+                    Some(LayerGlossMap::Mean(mean)) => (None, Some(*mean)),
+                    None => (None, None),
+                };
+                hash_optional_bytes(&mut hasher, picture);
+                hash_optional_f32(&mut hasher, mean);
+                hash_optional_f32(&mut hasher, gloss.as_ref().map(|gloss| gloss.large_map));
+            }
+            textures.glass_maps.len().hash(&mut hasher);
+            for maps in &textures.glass_maps {
+                hash_optional_f32(&mut hasher, maps.map(|maps| maps.gloss));
+                hash_optional_f32(&mut hasher, maps.map(|maps| maps.thickness));
+                hash_vec3(&mut hasher, &maps.unwrap_or_default().tint);
+            }
             textures.bundled_fallbacks.len().hash(&mut hasher);
             for fallbacks in &textures.bundled_fallbacks {
                 fallbacks.hash(&mut hasher);
@@ -2626,16 +2680,24 @@ fn build_normal_texture(
     tex_idx: u32,
     transform: Option<&TextureTransformInfo>,
 ) -> json::material::NormalTexture {
-    let tex_coord = transform.map(|transform| transform.tex_coord).unwrap_or(0);
+    let (tex_coord, extensions) = texture_transform_parts(transform);
+    // `gltf-json` has no typed transform for a normal texture.
+    let extensions = extensions.and_then(|info| info.texture_transform).map(|transform| {
+        let mut extension = json::extensions::material::NormalTexture::default();
+        extension.others.insert("KHR_texture_transform".to_string(), serde_json::json!(transform));
+        extension
+    });
     json::material::NormalTexture {
         index: json::Index::new(tex_idx),
         scale: 1.0,
         tex_coord,
-        extensions: None,
+        extensions,
         extras: Default::default(),
     }
 }
 
+/// The scale of `transform` is not written: for a layered material it is the
+/// repeat of the layer, and the shaders read the mask over the mesh with none.
 fn build_occlusion_texture(
     tex_idx: u32,
     transform: Option<&TextureTransformInfo>,
@@ -2773,6 +2835,9 @@ fn material_metallic_factor(material: &crate::mtl::SubMaterial) -> f32 {
         })
 }
 
+/// `gltf-json` has no type for this extension.
+const CLEAR_COAT_EXTENSION: &str = "KHR_materials_clearcoat";
+
 /// Build a single glTF material from a submesh's material properties.
 fn build_material(
     sub: &SubMesh,
@@ -2789,6 +2854,15 @@ fn build_material(
 ) -> BuiltMaterial {
     let mtl_sub = materials.and_then(|m| m.materials.get(sub.material_id as usize));
     let texture_set = textures;
+    // The surface layer, when the base colour texture is made from the layers.
+    let layered_base = texture_set
+        .filter(|t| t.layered_base.get(sub.material_id as usize) == Some(&true))
+        .filter(|_| matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_))))
+        .and(mtl_sub)
+        .and_then(|m| m.layers.first());
+    // The texture is the shade of a relief decal: black, with the darkening in alpha.
+    let is_relief_shade = matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_)))
+        && mtl_sub.is_some_and(crate::shader_graph::relief_decal::is_relief_multiply);
     let palette_channel_name = |channel: u8| -> Option<&'static str> {
         match channel {
             1 => Some("primary"),
@@ -2798,13 +2872,16 @@ fn build_material(
         }
     };
 
+    let glass_maps = texture_set.and_then(|t| *t.glass_maps.get(sub.material_id as usize)?).unwrap_or_default();
+
     let (base_color_factor, alpha_mode, alpha_cutoff_value, double_sided, mat_name) =
         if let Some(m) = mtl_sub {
             let ac = texture_set
                 .and_then(|t| t.alpha.get(sub.material_id as usize).copied().flatten())
                 .unwrap_or_else(|| m.alpha_config());
             // The opacity that the material's pass blends with (WOR-2133).
-            let alpha = crate::shader_graph::pass_opacity::pass_opacity(m);
+            let alpha = crate::shader_graph::pass_opacity::pass_opacity(m)
+                * crate::shader_graph::pass_opacity::decal_colour_opacity(m);
             let (gltf_alpha_mode, cutoff) = match ac {
                 crate::mtl::AlphaConfig::Opaque => (json::material::AlphaMode::Opaque, None),
                 crate::mtl::AlphaConfig::Blend => (json::material::AlphaMode::Blend, None),
@@ -2835,7 +2912,6 @@ fn build_material(
                 1 => Some(p.primary),
                 2 => Some(p.secondary),
                 3 => Some(p.tertiary),
-                _ if m.is_glass() => Some(p.glass),
                 _ => None,
             });
             let layer_color = m
@@ -2843,10 +2919,18 @@ fn build_material(
                 .first()
                 .map(|l| l.tint_color)
                 .filter(|t| *t != [1.0, 1.0, 1.0]);
-            let color = palette_color
-                .or(m.metal_base_color())
-                .or(layer_color)
-                .unwrap_or(m.diffuse);
+            let has_texture = matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_)));
+            let color = match layered_base {
+                _ if is_relief_shade => [0.0; 3],
+                _ if m.is_glass() => crate::glass::transmitted_colour(m, palette, glass_maps),
+                _ if has_texture && crate::stencil_decal::ignores_diffuse(m) => [1.0; 3],
+                // The texture holds the layers' own colours.
+                Some(layer) => crate::layer_paint::palette_colour(layer, palette),
+                None => palette_color
+                    .or(m.metal_base_color())
+                    .or(layer_color)
+                    .unwrap_or(m.diffuse),
+            };
             (
                 [color[0], color[1], color[2], alpha],
                 gltf_alpha_mode,
@@ -2894,13 +2978,12 @@ fn build_material(
         .flatten();
     let base_color_texture =
         base_color_texture_idx.map(|tex_idx| build_texture_info(tex_idx, diffuse_transform));
-    // Only apply per-pixel normal/roughness when the material has a direct TexSlot1 diffuse.
-    // When textures come from MatLayer .mtl files (HardSurface/LayerBlend shaders), they are
-    // tileable detail patterns for one layer of CryEngine's multi-layer blending system.
-    // Applied standalone in glTF, the roughness variation creates extreme specular noise
-    // and the normals add unwanted surface perturbation. Use scalar values instead.
-    let allow_detail_textures =
-        experimental_textures || mtl_sub.is_some_and(|m| m.diffuse_tex.is_some());
+    // A material with a direct diffuse map has a normal map of its own, and a layered
+    // paint has that of its surface layer, each with its own repeat (`normal_transform`).
+    // Any other normal map has no picture that it belongs to.
+    let allow_detail_textures = experimental_textures
+        || layered_base.is_some()
+        || mtl_sub.is_some_and(|m| m.diffuse_tex.is_some());
     let normal_texture_idx = if allow_detail_textures {
         submaterial_normal_idx
             .get(sub.material_id as usize)
@@ -2915,27 +2998,34 @@ fn build_material(
         None
     };
 
+    // A layered paint with no roughness texture has the mean of its gloss texture.
+    let layer_gloss = texture_set.and_then(|t| t.layer_gloss.get(sub.material_id as usize)?.as_ref());
+    let layer_roughness = layered_base.zip(layer_gloss).and_then(|(layer, gloss)| match gloss.map {
+        LayerGlossMap::Picture(_) => None,
+        LayerGlossMap::Mean(mean) => {
+            let factor = crate::layer_paint::gloss(layer, palette)? * gloss.large_map;
+            Some((1.0 - mean * factor).sqrt())
+        }
+    });
+    let own_roughness = |m: &crate::mtl::SubMaterial| match layer_roughness {
+        _ if m.is_glass() => crate::glass::roughness(m, glass_maps),
+        Some(roughness) => roughness,
+        None => m.roughness(),
+    };
     let (roughness, metallic) = mtl_sub
-        .map(|m| (m.roughness(), material_metallic_factor(m)))
+        .map(|m| (own_roughness(m), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
-    let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
+    let (roughness, metallic) = if is_relief_shade { (1.0, 0.0) } else { (roughness, metallic) };
 
-    // Per-pixel roughness creates visible specular noise in glTF PBR, especially on
-    // dark surfaces viewed up close. Only enable with --experimental-textures.
-    // Scalar roughness from MTL Shininess provides clean uniform glossiness.
-    let roughness_texture_idx = if experimental_textures {
-        submaterial_roughness_idx
-            .get(sub.material_id as usize)
-            .copied()
-            .flatten()
-    } else {
-        None
-    };
-    let roughness_texture = if experimental_textures {
-        roughness_texture_idx.map(|tex_idx| build_texture_info(tex_idx, roughness_transform))
-    } else {
-        None
-    };
+    // The roughness texture of a layered paint has the repeat and the gloss of the game
+    // (`layer_gloss`). That of any other material holds the gloss map alone, which can make
+    // specular noise, so it is only in the experimental mode; the others have one roughness.
+    let roughness_texture = submaterial_roughness_idx
+        .get(sub.material_id as usize)
+        .copied()
+        .flatten()
+        .filter(|_| experimental_textures || layered_base.is_some())
+        .map(|tex_idx| build_texture_info(tex_idx, roughness_transform));
     let roughness_factor = if roughness_texture.is_some() {
         1.0
     } else {
@@ -2957,6 +3047,7 @@ fn build_material(
         occlusion_texture_idx.map(|tex_idx| build_occlusion_texture(tex_idx, occlusion_transform));
 
     let mut emissive = mtl_sub
+        .filter(|_| !is_relief_shade)
         .map(|m| m.emissive_factor())
         .unwrap_or([0.0, 0.0, 0.0]);
     if emissive_texture.is_some() && emissive == [0.0, 0.0, 0.0] {
@@ -2977,61 +3068,37 @@ fn build_material(
         ];
     }
 
-    let transmission_factor = mtl_sub
-        .and_then(|material| material.public_param_f32(&["Transmission", "GlassTransmission"]))
-        .unwrap_or(if is_glass { 0.96 } else { 0.0 })
-        .clamp(0.0, 1.0);
-    let ior = mtl_sub
-        .and_then(|material| material.public_param_f32(&["IOR", "GlassIOR", "RefractiveIndex"]))
-        .unwrap_or(1.5)
-        .clamp(1.0, 2.5);
-    let thickness_factor = mtl_sub
-        .and_then(|material| {
-            material.public_param_f32(&["Thickness", "GlassThickness", "RefractionDepth"])
-        })
-        .unwrap_or(0.02)
-        .max(0.0);
-    let attenuation_distance = mtl_sub
-        .and_then(|material| {
-            material.public_param_f32(&["AttenuationDistance", "AbsorptionDistance"])
-        })
-        .unwrap_or(0.25)
-        .max(0.001);
-    let attenuation_color = mtl_sub
-        .and_then(|material| {
-            material.public_param_rgb(&["AbsorptionColor", "AttenuationColor", "TintColor"])
-        })
-        .or_else(|| palette.map(|palette| palette.glass))
-        .unwrap_or([1.0, 1.0, 1.0]);
-
     let mut mat_extensions = json::extensions::material::Material::default();
-    if is_glass {
+    if let Some(glass) = mtl_sub.filter(|m| m.is_glass()) {
+        // All light passes that the surface does not reflect (`crate::glass`).
         mat_extensions.transmission = Some(json::extensions::material::Transmission {
-            transmission_factor: json::extensions::material::TransmissionFactor(
-                transmission_factor,
-            ),
+            transmission_factor: json::extensions::material::TransmissionFactor(1.0),
             transmission_texture: None,
             extras: Default::default(),
         });
+        // The view is straight and the coat reflects.
         mat_extensions.ior = Some(json::extensions::material::Ior {
-            ior: json::extensions::material::IndexOfRefraction(ior),
+            ior: json::extensions::material::IndexOfRefraction(1.0),
             extras: Default::default(),
         });
-        mat_extensions.volume = Some(json::extensions::material::Volume {
-            thickness_factor: json::extensions::material::ThicknessFactor(thickness_factor),
-            thickness_texture: None,
-            attenuation_distance: json::extensions::material::AttenuationDistance(
-                attenuation_distance,
-            ),
-            attenuation_color: json::extensions::material::AttenuationColor(attenuation_color),
-            extras: Default::default(),
-        });
+        mat_extensions.others.insert(
+            CLEAR_COAT_EXTENSION.to_string(),
+            serde_json::json!({ "clearcoatFactor": crate::glass::coat(glass), "clearcoatRoughnessFactor": roughness }),
+        );
     }
     mat_extensions.emissive_strength = emissive_strength_ext;
+    if layered_base.is_some_and(crate::layer_paint::has_clear_coat) {
+        // The game's coat is a mirror. Its F0 is 0.02; glTF fixes 0.04, and the
+        // factor stays the game's coat amount.
+        mat_extensions.others.insert(
+            CLEAR_COAT_EXTENSION.to_string(),
+            serde_json::json!({ "clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.0 }),
+        );
+    }
     let mat_extensions = if mat_extensions.transmission.is_some()
         || mat_extensions.ior.is_some()
-        || mat_extensions.volume.is_some()
         || mat_extensions.emissive_strength.is_some()
+        || !mat_extensions.others.is_empty()
     {
         Some(mat_extensions)
     } else {
@@ -3436,6 +3503,28 @@ fn hash_texture_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
+}
+
+impl GlbBuilder {
+    /// The roughness texture of a layered paint with the palette of this instance.
+    fn pack_layer_roughness(
+        &mut self,
+        layer: &crate::mtl::MatLayer,
+        gloss: &[u8],
+        large_map: f32,
+        palette: Option<&crate::mtl::TintPalette>,
+    ) -> Option<TextureRegion> {
+        let factor = crate::layer_paint::gloss(layer, palette)? * large_map;
+        let picture = PackedTextureKey { byte_len: gloss.len(), content_hash: hash_texture_bytes(gloss) };
+        let key = (picture, factor.to_bits());
+        if let Some(&region) = self.layer_roughness_cache.get(&key) {
+            return region;
+        }
+        let png = super::layer_gloss::roughness_png(gloss, factor);
+        let region = pack_texture_deduped(png.as_deref(), &mut self.bin, &mut self.tex_cache);
+        self.layer_roughness_cache.insert(key, region);
+        region
+    }
 }
 
 fn pack_texture_deduped(

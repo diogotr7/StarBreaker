@@ -1,6 +1,8 @@
 //! GLB scene assembly, including stable sidecar material slots for decomposed meshes.
 mod animation;
 mod glb_builder;
+mod layer_gloss;
+mod vertex_color;
 
 use gltf_json as json;
 use json::validation::Checked;
@@ -216,7 +218,7 @@ pub fn write_glb_with_progress(
             // Flat path — single node with root mesh, named after the entity
             builder.nodes_json.push(json::Node {
                 name: root_name.clone(),
-                mesh: Some(json::Index::new(root_packed.mesh_idx)),
+                mesh: root_packed.mesh_idx.map(json::Index::new),
                 ..Default::default()
             });
             vec![json::Index::new(0)]
@@ -336,11 +338,25 @@ pub fn write_glb_with_progress(
 #[cfg(test)]
 mod tests_anim;
 #[cfg(test)]
+mod tests_decal_visibility;
+#[cfg(test)]
+mod tests_empty_mesh;
+#[cfg(test)]
+mod tests_glass;
+#[cfg(test)]
 mod tests_interiors;
+#[cfg(test)]
+mod tests_layer_gloss;
+#[cfg(test)]
+mod tests_layer_normal;
 #[cfg(test)]
 mod tests_no_rotation;
 #[cfg(test)]
 mod tests_rig;
+#[cfg(test)]
+mod tests_relief_decal;
+#[cfg(test)]
+mod tests_stencil_decal;
 
 #[cfg(test)]
 mod tests {
@@ -929,6 +945,9 @@ mod tests {
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
             alpha: vec![None],
+            layered_base: vec![false],
+            layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -961,6 +980,9 @@ mod tests {
                 tex_coord: 1,
             })],
             alpha: vec![None],
+            layered_base: vec![false],
+            layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![vec![
                 "stencil_fallback".into(),
                 "screen_emissive_placeholder".into(),
@@ -985,6 +1007,9 @@ mod tests {
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
             alpha: vec![None],
+            layered_base: vec![false],
+            layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -1008,6 +1033,9 @@ mod tests {
             })],
             occlusion_transform: vec![None],
             alpha: vec![None],
+            layered_base: vec![false],
+            layer_gloss: vec![None],
+            glass_maps: vec![None],
             bundled_fallbacks: vec![vec![
                 "rtt_placeholder".into(),
                 "screen_emissive_placeholder".into(),
@@ -1216,15 +1244,57 @@ mod tests {
         }
     }
 
-    #[test]
-    fn write_glb_exports_color_0_when_vertex_colors_exist() {
-        let glb = call_write_glb(colored_triangle_mesh()).expect("write_glb failed");
+    /// The colour attributes of a coloured triangle with this material.
+    fn color_attributes(shader: &str, mask: &str, decomposed: bool, nmc: Option<NodeMeshCombo>) -> Vec<String> {
+        let mut materials = shared_material_file();
+        materials.materials[0].shader = shader.into();
+        materials.materials[0].string_gen_mask = mask.into();
+        let mut opts = default_opts();
+        opts.material_mode = crate::pipeline::MaterialMode::Colors;
+        opts.preserve_material_slots = decomposed;
+        let glb = write_glb(
+            GlbInput { root_mesh: Some(colored_triangle_mesh()), root_materials: Some(materials),
+                root_textures: None, root_nmc: nmc, root_palette: None,
+                skeleton_bones: Vec::new(), children: Vec::new(),
+                interiors: crate::pipeline::LoadedInteriors::default(), animations: Vec::new() },
+            &mut GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None },
+            &opts,
+        ).unwrap();
         let root = glb_json(&glb);
-        let attributes = &root["meshes"][0]["primitives"][0]["attributes"];
-        assert!(
-            attributes.get("COLOR_0").is_some(),
-            "vertex colors should export as COLOR_0"
-        );
+        let attributes = root["meshes"][0]["primitives"][0]["attributes"].as_object().unwrap();
+        attributes.keys().filter(|name| name.contains("COLOR")).cloned().collect()
+    }
+
+    /// A glTF viewer multiplies `COLOR_0` into the base colour. `HardSurface` keeps
+    /// damage, glow, AO and wear there, so hull paint came out in wrong colours.
+    #[test]
+    fn color_0_is_written_only_where_the_shader_multiplies_it_into_the_paint() {
+        assert_eq!(color_attributes("HardSurface", "%VERTCOLORS", false, None), ["_COLOR_0"]);
+        assert_eq!(color_attributes("Illum", "%VERTCOLORS", false, None), ["COLOR_0"]);
+        assert_eq!(color_attributes("Illum", "", false, None), ["_COLOR_0"]);
+    }
+
+    /// The meshes of a node hierarchy are built apart from the flat mesh.
+    #[test]
+    fn node_hierarchy_meshes_follow_the_same_color_rule() {
+        let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let node = NmcNode {
+            name: "part".into(),
+            parent_index: None,
+            world_to_bone: identity,
+            bone_to_world: identity,
+            scale: [1.0; 3],
+            geometry_type: 0,
+            properties: Default::default(),
+        };
+        let nmc = || Some(NodeMeshCombo { nodes: vec![node.clone()], material_indices: vec![0] });
+        assert_eq!(color_attributes("HardSurface", "%VERTCOLORS", false, nmc()), ["_COLOR_0"]);
+        assert_eq!(color_attributes("Illum", "%VERTCOLORS", false, nmc()), ["COLOR_0"]);
+    }
+
+    #[test]
+    fn decomposed_meshes_keep_color_0() {
+        assert_eq!(color_attributes("HardSurface", "%VERTCOLORS", true, None), ["COLOR_0"]);
     }
 
     /// Without a `.mtl`, each material id keeps its own (default) glTF
@@ -1444,6 +1514,121 @@ mod tests {
         );
     }
 
+    fn layer_snapshot(diffuse: f32, specular: f32, metallic: f32) -> Option<crate::mtl::MatLayerSnapshot> {
+        Some(crate::mtl::MatLayerSnapshot {
+            shader: "Layer".into(),
+            diffuse: [diffuse; 3],
+            specular: [specular; 3],
+            shininess: 255.0,
+            wear_specular_color: None,
+            wear_glossiness: None,
+            surface_type: Some("metal_solid".into()),
+            metallic,
+        })
+    }
+
+    /// A gloss texture of one texel with a perceptual roughness of 0.6.
+    fn gloss_png() -> Vec<u8> {
+        crate::pipeline::encode_png_rgba(1, 1, vec![153, 153, 153, 255]).unwrap()
+    }
+
+    /// The document of a layered material: paint, with the given shading model, over bare metal.
+    fn painted_layer_doc(
+        palette: Option<crate::mtl::TintPalette>,
+        textured: bool,
+        shading_model: &str,
+    ) -> serde_json::Value {
+        let mut materials = layered_material_file();
+        let paint = materials.materials[0].layers[0].resolved_material.as_mut().unwrap();
+        paint.public_params.push(crate::mtl::PublicParam { name: "ShadingModel".into(), value: shading_model.into() });
+        materials.materials[0].layers[0].tint_color = [0.5, 0.5, 0.5];
+        materials.materials[0].layers[0].snapshot = layer_snapshot(1.0, 0.04, 0.0);
+        materials.materials[0].layers[1].snapshot = layer_snapshot(1.0, 1.0, 1.0);
+        let textures = crate::types::MaterialTextures {
+            layered_base: vec![true],
+            layer_gloss: vec![Some(crate::types::LayerGloss { map: crate::types::LayerGlossMap::Picture(gloss_png()), large_map: 1.0 })],
+            glass_maps: vec![None],
+            ..shared_textures()
+        };
+        let glb = write_glb(
+            GlbInput {
+                root_mesh: Some(triangle_mesh()),
+                root_materials: Some(materials),
+                root_textures: textured.then_some(textures),
+                root_nmc: None,
+                root_palette: palette,
+                skeleton_bones: Vec::new(),
+                children: Vec::new(),
+                interiors: crate::pipeline::LoadedInteriors::default(),
+                animations: Vec::new(),
+            },
+            &mut GlbLoaders {
+                load_textures: &mut |_, _| None,
+                load_interior_mesh: &mut |_| None,
+            },
+            &if textured { textured_opts() } else { default_opts() },
+        )
+        .expect("write_glb failed");
+        glb_json(&glb)
+    }
+
+    /// The surface factors of [`painted_layer_doc`].
+    fn painted_layer_pbr(palette: Option<crate::mtl::TintPalette>, textured: bool) -> serde_json::Value {
+        painted_layer_doc(palette, textured, "0")["materials"][0]["pbrMetallicRoughness"].clone()
+    }
+
+    /// Base colour factor and metallic factor of [`painted_layer_pbr`].
+    fn painted_layer_factors(palette: Option<crate::mtl::TintPalette>, textured: bool) -> ([f32; 3], f64) {
+        let pbr = painted_layer_pbr(palette, textured);
+        // glTF leaves out a factor that has its default of 1.
+        let factor = std::array::from_fn(|i| pbr["baseColorFactor"][i].as_f64().unwrap_or(1.0) as f32);
+        (factor, pbr["metallicFactor"].as_f64().unwrap_or(1.0))
+    }
+
+    /// The texture of a layered material holds the tint of its layers, so the
+    /// factor holds the palette colour only; the wear layer gives no metal.
+    #[test]
+    fn a_layered_texture_takes_each_tint_once_and_no_metal_from_wear() {
+        assert_eq!(painted_layer_factors(Some(named_palette()), true), ([0.1, 0.2, 0.3], 0.0));
+        assert_eq!(painted_layer_factors(None, true), ([1.0, 1.0, 1.0], 0.0));
+    }
+
+    /// The texture holds all of the gloss. Without it the material keeps its own roughness.
+    #[test]
+    fn a_layered_texture_has_its_roughness_in_a_texture() {
+        let textured = painted_layer_pbr(Some(named_palette()), true);
+        assert!(textured["metallicRoughnessTexture"]["index"].is_u64(), "{textured}");
+        assert_eq!(textured["roughnessFactor"].as_f64(), Some(1.0));
+        let flat = painted_layer_pbr(Some(named_palette()), false);
+        assert!(flat["metallicRoughnessTexture"].is_null());
+        assert_eq!(flat["roughnessFactor"].as_f64().unwrap() as f32, layered_material_file().materials[0].roughness());
+    }
+
+    /// `ShadingModel` 1 is ClearCoat, 2 is Paint and 3 is ClearCoat Paint.
+    #[test]
+    fn a_layered_texture_takes_its_clear_coat_from_the_first_layer() {
+        let coat = |textured, model| {
+            let doc = painted_layer_doc(None, textured, model);
+            let coat = doc["materials"][0]["extensions"]["KHR_materials_clearcoat"].clone();
+            let used = doc["extensionsUsed"].as_array().is_some_and(|used| used.contains(&"KHR_materials_clearcoat".into()));
+            assert_eq!(used, coat.is_object());
+            coat
+        };
+        for model in ["1", "3"] {
+            assert_eq!(coat(true, model), serde_json::json!({ "clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.0 }));
+        }
+        assert!(coat(true, "2").is_null());
+        // Flat colours have no layered texture and no coat.
+        assert!(coat(false, "1").is_null());
+    }
+
+    /// Without a texture the factor is the only place for the colour.
+    #[test]
+    fn a_layered_material_without_a_texture_keeps_its_colour() {
+        assert_eq!(painted_layer_factors(Some(named_palette()), false).0, [0.1, 0.2, 0.3]);
+        assert_eq!(painted_layer_factors(None, false).0, [0.5, 0.5, 0.5]);
+    }
+
     #[test]
     fn write_glb_preserves_palette_routing_and_material_set_identity() {
         let glb = write_glb(
@@ -1629,7 +1814,6 @@ mod tests {
         for extension in [
             "KHR_materials_transmission",
             "KHR_materials_ior",
-            "KHR_materials_volume",
             "KHR_materials_emissive_strength",
             "KHR_texture_transform",
         ] {
@@ -1696,30 +1880,8 @@ mod tests {
                 .as_f64()
                 .expect("emissive strength should be present");
         assert!((emissive_strength - 2.4).abs() < 1e-6);
-        assert!(
-            (material["extensions"]["KHR_materials_ior"]["ior"]
-                .as_f64()
-                .unwrap()
-                - 1.65)
-                .abs()
-                < 1e-6
-        );
-        assert!(
-            (material["extensions"]["KHR_materials_volume"]["thicknessFactor"]
-                .as_f64()
-                .unwrap()
-                - 0.12)
-                .abs()
-                < 1e-6
-        );
-        assert!(
-            (material["extensions"]["KHR_materials_volume"]["attenuationDistance"]
-                .as_f64()
-                .unwrap()
-                - 0.75)
-                .abs()
-                < 1e-6
-        );
+        // The glass shader has no `IOR` parameter: the view through a pane is straight.
+        assert_eq!(material["extensions"]["KHR_materials_ior"]["ior"], 1.0);
 
         let fallbacks = material["extras"]["semantic"]["bundled_fallbacks"]
             .as_array()

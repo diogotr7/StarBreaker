@@ -19,6 +19,7 @@ use crate::mtl;
 use crate::nmc::NodeMeshCombo;
 use crate::types::MaterialTextures;
 
+use super::blend_assembly::glb_decal_lift;
 use super::*;
 
 /// Material loading policy at the assembly entry point. The first mode also
@@ -126,18 +127,23 @@ pub fn assemble_glb_with_loadout_with_progress(
     let localization = load_localization_map(p4k);
     let paint_display_names = build_paint_display_name_map(db, &localization);
 
-    // Export root entity (mesh + textures).
+    // Export root entity. A bundled file loads the textures of the root later, in its paint.
+    let root_opts = if opts.kind == ExportKind::Bundled && opts.material_mode.include_textures() {
+        ExportOptions { material_mode: MaterialMode::Colors, ..payload_opts.clone() }
+    } else {
+        payload_opts.clone()
+    };
     let (
         mut root_mesh,
         root_mtl,
-        root_tex,
+        _,
         exported_root_nmc,
         mut root_palette,
         geometry_path,
         material_path,
         mut root_bones,
         root_skeleton_source_path,
-    ) = export_entity_payload(db, p4k, record, &payload_opts)?;
+    ) = export_entity_payload(db, p4k, record, &root_opts)?;
     let mut root_nmc = select_root_nmc(resolved.nmc, exported_root_nmc);
     if let Some(nmc) = root_nmc.as_mut() {
         super::port_nodes::add_missing_port_nodes(p4k, &geometry_path, &resolved.children, &root_bones, nmc);
@@ -497,16 +503,12 @@ pub fn assemble_glb_with_loadout_with_progress(
         Option<mtl::MtlFile>,
         Option<crate::nmc::NodeMeshCombo>,
     )> {
-        if let Some(&index) = preloaded_interior_mesh_indices.get(&preloaded_mesh_key(entry)) {
-            if let Some(asset) = preloaded_interior_meshes
-                .get_mut(index)
-                .and_then(Option::take)
-            {
-                return Some(asset);
-            }
-        }
-
-        load_interior_mesh_asset(p4k, entry, &child_opts, &mut interior_png_cache)
+        let mut asset = preloaded_interior_mesh_indices
+            .get(&preloaded_mesh_key(entry))
+            .and_then(|&index| preloaded_interior_meshes.get_mut(index)?.take())
+            .or_else(|| load_interior_mesh_asset(p4k, entry, &child_opts, &mut interior_png_cache))?;
+        glb_decal_lift::lift_interior(&mut asset.0, &asset.1);
+        Some(asset)
     };
 
     if opts.kind == ExportKind::Decomposed {
@@ -604,6 +606,22 @@ pub fn assemble_glb_with_loadout_with_progress(
     let glb_progress =
         progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
     let phase_start = Instant::now();
+    let lift = glb_decal_lift::GlbDecalLift::new(crate::pipeline::vehicle::query_vehicle_length(db, record));
+    lift.lift_entity(p4k, &mut root_mesh, &root_mtl, root_nmc.as_ref(), &material_path, &geometry_path);
+    lift.lift_children(p4k, &mut child_payloads);
+    log::info!("[timing] lift decals: {:.2}s", phase_start.elapsed().as_secs_f32());
+    // From the materials and the palette of the equipped paint.
+    let root_tex = root_mtl.as_ref().filter(|_| opts.material_mode.include_textures()).map(|materials| {
+        load_material_textures(
+            p4k,
+            materials,
+            root_palette.as_ref(),
+            opts.texture_mip,
+            &mut PngCache::new(),
+            opts.material_mode.include_normals(),
+            opts.material_mode.experimental(),
+        )
+    });
     let glb = crate::gltf::write_glb_with_progress(
         crate::gltf::GlbInput {
             root_mesh: Some(root_mesh),

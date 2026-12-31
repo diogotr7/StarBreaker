@@ -1631,6 +1631,7 @@ pub(crate) fn preload_interior_meshes(
         .collect()
 }
 
+/// Covers all of a palette that a texture takes its look from.
 pub(crate) fn tint_palette_hash(palette: Option<&mtl::TintPalette>) -> u64 {
     use std::hash::{Hash, Hasher};
 
@@ -1643,6 +1644,10 @@ pub(crate) fn tint_palette_hash(palette: Option<&mtl::TintPalette>) -> u64 {
         color[0].to_bits().hash(&mut hasher);
         color[1].to_bits().hash(&mut hasher);
         color[2].to_bits().hash(&mut hasher);
+    }
+    palette.decal_texture.hash(&mut hasher);
+    for color in [palette.decal_color_r, palette.decal_color_g, palette.decal_color_b] {
+        color.map(|color| color.map(f32::to_bits)).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -1766,6 +1771,19 @@ pub(super) mod tests {
     };
     use crate::pipeline::nmc_bridge::mat4_from_array;
     use crate::types::{InteriorPlacement, UiBinding};
+
+    #[test]
+    fn palettes_with_other_decals_do_not_share_textures() {
+        use super::{mtl::TintPalette, tint_palette_hash};
+        let palettes = [
+            TintPalette::default(),
+            TintPalette { decal_texture: Some("Test/rings.tif".into()), ..Default::default() },
+            TintPalette { decal_color_r: Some([0.2; 3]), ..Default::default() },
+            TintPalette { decal_color_g: Some([0.2; 3]), ..Default::default() },
+        ];
+        let hashes = palettes.iter().map(|p| tint_palette_hash(Some(p))).collect::<std::collections::HashSet<_>>();
+        assert_eq!(hashes.len(), palettes.len());
+    }
 
     #[test]
     fn placed_material_wins_when_the_archive_has_it() {

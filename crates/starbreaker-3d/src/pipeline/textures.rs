@@ -8,11 +8,18 @@
 //! `load_normal_texture`, `load_roughness_texture`, `load_package_texture_dds`, `decode_png`.
 
 use starbreaker_dds::{DdsError, DdsFile, DxgiFormat};
+use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
+use crate::glass::{self, GlassMaps};
+use crate::layer_paint;
 use crate::mtl;
-use crate::types::{MaterialTextures, TextureTransformInfo};
+use crate::relief_shade;
+use crate::shader_graph::relief_decal::is_relief_multiply;
+use crate::stencil_decal;
+use crate::types::{LayerGloss, LayerGlossMap, MaterialTextures, TextureTransformInfo};
 
+use super::palette::{layer_specular_texture, srgb_to_linear};
 use super::{TextureContainer, P4kSiblingReader, datacore_path_to_p4k, try_load_mtl};
 
 pub(crate) type PngCache = std::collections::HashMap<String, Option<Vec<u8>>>;
@@ -82,6 +89,9 @@ pub(super) fn empty_material_textures(len: usize) -> MaterialTextures {
         roughness_transform: Vec::with_capacity(len),
         emissive_transform: Vec::with_capacity(len),
         occlusion_transform: Vec::with_capacity(len),
+        layered_base: Vec::with_capacity(len),
+        layer_gloss: Vec::with_capacity(len),
+        glass_maps: Vec::with_capacity(len),
         bundled_fallbacks: Vec::with_capacity(len),
         alpha: vec![None; len],
     }
@@ -187,7 +197,7 @@ pub(super) fn simple_texture_transform(
     make_texture_transform(scale, tex_coord)
 }
 
-pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
+pub(crate) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
     image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .ok()
         .map(|image| image.to_rgba8())
@@ -196,7 +206,7 @@ pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
 /// The PNG file of `image`. A picture that is grey and opaque in every pixel has
 /// one channel in the file: Blender then keeps one byte per pixel on the GPU, not
 /// four, and shows the same picture.
-pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     let mut png_buf = Vec::new();
     let mut out = std::io::Cursor::new(&mut png_buf);
     if image.pixels().all(|pixel| matches!(pixel.0, [r, g, b, 255] if r == g && g == b)) {
@@ -210,15 +220,19 @@ pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     Some(png_buf)
 }
 
+/// The sRGB byte of a linear colour channel.
+pub(crate) fn srgb_byte(linear: f32) -> u8 {
+    (linear_to_srgb(linear) * 255.0).round() as u8
+}
+
+/// An image of one linear colour.
 pub(super) fn make_solid_image(
     width: u32,
     height: u32,
     color: [f32; 3],
     alpha: u8,
 ) -> image::RgbaImage {
-    let red = (color[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-    let green = (color[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-    let blue = (color[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let [red, green, blue] = color.map(srgb_byte);
     image::RgbaImage::from_pixel(
         width.max(1),
         height.max(1),
@@ -260,12 +274,19 @@ pub(super) fn sample_luma(
     (f32::from(pixel[0]) + f32::from(pixel[1]) + f32::from(pixel[2])) / (255.0 * 3.0)
 }
 
+/// The sRGB image times a linear colour.
 pub(super) fn tint_image(image: &image::RgbaImage, color: [f32; 3]) -> image::RgbaImage {
+    if color == [1.0; 3] {
+        return image.clone();
+    }
+    let table = color.map(|factor| -> [u8; 256] {
+        std::array::from_fn(|byte| srgb_byte(srgb_to_linear(byte as f32 / 255.0) * factor))
+    });
     let mut tinted = image.clone();
     for pixel in tinted.pixels_mut() {
-        pixel[0] = (f32::from(pixel[0]) * color[0].clamp(0.0, 1.0)).round() as u8;
-        pixel[1] = (f32::from(pixel[1]) * color[1].clamp(0.0, 1.0)).round() as u8;
-        pixel[2] = (f32::from(pixel[2]) * color[2].clamp(0.0, 1.0)).round() as u8;
+        for (channel, table) in table.iter().enumerate() {
+            pixel[channel] = table[usize::from(pixel[channel])];
+        }
     }
     tinted
 }
@@ -299,7 +320,9 @@ pub(super) fn load_semantic_texture_png(
     load_texture_png(p4k, &path, mip, png_cache)
 }
 
-pub(super) fn load_layer_diffuse_png(
+/// The texture with the colour of a layer: its diffuse texture, or for a bare
+/// metal its specular colour texture.
+pub(super) fn load_layer_colour_png(
     p4k: &MappedP4k,
     layer: &mtl::MatLayer,
     mip: u32,
@@ -312,21 +335,137 @@ pub(super) fn load_layer_diffuse_png(
     let p4k_path = datacore_path_to_p4k(&layer.path);
     let layer_mtl = try_load_mtl(p4k, &p4k_path)?;
     let layer_material = mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?;
-    let texture_path = layer_material.diffuse_tex.as_ref()?;
+    let texture_path = if layer_paint::shows_specular(layer) {
+        layer_specular_texture(layer_material)?
+    } else {
+        layer_material.diffuse_tex.as_deref()?
+    };
     load_texture_png(p4k, texture_path, mip, png_cache)
+}
+
+/// The normal map of a layer. Its alpha is the gloss texture.
+fn layer_normal_gloss_path(p4k: &MappedP4k, layer: &mtl::MatLayer) -> Option<String> {
+    if layer.path.is_empty() {
+        return None;
+    }
+    let layer_mtl = try_load_mtl(p4k, &datacore_path_to_p4k(&layer.path))?;
+    material_normal_gloss_path(mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)?)
+}
+
+/// The large normal map that the shader adds over the mesh to that of the layer
+/// (`LayerAttribs_AddMacroSurface`), and its repeat.
+fn large_normal_map(material: &mtl::SubMaterial) -> Option<(String, Option<TextureTransformInfo>)> {
+    let flags = material.decoded_string_gen_mask();
+    let has = |flag: &str| flags.tokens.iter().any(|token| token.eq_ignore_ascii_case(flag));
+    let large_repeat = match material.shader_family() {
+        mtl::ShaderFamily::HardSurface if has("MACRO_NORMAL_MAP") => {
+            let tiling = material.public_param_f32(&["MacroTiling"]).unwrap_or(1.0);
+            Some(make_texture_transform([tiling; 2], u32::from(has("USE_UV2_FOR_MACRO_MAPS"))))
+        }
+        mtl::ShaderFamily::LayerBlendV2 if has("NORMAL_MAP") => Some(None),
+        _ => None,
+    };
+    let map = material.texture_slots.iter().find(|slot| !slot.is_virtual && slot.slot == "TexSlot3")?;
+    Some((map.path.clone(), large_repeat?))
+}
+
+/// The normal map of a layered paint, and its repeat.
+///
+/// The shader shows the large normal map and that of the layer, both in full.
+/// They repeat differently and glTF has one normal map, so a material with the
+/// large one shows that one: it holds the shape of the part.
+fn layered_normal_map(
+    p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
+    layer: &mtl::MatLayer,
+) -> Option<(String, Option<TextureTransformInfo>)> {
+    large_normal_map(material).or_else(|| Some((layer_normal_gloss_path(p4k, layer)?, layer_repeat(layer))))
+}
+
+/// The repeat of the textures of a layer, which the shader reads with the first UV set.
+fn layer_repeat(layer: &mtl::MatLayer) -> Option<TextureTransformInfo> {
+    make_texture_transform([layer_paint::uv_tiling(layer); 2], 0)
+}
+
+/// The gloss of a layered paint: the alpha of the normal map of its layer, and the
+/// mean of that of the large normal map. The two repeat differently and glTF has
+/// one roughness texture, so the large one gives no picture. With `include_picture`
+/// false that of the layer gives its mean too.
+fn load_layer_gloss(
+    p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
+    layer: &mtl::MatLayer,
+    mip: u32,
+    png_cache: &mut PngCache,
+    include_picture: bool,
+) -> Option<LayerGloss> {
+    let path = layer_normal_gloss_path(p4k, layer)?;
+    let map = if include_picture {
+        LayerGlossMap::Picture(cached_load_keyed(p4k, &path, mip, "@gloss", png_cache, |p4k, path, mip| {
+            let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
+            Some(loaded.package_bytes)
+        })?)
+    } else {
+        LayerGlossMap::Mean(mean_smoothness(p4k, &path, mip, png_cache)?)
+    };
+    // A map with no gloss changes none (`MacroGlossMap` in the shader graph data).
+    let large_map = large_normal_map(material)
+        .and_then(|(path, _)| mean_smoothness(p4k, &path, mip, png_cache))
+        .unwrap_or(1.0);
+    Some(LayerGloss { map, large_map })
+}
+
+/// The means of the textures that the glass shader reads. A texture that is
+/// missing has the value that changes nothing.
+fn load_glass_maps(
+    p4k: &MappedP4k,
+    material: &mtl::SubMaterial,
+    mip: u32,
+    png_cache: &mut PngCache,
+) -> GlassMaps {
+    let path = |flag: &str, slot: &str| {
+        let texture = material.texture_slots.iter().find(|texture| !texture.is_virtual && texture.slot == slot);
+        texture.filter(|_| glass::has_flag(material, flag)).map(|texture| texture.path.clone())
+    };
+    let whole = GlassMaps::default();
+    let mut picture = |path: Option<String>| decode_png(&load_texture_png(p4k, &path?, mip, png_cache)?);
+    let thickness = picture(path("HEIGHT_MAP", "TexSlot8"))
+        .map_or(whole.thickness, |image| mean_channel(&image, 0, |value| f32::from(value) / 255.0));
+    let tint = picture(path("TINT_MAP", "TexSlot4")).map_or(whole.tint, |image| {
+        std::array::from_fn(|channel| mean_channel(&image, channel, |value| srgb_to_linear(f32::from(value) / 255.0)))
+    });
+    let gloss = path("NORMAL_MAP", "TexSlot2").and_then(|path| mean_smoothness(p4k, &path, mip, png_cache));
+    GlassMaps { gloss: gloss.unwrap_or(whole.gloss), thickness, tint }
+}
+
+fn mean_channel(image: &image::RgbaImage, channel: usize, value: impl Fn(u8) -> f32) -> f32 {
+    let sum: f64 = image.pixels().map(|texel| f64::from(value(texel.0[channel]))).sum();
+    (sum / f64::from(image.width() * image.height())) as f32
+}
+
+/// The mean smoothness (0 to 1) in the alpha of a normal map.
+fn mean_smoothness(p4k: &MappedP4k, path: &str, mip: u32, png_cache: &mut PngCache) -> Option<f32> {
+    let mean = cached_load_keyed(p4k, path, mip, "@gloss_mean", png_cache, |p4k, path, mip| {
+        let loaded = load_roughness_texture_status_result(p4k, path, mip, TextureContainer::Png).ok()?;
+        loaded.smoothness_mean.map(|mean| vec![mean])
+    })?;
+    Some(f32::from(mean[0]) / 255.0)
+}
+
+/// The layer that covers a part of the first layer on a new ship.
+fn overlay_layer(material: &mtl::SubMaterial) -> Option<&mtl::MatLayer> {
+    material.layers.get(1).filter(|layer| !layer_paint::is_wear_layer(layer))
 }
 
 pub(super) fn build_layer_source_image(
     p4k: &MappedP4k,
-    material: &mtl::SubMaterial,
     layer: &mtl::MatLayer,
-    palette: Option<&mtl::TintPalette>,
     mip: u32,
     png_cache: &mut PngCache,
     canvas_size: Option<(u32, u32)>,
 ) -> Option<image::RgbaImage> {
-    let color = material.resolved_layer_color(layer, palette);
-    if let Some(layer_png) = load_layer_diffuse_png(p4k, layer, mip, png_cache) {
+    let color = layer_paint::own_colour(layer);
+    if let Some(layer_png) = load_layer_colour_png(p4k, layer, mip, png_cache) {
         return decode_png(&layer_png).map(|image| tint_image(&image, color));
     }
 
@@ -334,24 +473,23 @@ pub(super) fn build_layer_source_image(
     Some(make_solid_image(width, height, color, 255))
 }
 
+/// The layers' own colours. The palette colour is not in them: the base colour
+/// factor holds it (`layer_paint::palette_colour`).
 pub(super) fn build_layered_base_color_texture(
     p4k: &MappedP4k,
     material: &mtl::SubMaterial,
-    palette: Option<&mtl::TintPalette>,
     mip: u32,
     png_cache: &mut PngCache,
 ) -> Option<Vec<u8>> {
     let base_layer = material.layers.first()?;
     let base_image =
-        build_layer_source_image(p4k, material, base_layer, palette, mip, png_cache, None)?;
+        build_layer_source_image(p4k, base_layer, mip, png_cache, None)?;
     let mut output = base_image.clone();
 
-    if let Some(overlay_layer) = material.layers.get(1) {
+    if let Some(overlay_layer) = overlay_layer(material) {
         let overlay_image = build_layer_source_image(
             p4k,
-            material,
             overlay_layer,
-            palette,
             mip,
             png_cache,
             Some((output.width(), output.height())),
@@ -479,6 +617,12 @@ pub(super) fn build_stencil_fallback_texture(
         return None;
     }
 
+    // A decal with a colour sheet and no stencil file shows the sheet.
+    let has_file = first_role_path(material, &[mtl::TextureSemanticRole::Stencil]).is_some();
+    if stencil_decal::ignores_diffuse(material) && !has_file {
+        return None;
+    }
+
     let base_image = base_color_png.and_then(|png| decode_png(png));
     let stencil_image = load_semantic_texture_png(
         p4k,
@@ -530,7 +674,7 @@ pub(super) fn build_stencil_fallback_texture(
         .or_else(|| material.resolved_palette_color(palette))
         .unwrap_or(material.diffuse);
     let opacity = material
-        .public_param_f32(&["StencilOpacity", "DecalDiffuseOpacity", "DecalAlphaMult"])
+        .public_param_f32(&["StencilOpacity", "DecalAlphaMult"])
         .unwrap_or(if material.is_decal() { 0.85 } else { 0.5 })
         .clamp(0.0, 1.0);
     let color = [
@@ -578,6 +722,9 @@ pub(super) fn build_stencil_fallback_texture(
     encode_png(&output)
 }
 
+/// A made-up picture and glow for a screen, whose image the game draws at run
+/// time. A decal with such an image gets none: with nothing drawn into the
+/// image, the decal is empty.
 pub(super) fn build_screen_placeholder_textures(
     material: &mtl::SubMaterial,
     support_mask_png: Option<Vec<u8>>,
@@ -587,7 +734,7 @@ pub(super) fn build_screen_placeholder_textures(
     if !matches!(
         family,
         mtl::ShaderFamily::DisplayScreen | mtl::ShaderFamily::UiPlane
-    ) && !material.has_virtual_input("$RenderToTexture")
+    ) && (material.is_decal() || !material.has_virtual_input("$RenderToTexture"))
     {
         return None;
     }
@@ -831,11 +978,13 @@ pub(crate) fn load_material_textures(
                     | mtl::ShaderFamily::Illum
             );
         let layered_base = if prefer_layered_base {
-            build_layered_base_color_texture(p4k, material, palette, mip, png_cache)
+            build_layered_base_color_texture(p4k, material, mip, png_cache)
         } else {
             None
         };
         let used_layered_base = layered_base.is_some();
+        // Nothing with a repeat of its own is mixed into the picture of the layer.
+        let mut only_layers = used_layered_base;
         let mut diffuse = if used_layered_base {
             layered_base.clone().or(direct_diffuse.clone())
         } else {
@@ -850,15 +999,30 @@ pub(crate) fn load_material_textures(
                 build_illum_blend_texture(p4k, material, diffuse.as_ref(), mip, png_cache)
             {
                 diffuse = Some(blended);
+                only_layers = false;
                 push_fallback_tag(&mut fallback_tags, "illum_blend_fallback");
             }
         }
 
-        if let Some(stencil) =
+        let stencil = if stencil_decal::is_stencil_only(material) {
+            // With no picture the decal draws nothing, whatever its other slots hold.
+            diffuse = None;
+            stencil_decal::base_color_png(p4k, material, palette, mip, png_cache)
+        } else {
             build_stencil_fallback_texture(p4k, material, palette, diffuse.as_ref(), mip, png_cache)
-        {
+        };
+        if let Some(stencil) = stencil {
             diffuse = Some(stencil);
+            only_layers = false;
             push_fallback_tag(&mut fallback_tags, "stencil_fallback");
+        }
+
+        // A relief decal only darkens the surface below: no colour, light or
+        // occlusion of its own.
+        let relief = is_relief_multiply(material);
+        if relief {
+            diffuse = direct_diffuse.as_deref().and_then(relief_shade::base_color_png);
+            push_fallback_tag(&mut fallback_tags, "relief_shade");
         }
 
         if diffuse.is_none() {
@@ -868,88 +1032,45 @@ pub(crate) fn load_material_textures(
             }
         }
 
-        let normal_path = if let Some(path) = material_normal_gloss_path(material) {
-            Some(path)
-        } else {
-            material.layers.first().and_then(|layer| {
-                let p4k_path = datacore_path_to_p4k(&layer.path);
-                try_load_mtl(p4k, &p4k_path).and_then(|layer_mtl| {
-                    layer_mtl
-                        .materials
-                        .first()
-                        .and_then(material_normal_gloss_path)
-                })
-            })
-        };
-
-        let normal = if !include_normals {
-            None
-        } else if let Some(path) = normal_path.as_ref() {
-            if !experimental_textures {
-                if let Some(diffuse_path) = material.diffuse_tex.as_ref() {
-                    if !textures_share_uv_space(diffuse_path, path) {
-                        log::debug!(
-                            "  skipping mismatched normal: diffuse={diffuse_path}, normal={path}"
-                        );
-                        None
-                    } else {
-                        cached_load_keyed(
-                            p4k,
-                            path,
-                            mip,
-                            "@ng",
-                            png_cache,
-                            load_gltf_normal_texture,
-                        )
-                    }
-                } else {
-                    cached_load_keyed(
-                        p4k,
-                        path,
-                        mip,
-                        "@ng",
-                        png_cache,
-                        load_gltf_normal_texture,
-                    )
-                }
-            } else {
-                cached_load_keyed(
-                    p4k,
-                    path,
-                    mip,
-                    "@ng",
-                    png_cache,
-                    load_gltf_normal_texture,
-                )
+        let surface_layer = material.layers.first().filter(|_| used_layered_base);
+        let (normal_path, normal_transform) = match surface_layer {
+            Some(layer) => layered_normal_map(p4k, material, layer).unzip(),
+            None => {
+                let path = material_normal_gloss_path(material)
+                    .or_else(|| layer_normal_gloss_path(p4k, material.layers.first()?));
+                (path, Some(simple_texture_transform(material, Some(mtl::TextureSemanticRole::NormalGloss))))
             }
-        } else {
-            None
         };
-
-        let roughness = if !include_normals {
-            None
-        } else if let Some(path) = normal_path.as_ref() {
-            if !texture_path_is_ddna_normal_gloss(path) {
-                None
-            } else if !experimental_textures
-                && let Some(diffuse_path) = material.diffuse_tex.as_ref()
-                && !textures_share_uv_space(diffuse_path, path)
-            {
-                None
-            } else {
-                cached_load_keyed(p4k, path, mip, "@r", png_cache, load_roughness_texture)
+        let normal_transform = normal_transform.flatten();
+        // A layered paint does not show the diffuse map of the material.
+        let normal_path = normal_path.filter(|path| {
+            let shares_uv_space = experimental_textures
+                || used_layered_base
+                || material.diffuse_tex.as_ref().is_none_or(|diffuse| textures_share_uv_space(diffuse, path));
+            if !shares_uv_space {
+                log::debug!("  skipping mismatched normal: diffuse={:?}, normal={path}", material.diffuse_tex);
             }
-        } else {
-            None
-        };
+            include_normals && shares_uv_space
+        });
+        let normal = normal_path
+            .as_ref()
+            .and_then(|path| cached_load_keyed(p4k, path, mip, "@ng", png_cache, load_gltf_normal_texture));
+        let roughness = normal_path
+            .as_ref()
+            .filter(|path| surface_layer.is_none() && texture_path_is_ddna_normal_gloss(path))
+            .and_then(|path| cached_load_keyed(p4k, path, mip, "@r", png_cache, load_roughness_texture));
 
-        let emissive = build_emissive_texture(
-            material,
-            diffuse.as_ref(),
-            screen_placeholder
-                .as_ref()
-                .map(|(_, emissive)| emissive.clone()),
-        );
+        let emissive = if relief {
+            None
+        } else {
+            build_emissive_texture(
+                material,
+                diffuse.as_ref(),
+                screen_placeholder
+                    .as_ref()
+                    .map(|(_, emissive)| emissive.clone()),
+            )
+        };
         if emissive.is_some() {
             push_fallback_tag(
                 &mut fallback_tags,
@@ -961,8 +1082,10 @@ pub(crate) fn load_material_textures(
             );
         }
 
-        let occlusion =
-            build_occlusion_texture(p4k, material, mip, png_cache).map(|(bytes, source)| {
+        let occlusion = (!relief)
+            .then(|| build_occlusion_texture(p4k, material, mip, png_cache))
+            .flatten()
+            .map(|(bytes, source)| {
                 push_fallback_tag(
                     &mut fallback_tags,
                     if source == "height" {
@@ -981,19 +1104,15 @@ pub(crate) fn load_material_textures(
         textures.occlusion.push(occlusion.clone());
         textures
             .diffuse_transform
-            .push(diffuse.as_ref().and_then(|_| {
-                simple_texture_transform(material, Some(mtl::TextureSemanticRole::BaseColor))
+            .push(diffuse.as_ref().and_then(|_| match surface_layer {
+                Some(layer) if only_layers => layer_repeat(layer),
+                _ => simple_texture_transform(material, Some(mtl::TextureSemanticRole::BaseColor)),
             }));
-        textures
-            .normal_transform
-            .push(normal.as_ref().and_then(|_| {
-                simple_texture_transform(material, Some(mtl::TextureSemanticRole::NormalGloss))
-            }));
-        textures
-            .roughness_transform
-            .push(roughness.as_ref().and_then(|_| {
-                simple_texture_transform(material, Some(mtl::TextureSemanticRole::NormalGloss))
-            }));
+        textures.normal_transform.push(normal_transform.filter(|_| normal.is_some()));
+        textures.roughness_transform.push(match surface_layer {
+            Some(layer) => layer_repeat(layer),
+            None => normal_transform.filter(|_| roughness.is_some()),
+        });
         textures
             .emissive_transform
             .push(emissive.as_ref().and_then(|_| {
@@ -1031,6 +1150,11 @@ pub(crate) fn load_material_textures(
                         })
                 }
             }));
+        textures.layered_base.push(used_layered_base);
+        textures
+            .layer_gloss
+            .push(surface_layer.and_then(|layer| load_layer_gloss(p4k, material, layer, mip, png_cache, include_normals)));
+        textures.glass_maps.push(material.is_glass().then(|| load_glass_maps(p4k, material, mip, png_cache)));
         textures.bundled_fallbacks.push(fallback_tags);
     }
 
@@ -1192,6 +1316,11 @@ pub(crate) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
 /// it; the image of a normal map does not ([`load_normal_texture`]).
 pub(crate) fn has_png_color_encoding(png: &[u8]) -> bool {
     matches!(png.get(PNG_IHDR_END + 4..PNG_IHDR_END + 8), Some(b"sRGB" | b"gAMA"))
+}
+
+/// Whether [`tag_png_color_encoding`] marked `png` as sRGB.
+pub(crate) fn is_srgb_png(png: &[u8]) -> bool {
+    png.get(PNG_IHDR_END + 4..PNG_IHDR_END + 8) == Some(b"sRGB")
 }
 
 pub(crate) fn load_diffuse_texture(
@@ -1593,7 +1722,7 @@ fn smoothness_to_perceptual_roughness(smoothness: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn pack_perceptual_roughness_as_metallic_roughness_png(
+pub(crate) fn pack_perceptual_roughness_as_metallic_roughness_png(
     width: u32,
     height: u32,
     roughness: &[u8],
@@ -1747,6 +1876,15 @@ mod tests {
             authored_textures: Vec::new(),
             authored_child_blocks: Vec::new(),
         }
+    }
+
+    /// The colour is linear, the bytes are sRGB: half of the light of white is byte 188.
+    #[test]
+    fn a_layer_tint_multiplies_the_light_of_the_texture() {
+        let half = image::Rgba([188, 188, 188, 255]);
+        let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
+        assert_eq!(*tint_image(&white, [0.5; 3]).get_pixel(0, 0), half);
+        assert_eq!(*make_solid_image(1, 1, [0.5; 3], 255).get_pixel(0, 0), half);
     }
 
     #[test]

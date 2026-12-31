@@ -395,11 +395,12 @@ pub(crate) fn no_rotation_child_local_matrix(
 fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChildTransform> {
     let mut builder = GlbBuilder::new();
     let dummy_packed = PackedMeshInfo {
-        mesh_idx: 0,
+        mesh_idx: None,
         newly_added_flat_mesh: false,
         vertex: crate::gltf::VertexAccessors::default(),
         submesh_mat_indices: Vec::new(),
         submesh_idx_accessors: Vec::new(),
+        submesh_color_is_paint: Vec::new(),
     };
 
     let scene_nodes =
@@ -4748,7 +4749,7 @@ fn register_livery_usage(
     }
 }
 
-fn material_source_path(
+pub(crate) fn material_source_path(
     p4k: &MappedP4k,
     materials: &MtlFile,
     material_path: &str,
@@ -9900,11 +9901,12 @@ mod tests {
         };
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
-            mesh_idx: 0,
+            mesh_idx: None,
             newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
+            submesh_color_is_paint: Vec::new(),
         };
         builder.build_nmc_hierarchy(&dummy_packed, &root_nmc, &[], false);
         let target_idx = *builder
@@ -9988,11 +9990,12 @@ mod tests {
 
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
-            mesh_idx: 0,
+            mesh_idx: None,
             newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
+            submesh_color_is_paint: Vec::new(),
         };
         let scene: Vec<_> = builder
             .build_nmc_hierarchy(&dummy_packed, &host, &[], false)
@@ -10041,11 +10044,12 @@ mod tests {
         };
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
-            mesh_idx: 0,
+            mesh_idx: None,
             newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
+            submesh_color_is_paint: Vec::new(),
         };
         let scene_nodes: Vec<json::Index<json::Node>> = builder
             .build_nmc_hierarchy(&dummy_packed, &root_nmc, &[], false)

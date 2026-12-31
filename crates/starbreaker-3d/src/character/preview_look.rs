@@ -99,6 +99,7 @@ impl PreviewLook {
         for (key, mut mtl, lengths) in materials {
             // Base colour only: no normal or gloss maps (the preview is a
             // colour check, and each map adds to the payload of each frame).
+            // A layered paint then has the mean of its gloss map.
             let mut set = crate::pipeline::load_material_textures(p4k, &mtl, None, PREVIEW_MIP, &mut png_cache, false, false);
             super::preview_tint::apply(p4k, &mut shaders, &mut mtl, &mut set, PREVIEW_MIP, &lengths);
             textures.insert(key.clone(), set);
