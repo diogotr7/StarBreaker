@@ -53,6 +53,10 @@
 //! assumption and missing-runtime metadata under `provenance`; neither is an acceptance or parity
 //! claim.
 //!
+//! `CENSUS_COVER` (environment): a material file whose first submaterial is
+//! the cover of each submaterial of the census or the inventory, as a caller names it
+//! (`SubMaterial::cover`). Only a family with a `cover` rule uses it.
+//!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
 //! to the leaf name of each input to its source.
@@ -63,7 +67,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::sync::Arc;
 
+use starbreaker_3d::mtl::SubMaterial;
 use starbreaker_3d::shader_graph::missing_data::MissingCause;
 use starbreaker_3d::shader_graph::stencil::is_stencil_only;
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
@@ -204,6 +210,13 @@ fn census_paths(p4k: &MappedP4k, list: Option<&str>) -> Result<Vec<String>, Box<
     })
 }
 
+/// The cover of `CENSUS_COVER`: see the module doc.
+fn census_cover(p4k: &MappedP4k) -> Result<Option<Arc<SubMaterial>>, Box<dyn Error>> {
+    let Ok(path) = std::env::var("CENSUS_COVER") else { return Ok(None) };
+    let file = load_material_file(p4k, &path).ok_or("the file of CENSUS_COVER does not load")?;
+    Ok(Some(Arc::new(file.materials.into_iter().next().ok_or("the file of CENSUS_COVER has no material")?)))
+}
+
 /// One JSON line for each submaterial of each material file: see the module doc.
 fn inventory(p4k_path: &str, out: &std::path::Path, list: Option<&str>) -> Result<(), Box<dyn Error>> {
     use std::io::Write;
@@ -214,11 +227,13 @@ fn inventory(p4k_path: &str, out: &std::path::Path, list: Option<&str>) -> Resul
     std::fs::create_dir_all(&export)?;
     let rows_path = out.join(format!("rows-{}.jsonl", shard.split('/').next().unwrap_or("0")));
     let mut rows = std::io::BufWriter::new(std::fs::File::create(rows_path)?);
+    let cover = census_cover(&p4k)?;
     for path in census_paths(&p4k, list)? {
-        let Some(mtl) = load_material_file(&p4k, &path) else {
+        let Some(mut mtl) = load_material_file(&p4k, &path) else {
             writeln!(rows, "{}", serde_json::json!({ "path": path, "unreadable": true }))?;
             continue;
         };
+        mtl.materials.iter_mut().for_each(|sub| sub.cover = cover.clone());
         for (index, sub) in mtl.materials.iter().enumerate() {
             let mut row = serde_json::json!({
                 "path": path,
@@ -253,13 +268,15 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
     let p4k = MappedP4k::open(p4k_path)?;
     let mut graphs = ShaderGraphs::open(&p4k, None)?;
     let paths = census_paths(&p4k, list)?;
+    let cover = census_cover(&p4k)?;
     let every = families.iter().any(|f| f == "*");
     let spirv_dir = std::env::var_os("CENSUS_SPIRV_DIR").map(std::path::PathBuf::from);
     // family -> (submaterials, translated, reason -> examples, missing-data cause -> count, stencil only)
     type Counts = (usize, usize, BTreeMap<String, Vec<String>>, BTreeMap<&'static str, usize>, usize);
     let mut out: BTreeMap<String, Counts> = BTreeMap::new();
     for path in &paths {
-        let Some(mtl) = load_material_file(&p4k, path) else { continue };
+        let Some(mut mtl) = load_material_file(&p4k, path) else { continue };
+        mtl.materials.iter_mut().for_each(|sub| sub.cover = cover.clone());
         let mut found = BTreeSet::new();
         for sub in &mtl.materials {
             // The engine looks up a shader by name without case, so a shader that

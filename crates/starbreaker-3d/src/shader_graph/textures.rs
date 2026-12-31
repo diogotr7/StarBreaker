@@ -372,6 +372,10 @@ fn resolve(
     out.paths.insert(name, path);
 }
 
+/// The field of a submaterial record with the texture slots of its cover
+/// ([`SubMaterial::cover`]).
+pub(crate) const COVER_SLOTS: &str = "cover_texture_slots";
+
 /// The textures of the material with the sidecar record `record`.
 /// `info(source path)` gives the format of a texture's source file, or why
 /// it has none. `slot_default(shader texture name)` gives what the engine
@@ -399,6 +403,15 @@ pub(crate) fn material_textures(
         for (suffix, rule) in &table.layer_textures {
             let name = format!("{layer_name}_{suffix}");
             resolve(&mut out, name, Some(layer_name), table.family == "HardSurface", rule, slots(layer), info, &mut layer_slot);
+        }
+    }
+    // The cover of another material: its slots are not declarations of the
+    // shader, as those of a layer.
+    if let (Some(cover), Some(slots)) = (&table.cover, record.get(COVER_SLOTS).and_then(|v| v.as_array())) {
+        for (name, rule) in &cover.textures {
+            resolve(&mut out, name.clone(), None, false, rule, Some(slots), info, &mut |_| {
+                EmptySlot::Unknown("a texture of the cover material has no engine slot".to_owned())
+            });
         }
     }
     // A layer that the material does not have and that takes the default

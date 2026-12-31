@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 13;
+pub const CONTRACT_VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +29,9 @@ pub enum InputClass {
     EngineTexture,
     MeshAttribute,
     View,
+    /// A named value of the object, with the default for an object that does
+    /// not have it. Since version 14.
+    ObjectValue,
 }
 
 impl InputClass {
@@ -175,6 +178,10 @@ pub struct GraphInput {
     pub entry: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<PalettePart>,
+    /// The value of an `object_value` for an object that does not have it: a
+    /// constant of the input's type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Ref>,
 }
 
 /// An operand: a constant, the result of an earlier operation, a graph input

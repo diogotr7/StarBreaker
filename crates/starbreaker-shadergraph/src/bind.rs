@@ -21,6 +21,8 @@
 //!   The value of a dither texture is the float `view` input
 //!   [`crate::reads::VIEW_DITHER`]. A leaf [`mesh_leaf`] is a component of a
 //!   mesh attribute that no pixel input carries.
+//! - A leaf with a rule in `object_values` of the table is a component of an
+//!   `object_value` input ([`crate::binding::ObjectValue`]).
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -34,7 +36,7 @@ use rspirv::spirv::BuiltIn;
 
 use crate::Error;
 use crate::binding::MeshSource;
-use crate::contract::{GraphInput, InputClass, MeshAttribute, PalettePart, ValueType};
+use crate::contract::{GraphInput, InputClass, MeshAttribute, PalettePart, Ref, ValueType};
 use crate::graph::{Graph, NodeId, Op};
 use crate::reads::TextureInput;
 use crate::tidy::{Bindings, LeafBinding, TextureBinding};
@@ -142,7 +144,7 @@ pub use crate::time::TIME;
 const COMPONENTS: [&str; 3] = ["x", "y", "z"];
 
 fn blank(name: &str, class: InputClass) -> GraphInput {
-    GraphInput { name: name.to_owned(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None }
+    GraphInput { name: name.to_owned(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None, default: None }
 }
 
 struct Binder<'a> {
@@ -216,6 +218,15 @@ impl Binder<'_> {
             }
             Some(MeshSource::CameraRight(axis)) => {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
+            }
+            Some(MeshSource::Object(value)) => {
+                let mut input = blank(&value.name, InputClass::ObjectValue);
+                input.default = match value.default[..] {
+                    [x] => Some(Ref::Float(x)),
+                    [x, y, z] => Some(Ref::Vector([x, y, z])),
+                    _ => return Err(Error::Malformed(format!("the default of {} is not a float or a vector", value.name))),
+                };
+                return self.value(input, value.component);
             }
             None if name == VIEW_DISTANCE => return self.value(blank(VIEW_DISTANCE, InputClass::View), None),
             None if name == VIEW_NORMAL => return self.value(blank(VIEW_TANGENT, InputClass::View), Some(2)),

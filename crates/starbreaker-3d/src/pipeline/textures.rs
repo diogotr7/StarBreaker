@@ -1724,6 +1724,7 @@ mod tests {
     fn test_material() -> mtl::SubMaterial {
         mtl::SubMaterial {
             editable: Default::default(),
+            cover: None,
             decal_alpha: None,
             name: String::new(),
             shader: "HardSurface".to_string(),

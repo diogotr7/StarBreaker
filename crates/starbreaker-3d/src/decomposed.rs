@@ -151,6 +151,8 @@ struct ExtractedMaterialEntry {
     layer_exports: Vec<LayerTextureExport>,
     derived_texture_exports: Vec<TextureExportRef>,
     ddna_derivations: Vec<TextureDerivationStatus>,
+    /// The slots of [`SubMaterial::cover`].
+    cover_slot_exports: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Clone)]
@@ -3216,25 +3218,28 @@ fn extract_material_entry(
     source_material_path: &str,
     texture_container: TextureContainer,
 ) -> ExtractedMaterialEntry {
-    let mut derived_texture_exports = Vec::new();
-    let mut ddna_derivations = Vec::new();
-    for path in normal_gloss_ddna_source_paths(material) {
-        let (roughness_texture, derivation_status) = export_ddna_roughness_asset_with_status(
-            files,
-            p4k,
-            texture_cache,
-            ddna_status_cache,
-            roughness_cache,
-            &path,
-            texture_mip,
-            existing_asset_paths,
-            texture_container,
-        );
-        if let Some(roughness_texture) = roughness_texture {
-            derived_texture_exports.push(roughness_texture);
+    let mut derive_ddna = |files: &mut OutputFiles, texture_cache: &mut HashMap<_, _>, material: &SubMaterial| {
+        let mut derived = Vec::new();
+        let mut statuses = Vec::new();
+        for path in normal_gloss_ddna_source_paths(material) {
+            let (roughness_texture, derivation_status) = export_ddna_roughness_asset_with_status(
+                files,
+                p4k,
+                texture_cache,
+                ddna_status_cache,
+                roughness_cache,
+                &path,
+                texture_mip,
+                existing_asset_paths,
+                texture_container,
+            );
+            derived.extend(roughness_texture);
+            statuses.push(derivation_status);
         }
-        ddna_derivations.push(derivation_status);
-    }
+        (derived, statuses)
+    };
+    let (derived_texture_exports, ddna_derivations) = derive_ddna(files, texture_cache, material);
+    let cover_derivations = material.cover.as_deref().map(|cover| derive_ddna(files, texture_cache, cover).1);
     let ddna_smoothness_sources = exported_ddna_smoothness_sources(&ddna_derivations);
 
     let semantic_slots = material.semantic_texture_slots();
@@ -3435,12 +3440,36 @@ fn extract_material_entry(
         })
         .collect::<Vec<_>>();
 
+    let cover_slot_exports = material.cover.as_deref().zip(cover_derivations).map(|(cover, derivations)| {
+        let smoothness_sources = exported_ddna_smoothness_sources(&derivations);
+        cover
+            .semantic_texture_slots()
+            .iter()
+            .map(|binding| {
+                build_slot_export_value(
+                    files,
+                    p4k,
+                    png_cache,
+                    texture_cache,
+                    binding,
+                    cover,
+                    source_material_path,
+                    texture_mip,
+                    existing_asset_paths,
+                    &smoothness_sources,
+                    texture_container,
+                )
+            })
+            .collect()
+    });
+
     ExtractedMaterialEntry {
         slot_exports,
         direct_texture_exports,
         layer_exports,
         derived_texture_exports,
         ddna_derivations,
+        cover_slot_exports,
     }
 }
 
@@ -3561,8 +3590,19 @@ pub(crate) fn survey_submaterial_json(material: &SubMaterial, source_material_pa
         layer_exports: Vec::new(),
         derived_texture_exports: Vec::new(),
         ddna_derivations: Vec::new(),
+        cover_slot_exports: None,
     };
     build_submaterial_json(material, source_material_path, "", &material.name, index, &extracted)
+}
+
+/// The texture slots of a cover material ([`SubMaterial::cover`]) for a survey that writes no image,
+/// with the role and the attached image that an export finds.
+pub(crate) fn survey_cover_slots(cover: &SubMaterial) -> Vec<serde_json::Value> {
+    let slots = cover.semantic_texture_slots();
+    slots.iter().map(|s| serde_json::json!({
+        "slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path,
+        "role": s.role.as_str(), "alpha_semantic": ddna_alpha_semantic(&s.path, s.role),
+    })).collect()
 }
 
 fn build_submaterial_json(
@@ -3734,6 +3774,9 @@ fn build_submaterial_json(
                 .collect(),
         ),
     );
+    if let Some(slots) = &extracted.cover_slot_exports {
+        value[crate::shader_graph::textures::COVER_SLOTS] = slots.clone().into();
+    }
     value["emissive"] = crate::material_semantics::emissive(material);
     value["alpha_config"] = crate::material_semantics::alpha_config(material);
     value["decal"] = crate::material_semantics::decal(material).unwrap_or(serde_json::Value::Null);
@@ -7011,6 +7054,7 @@ mod tests {
     pub(super) fn sample_submaterial() -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            cover: None,
             decal_alpha: None,
             name: "hull_panel".into(),
             shader: "LayerBlend_V2".into(),
@@ -7899,6 +7943,7 @@ mod tests {
             },
         };
         let extracted = vec![ExtractedMaterialEntry {
+            cover_slot_exports: None,
             slot_exports: vec![serde_json::json!({
                 "slot": "TexSlot1",
                 "role": "base_color",
@@ -8456,6 +8501,7 @@ mod tests {
             layer_exports: Vec::new(),
             derived_texture_exports: Vec::new(),
             ddna_derivations: Vec::new(),
+            cover_slot_exports: None,
         }];
 
         let value = build_material_sidecar_value(
@@ -8527,6 +8573,7 @@ mod tests {
             layer_exports: Vec::new(),
             derived_texture_exports: Vec::new(),
             ddna_derivations: Vec::new(),
+            cover_slot_exports: None,
         }];
 
         let value = build_material_sidecar_value(

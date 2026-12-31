@@ -1,5 +1,5 @@
 {
-    "contract_version": 13, "family": "Test", "variant_key": "0123456789abcdef",
+    "contract_version": 14, "family": "Test", "variant_key": "0123456789abcdef",
     "source": {"spirv_hash": "hand made", "translator_version": "hand made"},
     "inputs": [
         {"name": "colour", "class": "mesh_attribute", "type": "vector", "attribute": "color"},

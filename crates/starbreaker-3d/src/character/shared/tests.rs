@@ -399,6 +399,7 @@ fn rig_glb_poses_parts_through_the_skin() {
 fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     let sub = |name: &str| crate::mtl::SubMaterial {
         editable: Default::default(),
+        cover: None,
         decal_alpha: None,
         name: name.into(),
         shader: "Illum".into(),

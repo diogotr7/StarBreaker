@@ -97,10 +97,15 @@ fn ref_json(arg: &Ref) -> Value {
 }
 
 fn input_json(input: &GraphInput) -> Value {
-    json!({
+    let mut fields = json!({
         "name": input.name, "input_class": text(input.class), "value_type": text(input.value_type),
         "encoding": text(input.encoding), "attribute": text(input.attribute), "entry": input.entry, "part": text(input.part),
-    })
+    });
+    // The recorded names are those of inputs without this field.
+    if let Some(default) = &input.default {
+        fields["default"] = text(default);
+    }
+    fields
 }
 
 #[cfg(test)]

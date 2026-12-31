@@ -15,8 +15,94 @@
   "view_prefixes": [
     "CB_PER_VIEW_COMMON."
   ],
-  "runtime_values": {
-    "SurfaceParamsBuffer.0[*].isZUp": "the planet's surface-group parameters (SSurfaceParams of the include OrganicPlanetIntegration, StructuredBuffer SurfaceParamsBuffer at SRV_PlanetSurfaceGroups): %PLANET_DRIVEN_SHADING reads isZUp for the slope blend of the planet's accumulation layer; the engine fills the buffer from the planet the object stands on, and no material data has it"
+  "object_values": {
+    "bedrock_color": {
+      "leaves": ["in.var.BEDROCK_COLOR.x", "in.var.BEDROCK_COLOR.y", "in.var.BEDROCK_COLOR.z"],
+      "default": [0.5, 0.5, 0.5],
+      "why": "engine: the fallback of the vertex shader for an object with the planet shading off (OrganicPlanetIntegration of the shader cache): the member g_OrganicBedrockFallbackColour of CB_PER_VIEW_COMMON, 0.5 in each channel in a captured frame (WOR-4745)"
+    },
+    "bedrock_gloss": {
+      "leaves": ["in.var.BEDROCK_GLOSS"],
+      "default": [0.5],
+      "why": "engine: the fallback of the vertex shader for an object with the planet shading off (OrganicPlanetIntegration of the shader cache): the member g_OrganicBedrockFallbackColour.w of CB_PER_VIEW_COMMON, 0.5 in each channel in a captured frame (WOR-4745)"
+    },
+    "ground_color": {
+      "leaves": ["in.var.GROUND_COLOR.x", "in.var.GROUND_COLOR.y", "in.var.GROUND_COLOR.z"],
+      "default": [0.5, 0.5, 0.5],
+      "why": "engine: the fallback of the vertex shader for an object with the planet shading off (OrganicPlanetIntegration of the shader cache): the member g_OrganicSoilFallbackColour of CB_PER_VIEW_COMMON, 0.5 in each channel in a captured frame (WOR-4745)"
+    },
+    "ground_gloss": {
+      "leaves": ["in.var.GROUND_GLOSS"],
+      "default": [0.5],
+      "why": "engine: the fallback of the vertex shader for an object with the planet shading off (OrganicPlanetIntegration of the shader cache): the member g_OrganicSoilFallbackColour.w of CB_PER_VIEW_COMMON, 0.5 in each channel in a captured frame (WOR-4745)"
+    },
+    "up_direction": {
+      "leaves": ["in.var.UPDIR_ZS.x", "in.var.UPDIR_ZS.y", "in.var.UPDIR_ZS.z"],
+      "default": [0.0, 0.0, 1.0],
+      "why": "assumed: the Z axis of the scene. The value is in the axes of the scene, as the mesh attribute normal"
+    },
+    "cover_color": {
+      "leaves": ["SurfaceParamsBuffer.0[*].albedo.x", "SurfaceParamsBuffer.0[*].albedo.y", "SurfaceParamsBuffer.0[*].albedo.z"],
+      "default": [0.5, 0.5, 0.5],
+      "why": "engine: group 0 takes the ground colour, so the default is that of ground_color. The caller puts the ground colour here for a group that uses it"
+    },
+    "cover_smoothness": {
+      "leaves": ["SurfaceParamsBuffer.0[*].smoothness"],
+      "default": [0.2],
+      "why": "engine: the shader's own test values, GetSurfaceParams with USE_HARDCODED_PARAMS in the include OrganicPlanetIntegration, group 0. The index of the buffer is always the surface group of the object, so the values of one group are enough"
+    },
+    "cover_slope_limit": {
+      "leaves": ["SurfaceParamsBuffer.0[*].slopeThreshold"],
+      "default": [0.984807753],
+      "why": "engine: the shader's own test values, GetSurfaceParams with USE_HARDCODED_PARAMS in the include OrganicPlanetIntegration, group 0. The index of the buffer is always the surface group of the object, so the values of one group are enough"
+    },
+    "cover_falloff": {
+      "leaves": ["SurfaceParamsBuffer.0[*].blendFalloff"],
+      "default": [0.6],
+      "why": "engine: the shader's own test values, GetSurfaceParams with USE_HARDCODED_PARAMS in the include OrganicPlanetIntegration, group 0. The engine raises a smaller number to 0.001 there. The index of the buffer is always the surface group of the object, so the values of one group are enough"
+    },
+    "cover_faces_up": {
+      "leaves": ["SurfaceParamsBuffer.0[*].isZUp"],
+      "default": [1.0],
+      "why": "engine: the shader's own test values, GetSurfaceParams with USE_HARDCODED_PARAMS in the include OrganicPlanetIntegration, group 0. The index of the buffer is always the surface group of the object, so the values of one group are enough"
+    }
+  },
+  "cover": {
+    "flag": "PLANET_DRIVEN_SHADING",
+    "words": {
+      "CB_PER_VIEW_COMMON.g_PlanetParams.x": 1,
+      "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtColor": 160
+    },
+    "textures": {
+      "SurfaceGroupAlbedo": {
+        "slot": "TexSlot1"
+      },
+      "SurfaceGroupNormal": {
+        "slot": "TexSlot2"
+      },
+      "SurfaceGroupGloss": {
+        "slot": "TexSlot2",
+        "attached": true
+      },
+      "SurfaceGroupHeight": {
+        "slot": "TexSlot3"
+      }
+    },
+    "why": "engine: bit 0 of g_PlanetParams.x is the switch GetOrganicPlanetShadingEnabled. In dirtColor (DecodeInstancePlanetIntegration of FXConstantDefs) the bits 4 to 7 with the value 10 say that the bits 0 to 3 are the surface group: here group 0. The arrays have three elements for each group, and the shader reads the first"
+  },
+  "view_constants": {
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[0].x": {"value": 1.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[0].y": {"value": 0.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[0].z": {"value": 0.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[1].x": {"value": 0.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[1].y": {"value": 1.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[1].z": {"value": 0.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[2].x": {"value": 0.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[2].y": {"value": 0.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetTransform[2].z": {"value": 1.0, "assumed": "assumed: no turn. The shader turns the normal into the axes of the planet, where the up direction is. The graph has the up direction in the axes of the scene"},
+    "CB_PER_VIEW_COMMON.g_PlanetDisplacementData.w": {"value": 0.0, "assumed": "assumed: 0, the switch GetV5PlanetShadingEnabled is off. It only selects where the surface group comes from, and the instance gives that"},
+    "in.var.GLOBAL_SLOPE": {"value": 0.0, "assumed": "assumed: 0, false: bBedrock says that the object is a part of the ground. A placed object is not"},
+    "SurfaceParamsBuffer.0[*].useGroundColor": {"value": 0.0, "assumed": "assumed: 0, false: cover_color already is the ground colour for a group that uses it"}
   },
   "layer_words": {
     "DiffRGB_DetailDiff": [
@@ -780,6 +866,8 @@
     "Organic_DamageBurnNormalTex": {"slot": "TexSlot6"},
     "Organic_DamageDentNormalTex": {"slot": "TexSlot7"},
     "Organic_DamageMask": {"slot": "TexSlot8"},
+    "AccumulationMask": {"slot": "TexSlot10"},
+    "MacroOverlayMap": {"slot": "TexSlot11"},
     "MacroGlossMap": {
       "slot": "TexSlot2",
       "attached": true,

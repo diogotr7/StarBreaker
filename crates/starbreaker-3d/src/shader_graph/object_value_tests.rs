@@ -1,0 +1,219 @@
+//! LIVE proof of the values of the object and of the cover (WOR-4771): the
+//! compiled shader of the game and the graph of the material give the same
+//! surface for the same fixed values.
+//!
+//! The shader side is the reference interpreter on the SPIR-V. Its leaves get
+//! the values of the binding: those of the material, the words of the engine,
+//! and for each [`MeshSource::Object`] the fixed value of the object. The graph
+//! side is the variant that the export writes (the export itself proves the
+//! written file against the variant, `tidy::check`). Its inputs get the values
+//! that the export writes for the material ([`Variant::live`]).
+//!
+//! The paths are test subjects, never production selectors. Set STARBREAKER_TEST_P4K to an
+//! archive path, or use normal discovery.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use starbreaker_p4k::MappedP4k;
+use starbreaker_shadergraph::binding::{MeshSource, TableBinding};
+use starbreaker_shadergraph::difftest::RandomInputs;
+use starbreaker_shadergraph::graph::{Inputs, Kind, TexMode, TexRead};
+use starbreaker_shadergraph::interp::interpret;
+use starbreaker_shadergraph::variant::{Binding, LiveValue, Variant};
+use starbreaker_shadergraph::{MeshAttribute, Module};
+
+use super::{ShaderGraphs, TRANSLATOR_STACK, load_material_file};
+use crate::mtl::SubMaterial;
+
+/// A rock whose vertex stage has a tessellation shader, and one without.
+const SUBJECTS: [(&str, &str); 2] = [
+    ("objects/planets/flora/moss/moss_blobs_02/moss_blobs_02_green.mtl", "rock_a"),
+    ("objects/planets/flora/bush/sunset_berry_01/sunset_berry_01_green.mtl", "bark"),
+];
+const COVERS: &str = "Data\\Materials\\planets\\layers\\surfacegroups\\";
+const TRIALS: u64 = 48;
+
+type Values = BTreeMap<&'static str, [f32; 3]>;
+
+/// The values of an object in snow. `shade` changes the colours.
+fn place(shade: f32) -> Values {
+    BTreeMap::from([
+        ("ground_color", [0.30 * shade, 0.20, 0.10]),
+        ("ground_gloss", [0.25, 0.0, 0.0]),
+        ("bedrock_color", [0.12, 0.18 * shade, 0.24]),
+        ("bedrock_gloss", [0.40, 0.0, 0.0]),
+        ("up_direction", [0.0, 0.6, 0.8]),
+        ("cover_color", [0.70, 0.75, 0.80 * shade]),
+        ("cover_smoothness", [0.35, 0.0, 0.0]),
+        ("cover_slope_limit", [0.1, 0.0, 0.0]),
+        ("cover_falloff", [0.5, 0.0, 0.0]),
+        ("cover_faces_up", [1.0, 0.0, 0.0]),
+    ])
+}
+
+/// One pixel: what the shader and the graph read.
+struct Pixel<'a> {
+    seed: u64,
+    binding: &'a TableBinding<'a>,
+    mesh: &'a BTreeMap<String, MeshSource>,
+    object: &'a Values,
+    /// The texture arrays of the cover: another image than the others.
+    cover_images: &'a BTreeSet<String>,
+    /// The values of the inputs of the graph. The shader has no such leaf.
+    live: &'a BTreeMap<String, LiveValue>,
+}
+
+impl Pixel<'_> {
+    fn random(&self, name: &str) -> f32 {
+        f32::from_bits(RandomInputs { seed: self.seed }.leaf(Kind::F, name))
+    }
+
+    /// A tangent frame of the world and values from 0 to 1 for the others.
+    fn attribute(&self, attribute: MeshAttribute, component: u8) -> f32 {
+        let c = usize::from(component);
+        let unit = |v: [f32; 3]| {
+            let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            v.map(|x| x / length)
+        };
+        let cross = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
+        let turn = self.seed as f32 * 0.7;
+        let normal = unit([turn.sin(), 0.4, turn.cos()]);
+        let tangent = unit(cross([0.0, 1.0, 0.0], normal));
+        match attribute {
+            MeshAttribute::Normal => normal[c],
+            MeshAttribute::Tangent => tangent[c],
+            MeshAttribute::Bitangent => cross(normal, tangent)[c],
+            _ => self.random(&format!("{attribute:?}.{c}")).abs().fract(),
+        }
+    }
+}
+
+impl Inputs for Pixel<'_> {
+    fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+        if let Some(live) = self.live.get(name) {
+            return live.value.unwrap_or_else(|| panic!("the material has no value for {name}")).to_bits();
+        }
+        if let Some((attribute, component)) = starbreaker_shadergraph::bind::parse_mesh_leaf(name) {
+            return self.attribute(attribute, component).to_bits();
+        }
+        if let Some([a, b]) = self.binding.product(name) {
+            return (f32::from_bits(self.leaf(kind, &a)) * f32::from_bits(self.leaf(kind, &b))).to_bits();
+        }
+        match self.mesh.get(name) {
+            Some(MeshSource::Attribute { attribute, component }) => return self.attribute(*attribute, *component).to_bits(),
+            Some(MeshSource::Constant(value)) => return value.to_bits(),
+            Some(MeshSource::UvAffine([u, v, u2, v2, offset])) => {
+                let uv = |set, c| self.attribute(set, c);
+                let (a, b) = (MeshAttribute::Uv, MeshAttribute::Uv2);
+                return (u * uv(a, 0) + v * uv(a, 1) + u2 * uv(b, 0) + v2 * uv(b, 1) + offset).to_bits();
+            }
+            Some(MeshSource::Object(value)) => {
+                let number = self.object[value.name.as_str()][usize::from(value.component.unwrap_or(0))];
+                return if kind == Kind::F { number.to_bits() } else { u32::from(number > 0.5) };
+            }
+            _ => {}
+        }
+        if let Some(bits) = self.binding.value(kind, name) {
+            return bits;
+        }
+        if let Some(value) = self.binding.constant(name).filter(|_| kind == Kind::F) {
+            return value.to_bits();
+        }
+        RandomInputs { seed: self.seed }.leaf(kind, name)
+    }
+
+    fn texture(&mut self, read: &TexRead, coords: &[f32], _: Option<f32>) -> [f32; 4] {
+        if let Some(texel) = self.binding.constant_texture(&read.image) {
+            return texel;
+        }
+        let image = if self.cover_images.contains(&read.image) { "cover" } else { "material" };
+        let read = TexRead { image: image.to_owned(), sampler: String::new(), mode: TexMode::Auto, coords: 2 };
+        RandomInputs { seed: 0 }.texture(&read, &coords[..2], None)
+    }
+}
+
+/// The colour of `variant` in each trial, after the comparison with `module`.
+fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel<'a>, what: &str) -> Vec<[f32; 3]> {
+    // Channels that no surface value reads are 0 in the variant (`drawn`):
+    // the opacity of the albedo, and the last two of the specular target.
+    let targets = starbreaker_shadergraph::tidy::surface::Targets::from_roots(&(0..variant.roots.len() as u32).collect::<Vec<_>>()).unwrap();
+    let unread = [targets.albedo[3], targets.specular[2], targets.specular[3]];
+    let (mut colours, mut wrong) = (Vec::new(), Vec::new());
+    for seed in 0..TRIALS {
+        let shader = interpret(module, &mut pixel(seed)).unwrap();
+        let ours = variant.graph.evaluate(&variant.roots, &mut pixel(seed));
+        assert_eq!(ours[variant.roots.len() - 1] != 0, shader.discarded, "{what}, trial {seed}: the discard");
+        let ours: Vec<f32> = ours.into_iter().map(f32::from_bits).collect();
+        for target in 0..3 {
+            let name = format!("SV_TARGET{target}");
+            let (_, value) = shader.outputs.iter().find(|(output, _)| output.ends_with(&name)).expect("a G-buffer target");
+            let mut bits = Vec::new();
+            value.flatten(&mut bits);
+            for (channel, want) in bits.into_iter().map(f32::from_bits).enumerate() {
+                let place = target * 4 + channel;
+                if shader.discarded || unread.contains(&(place as u32)) {
+                    continue;
+                }
+                let got = ours[place];
+                if !(want.is_finite() && (want - got).abs() <= 1e-3 * want.abs().max(1.0)) {
+                    wrong.push(format!("trial {seed}, target {target} channel {channel}: the shader gives {want}, the graph {got}"));
+                }
+            }
+        }
+        colours.push([ours[0], ours[1], ours[2]]);
+    }
+    assert!(wrong.is_empty(), "{what}: {} values differ:\n{}", wrong.len(), wrong.join("\n"));
+    colours
+}
+
+fn the_graph_has_the_colour_of_the_shader_body() {
+    let path = std::env::var_os("STARBREAKER_TEST_P4K")
+        .map(std::path::PathBuf::from)
+        .or_else(|| starbreaker_common::discover::find_p4k().ok().map(|p| p.path));
+    let Some(path) = path else {
+        eprintln!("skipping: no Data.p4k installed");
+        return;
+    };
+    let p4k = MappedP4k::open(path).unwrap();
+    let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
+    let cover = p4k.entries().iter().map(|e| &e.name).find(|n| n.starts_with(COVERS) && n.ends_with(".mtl")).expect("a cover material");
+    let cover = load_material_file(&p4k, cover).unwrap().materials.into_iter().next().unwrap();
+    for (path, name) in SUBJECTS {
+        let file = load_material_file(&p4k, path).unwrap();
+        let bare = file.materials.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{path} has no {name}"));
+        let covered = SubMaterial { cover: Some(Arc::new(cover.clone())), ..bare.clone() };
+        let mut run = |sub: &SubMaterial, object: Values| {
+            graphs.material_graph(&p4k, sub).unwrap_or_else(|why| panic!("{path} {name}: {why}"));
+            let table = graphs.shared.table(&sub.shader).unwrap();
+            let prepared = graphs.prepare(table, sub).unwrap();
+            let (sizes, averages) = (graphs.material_texture_sizes(&p4k, sub), graphs.layer_texture_averages(&p4k, sub));
+            let source = graphs.shared.opened().unwrap();
+            let (variant, mesh) = graphs
+                .shared
+                .specialized(source, table, sub, &prepared, false, BTreeMap::new(), sizes.clone(), averages.clone())
+                .unwrap();
+            let mut values = graphs.shared.values(source, table, sub, false);
+            (values.mesh, values.texture_sizes, values.texture_averages) = (mesh, sizes, averages);
+            let rule = &graphs.shared.tables[table];
+            let cover_images = rule.cover.iter().flat_map(|cover| cover.textures.keys().cloned()).collect();
+            let binding = TableBinding::new(rule, &values);
+            let module = Module::parse(&prepared.selected.colour.spirv).unwrap();
+            let pixel = |seed| Pixel { seed, binding: &binding, mesh: &values.mesh, object: &object, cover_images: &cover_images, live: &variant.live };
+            compared(&module, &variant, pixel, &format!("{path} {name}, cover: {}", sub.cover.is_some()))
+        };
+        let plain = run(bare, place(1.0));
+        let snow = run(&covered, place(1.0));
+        assert_ne!(plain, snow, "{path} {name}: the cover changes the colour");
+        assert_ne!(snow, run(&covered, place(0.5)), "{path} {name}: the values of the object change the colour");
+    }
+}
+
+#[test]
+fn the_graph_has_the_colour_of_the_shader_for_fixed_values_of_the_object() {
+    // The passes recurse one time for each nested construct of the shader.
+    let body = std::thread::Builder::new().stack_size(TRANSLATOR_STACK).spawn(the_graph_has_the_colour_of_the_shader_body).unwrap();
+    if let Err(panic) = body.join() {
+        std::panic::resume_unwind(panic);
+    }
+}

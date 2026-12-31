@@ -24,6 +24,12 @@
 //!   domain shader link by location, and the vertex and the hull shader too,
 //!   but the hull shader can number them differently, so they match by name.
 //! - A texture that the domain shader reads is 0, as in the vertex probe.
+//!   A texture that the *vertex* shader reads stops the probe, except in
+//!   [`probe_tessellated_with_vertex_textures`], the last fallback (the twin of
+//!   [`Probed::with_vertex_textures`]): each output that reads one is
+//!   [`crate::vertex::Component::VertexTexture`]. Organic
+//!   `%PLANET_DRIVEN_SHADING` with a displacement reads the planet's colour
+//!   tables in its vertex shader (WOR-4771).
 //!
 //! The export index of `starbreaker-3d` does not see a change here: a change
 //! to what [`classify_tessellated`] gives needs a new `SELECT_VERSION` in
@@ -36,8 +42,8 @@ use rspirv::spirv::BuiltIn;
 use crate::Error;
 use crate::graph::{Graph, NodeId, Op};
 use crate::module::Module;
-use crate::translate::translate;
-use crate::vertex::{Probed, VertexLayout, output_locations, static_streams};
+use crate::translate::{Translation, translate};
+use crate::vertex::{Probed, VertexLayout, supported};
 
 /// The outputs of the domain shader `domain` that the vertex shader `vertex`
 /// feeds, or nothing if `vertex` is not the shader of a static mesh.
@@ -48,12 +54,24 @@ pub fn classify_tessellated(vertex: &Module, domain: &Module) -> Result<Option<V
 /// The domain shader `domain` that the vertex shader `vertex` feeds, ready
 /// to probe, or nothing if `vertex` is not the shader of a static mesh.
 pub fn probe_tessellated(vertex: &Module, domain: &Module) -> Result<Option<Probed>, Error> {
-    let Some(streams) = static_streams(vertex)? else { return Ok(None) };
-    let v = translate(vertex)?;
-    let d = translate(domain)?;
-    let mut graph = v.graph;
-    let outputs = compose(&mut graph, &v.outputs, &d.graph, &d.outputs).map_err(Error::Malformed)?;
-    Ok(Some(Probed::from_parts(graph, outputs, output_locations(domain), streams)))
+    let Some(stage) = Probed::new(vertex)? else { return Ok(None) };
+    on_corner(stage, domain, translate(domain)?).map(Some)
+}
+
+/// [`probe_tessellated`] for a vertex shader that can also read textures
+/// ([`Probed::with_vertex_textures`]). Nothing too for a shader of the pair
+/// that the translator does not support yet.
+pub fn probe_tessellated_with_vertex_textures(vertex: &Module, domain: &Module) -> Result<Option<Probed>, Error> {
+    let Some(stage) = Probed::with_vertex_textures(vertex)? else { return Ok(None) };
+    let Some(translated) = supported(translate(domain))? else { return Ok(None) };
+    on_corner(stage, domain, translated).map(Some)
+}
+
+/// The domain shader `domain` (`translated`) after the vertex stage `stage`.
+fn on_corner(stage: Probed, domain: &Module, translated: Translation) -> Result<Probed, Error> {
+    stage.with_domain(domain, |graph, vertex| {
+        compose(graph, vertex, &translated.graph, &translated.outputs).map_err(Error::Malformed)
+    })
 }
 
 /// The value of an input leaf of the domain shader at corner 0 of a patch
@@ -177,13 +195,11 @@ mod tests {
         assert!(err.contains("in.var.SHADE[0]"), "{err}");
     }
 
-    /// WOR-1335: a texture that the domain shader reads (a height map that
-    /// moves the UV) reads 0 in this probe, as before. Only the last vertex
-    /// probe names such an output `Component::VertexTexture`.
-    #[test]
-    fn a_texture_of_the_domain_stage_is_not_a_vertex_texture_value() {
+    /// The component of a UV output that is the input plus the texel of
+    /// `HeightMap`, in a probe whose vertex shader reads `vertex_textures`.
+    fn component_with_texture(vertex_textures: &[&str]) -> crate::vertex::Component {
         use crate::graph::{TexMode, TexRead};
-        use crate::vertex::{Component, Stream};
+        use crate::vertex::Stream;
         let mut g = Graph::new();
         let u = g.leaf(Kind::F, "in.var.TEXCOORD0.x");
         let read = TexRead { image: "HeightMap".into(), sampler: "S".into(), mode: TexMode::Lod, coords: 2 };
@@ -194,7 +210,21 @@ mod tests {
         let outputs = BTreeMap::from([("out.var.UV".to_owned(), vec![out])]);
         let locations = BTreeMap::from([("out.var.UV".to_owned(), 0)]);
         let streams = vec![("in.var.TEXCOORD0".to_owned(), Stream::Uv)];
-        let layout = Probed::from_parts(g, outputs, locations, streams).layout();
-        assert!(!matches!(layout.outputs[&0][0], Component::VertexTexture(_)), "{:?}", layout.outputs[&0][0]);
+        let textured = vertex_textures.iter().map(|name| name.to_string()).collect();
+        Probed::from_parts(g, outputs, locations, streams, textured).layout().outputs[&0][0].clone()
+    }
+
+    /// WOR-1335: a texture that only the domain shader reads (a height map
+    /// that moves the UV) reads 0, also when the vertex shader reads another
+    /// texture (WOR-4771). One that the vertex shader reads names the output.
+    #[test]
+    fn only_a_texture_of_the_vertex_stage_is_a_vertex_texture_value() {
+        use crate::vertex::Component;
+        for vertex_textures in [&[][..], &["ColorTable"]] {
+            let component = component_with_texture(vertex_textures);
+            assert!(!matches!(component, Component::VertexTexture(_)), "{vertex_textures:?}: {component:?}");
+        }
+        let component = component_with_texture(&["HeightMap"]);
+        assert!(matches!(&component, Component::VertexTexture(read) if read == &["HeightMap"]), "{component:?}");
     }
 }

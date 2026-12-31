@@ -129,6 +129,7 @@ fn undrawn(material: &SubMaterial) -> SubMaterial {
         authored_textures: Vec::new(),
         authored_child_blocks: Vec::new(),
         editable: Default::default(),
+        cover: None,
         decal_alpha: None,
     }
 }
@@ -321,6 +322,7 @@ mod tests {
     fn material(name: &str) -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            cover: None,
             decal_alpha: None,
             name: name.to_owned(),
             shader: "Illum".to_owned(),

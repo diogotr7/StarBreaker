@@ -5,12 +5,13 @@
 //! [`Library`] does not have, with the region groups in them. [`Body`] adds the nodes of
 //! one group in the order of that file: Blender numbers nodes of one type in the order they are
 //! made, and the numbers are in their names. `attributes` has the mesh attributes, with the mesh
-//! steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and scene inputs;
+//! steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and scene inputs; `object_value` the values of the instance;
 //! `operations` names the settings of the math nodes; `axes` leaves no component unread. `parity`
 //! compares all of it with what that file made.
 
 mod attributes;
 mod axes;
+mod object_value;
 mod operations;
 #[cfg(test)]
 mod parity;
@@ -19,13 +20,14 @@ mod steps;
 mod view;
 
 pub use attributes::{COLOR_ATTRIBUTE, VERTEX_COLOR};
+pub use object_value::object_value_attribute;
 pub use view::View;
 
 use operations::{math_operation, vector_operation};
 use rustc_hash::FxHashMap;
 use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue, SOCK_HIDDEN};
 use starbreaker_blend::PtrAlloc;
-use starbreaker_shadergraph::{Encoding, GraphInput, MeshAttribute, Op, OpKind, OpOutputs, Ref, Region, ShaderGraph, Signature, ValueType};
+use starbreaker_shadergraph::{Encoding, GraphInput, InputClass, MeshAttribute, Op, OpKind, OpOutputs, Ref, Region, ShaderGraph, Signature, ValueType};
 
 use crate::builder::{group_node_name, Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
@@ -229,6 +231,11 @@ impl<'g> Body<'_, 'g> {
             return *socket;
         }
         let input = self.inputs[name];
+        if input.class == InputClass::ObjectValue {
+            let socket = self.object_value(input);
+            self.sockets.insert(name, socket);
+            return socket;
+        }
         match View::of(input) {
             Some(view) => self.view(view),
             None => self.attribute(input.attribute.expect("`refusal` lets only inputs with a source through")),

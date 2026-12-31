@@ -238,6 +238,12 @@ pub trait Binding {
         false
     }
 
+    /// True for an input of the graph that an integer or boolean leaf of the
+    /// shader reads as a flag: the leaf is 1 when the float is above 0.5, else 0.
+    fn flag_input(&self, _leaf: &str) -> bool {
+        false
+    }
+
     /// The image of element `index` of the image array `image`. `None`: the
     /// read stays a read of the array.
     fn array_image(&self, _image: &str, _index: u32) -> Option<String> {
@@ -752,6 +758,15 @@ impl Rules for Structural<'_> {
             }
             return Ok(self.binding.constant(name).map(|v| out.float(v)));
         }
+        if self.binding.flag_input(name) {
+            let (value, half) = (out.leaf(Kind::F, name), out.float(0.5));
+            let set = out.op(ScalarOp::FGt, &[value, half]);
+            if kind == Kind::B {
+                return Ok(Some(set));
+            }
+            let (one, zero) = (out.int(1), out.int(0));
+            return Ok(Some(out.select(set, one, zero)));
+        }
         let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });
         Ok(self.values.get(&key).map(|&v| out.constant(kind, v)))
     }
@@ -956,6 +971,13 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     let mut aside: Vec<(Source, String)> = Vec::new();
     let mut settled = false;
     for _ in 0..8 {
+        // The shader masks a packed word: the rebuild itself made that field,
+        // after the place where a field gets its value. One more pass does.
+        if integer_sources(&g, &r, binding, true).iter().any(|source| structural.contains_key(source)) {
+            let mut rules =
+                Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
+            (g, r) = rebuild(&g, &r, &mut rules)?;
+        }
         let mut found = false;
         let mut open = BTreeSet::new();
         for strict in [false, true] {

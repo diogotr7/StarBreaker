@@ -35,7 +35,7 @@ use starbreaker_shadercache::{
 };
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
-use starbreaker_shadergraph::domain::{classify_tessellated, probe_tessellated};
+use starbreaker_shadergraph::domain::{probe_tessellated, probe_tessellated_with_vertex_textures};
 use starbreaker_shadergraph::vertex::{
     Assumption, Component, NO_VERTEX_SHADER, Probed, UniformValue, VertexLayout, absent_streams, assumed, bind, buffers,
     textures,
@@ -67,6 +67,16 @@ impl Fallback {
             Self::Static => Probed::at_rest(module, false, still),
             Self::Absent => Probed::at_rest(module, true, still),
             Self::Textured => Probed::with_vertex_textures(module),
+        }
+    }
+
+    /// [`Fallback::probe`] of a vertex shader that feeds the domain shader
+    /// `domain`. Absent streams and still textures have no probe there, so
+    /// [`Fallback::Absent`] takes the same shaders as [`Fallback::Static`].
+    fn probe_tessellated(self, module: &Module, domain: &Module) -> Result<Option<Probed>, starbreaker_shadergraph::Error> {
+        match self {
+            Self::Static | Self::Absent => probe_tessellated(module, domain),
+            Self::Textured => probe_tessellated_with_vertex_textures(module, domain),
         }
     }
 }
@@ -170,9 +180,10 @@ use super::values::ParamDefaults;
 /// rest in the vertex stage, `still_uniforms` of the table, WOR-4054; 47: a pixel
 /// input that is a function of the view angle, `Component::Facing`,
 /// WOR-4065; 48: the textures that only move the mesh read 0 in the vertex
-/// stage, `still_textures` of the table, WOR-4424) gets a new number, so that
+/// stage, `still_textures` of the table, WOR-4424; 49: the last probe also
+/// takes a vertex shader before a domain shader, WOR-4771) gets a new number, so that
 /// old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 48;
+pub(crate) const SELECT_VERSION: u32 = 49;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 
@@ -904,7 +915,7 @@ impl ShaderSource {
                 match &domain_spirv {
                     Some(d) => {
                         let domain = Module::parse(d).map_err(|e| e.to_string())?;
-                        classify_tessellated(&module, &domain).map_err(|e| e.to_string())
+                        fallback.probe_tessellated(&module, &domain).map(|p| p.map(|p| p.layout())).map_err(|e| e.to_string())
                     }
                     None => fallback.probe(&module, still).map(|p| p.map(|p| p.layout())).map_err(|e| e.to_string()),
                 }
@@ -941,7 +952,7 @@ impl ShaderSource {
                 match &domain_spirv {
                     Some(d) => {
                         let domain = Module::parse(d).map_err(|e| e.to_string())?;
-                        probe_tessellated(&module, &domain).map_err(|e| e.to_string())
+                        fallback.probe_tessellated(&module, &domain).map_err(|e| e.to_string())
                     }
                     None => fallback.probe(&module, still).map_err(|e| e.to_string()),
                 }
@@ -998,7 +1009,7 @@ impl ShaderSource {
     /// A pass with tessellation: when a domain shader of `domain_entry` with
     /// the same material flags links to the pixel shader, the inputs come
     /// from the domain shaders, each fed by each such vertex shader
-    /// ([`classify_tessellated`]). The runtime flag of the tessellation keeps
+    /// ([`Fallback::probe_tessellated`]). The runtime flag of the tessellation keeps
     /// the two passes apart: each domain shader has it, so a pixel shader
     /// without it has no domain shader.
     ///

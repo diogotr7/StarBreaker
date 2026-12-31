@@ -1,4 +1,4 @@
-//! Shader graph contract v13 against the shared synthetic fixtures.
+//! Shader graph contract v14 against the shared synthetic fixtures.
 //!
 //! The reader must read every file in `valid/` and refuse every case in `invalid_cases.json` with
 //! the code that the case names. A case is `valid/full.json` with one change (`set`, `delete` or
@@ -15,7 +15,7 @@ use starbreaker_shadergraph::{
 };
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v13")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v14")
 }
 
 fn read_json(path: &Path) -> Value {
@@ -76,7 +76,7 @@ fn valid_fixtures_are_read_and_written_back_unchanged() {
         assert_eq!(serde_json::to_value(&graph).unwrap(), source, "{}", path.display());
         count += 1;
     }
-    assert_eq!(count, 11);
+    assert_eq!(count, 12);
 }
 
 #[test]

@@ -89,6 +89,8 @@ mod hair_tests;
 mod stencil_tests;
 #[cfg(test)]
 mod unproven_tests;
+#[cfg(test)]
+mod object_value_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -562,6 +564,7 @@ impl Shared {
         let flags = self.flags(source, table, sub).into_iter().collect();
         let mut values = values::material_values_with_flags(sub, &flags, source, has_palette);
         values::fill_missing_layer_files(&mut values, sub, &self.tables[table]);
+        values.cover = sub.cover.is_some() && self.tables[table].cover.as_ref().is_some_and(|rule| flags.contains(&rule.flag));
         values
     }
 
@@ -1934,5 +1937,9 @@ fn survey_record_of(p4k: &MappedP4k, sub: &SubMaterial) -> serde_json::Value {
         })
         .collect();
     let layers: Vec<(&str, &[TextureSlotBinding])> = layers.iter().map(|(name, slots)| (*name, &slots[..])).collect();
-    survey_record(&sub.texture_slots, &layers)
+    let mut record = survey_record(&sub.texture_slots, &layers);
+    if let Some(cover) = &sub.cover {
+        record[textures::COVER_SLOTS] = crate::decomposed::survey_cover_slots(cover).into();
+    }
+    record
 }

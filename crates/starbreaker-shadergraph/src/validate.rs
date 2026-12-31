@@ -256,17 +256,28 @@ fn check_input_fields(input: &GraphInput) -> Check {
         input.attribute.is_some(),
         input.entry.is_some(),
         input.part.is_some(),
+        input.default.is_some(),
     );
     let want = match input.class {
         InputClass::Parameter | InputClass::PackedField | InputClass::View => {
-            (true, false, false, false, false)
+            (true, false, false, false, false, false)
         }
-        InputClass::PaletteEntry => (true, false, false, true, true),
-        InputClass::Texture | InputClass::EngineTexture => (false, true, false, false, false),
-        InputClass::MeshAttribute => (true, false, true, false, false),
+        InputClass::PaletteEntry => (true, false, false, true, true, false),
+        InputClass::Texture | InputClass::EngineTexture => (false, true, false, false, false, false),
+        InputClass::MeshAttribute => (true, false, true, false, false, false),
+        InputClass::ObjectValue => (true, false, false, false, false, true),
     };
     if has != want {
         return refuse(Malformed, format!("input '{}': wrong fields for its class", input.name));
+    }
+    let constant = match (&input.default, input.value_type) {
+        (None, _) => true,
+        (Some(Ref::Float(x)), Some(ValueType::Float)) => x.is_finite(),
+        (Some(Ref::Vector(v)), Some(ValueType::Vector)) => v.iter().all(|x| x.is_finite()),
+        _ => false,
+    };
+    if !constant {
+        return refuse(Malformed, format!("input '{}': its default is not a finite constant of its type", input.name));
     }
     Ok(())
 }

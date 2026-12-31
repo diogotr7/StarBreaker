@@ -15,7 +15,7 @@ use starbreaker_shadergraph::{
 };
 
 fn input(name: &str, class: InputClass) -> GraphInput {
-    GraphInput { name: name.into(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None }
+    GraphInput { name: name.into(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None, default: None }
 }
 
 /// The inputs of every test graph, and the leaf names that read them.

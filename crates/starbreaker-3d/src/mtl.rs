@@ -188,6 +188,10 @@ pub struct SubMaterial {
     pub authored_child_blocks: Vec<AuthoredBlock>,
     /// What the add-on edits after import (not in the `.mtl` file).
     pub editable: EditableInputs,
+    /// The material whose textures cover this one (snow or sand on a rock), as
+    /// the caller names it for the place of the object (not in the `.mtl` file;
+    /// `starbreaker_shadergraph::binding::CoverRule`).
+    pub cover: Option<std::sync::Arc<SubMaterial>>,
     /// The `TexSlot1` alpha of a decal, read from the archive for the decal
     /// host split (not in the `.mtl` file; WOR-3323). `None`: not read, so the
     /// decal counts as painted everywhere.
@@ -1121,6 +1125,7 @@ fn parse_sub_material(
 
     SubMaterial {
         editable: Default::default(),
+        cover: None,
         decal_alpha: None,
         name,
         shader,
@@ -1389,6 +1394,7 @@ mod tests {
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            cover: None,
             decal_alpha: None,
             name: String::new(),
             shader: shader.to_string(),
@@ -1707,6 +1713,7 @@ mod tests {
     fn submaterial_metallic_uses_authored_data_not_name() {
         let material = SubMaterial {
             editable: Default::default(),
+            cover: None,
             decal_alpha: None,
             name: "chrome".to_string(),
             shader: String::new(),

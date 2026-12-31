@@ -10,13 +10,13 @@ does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no
 counts below, "the add-on" as the maker of a node or a material is that old code (tag
 `last-material-builder`); the rules are the same in the exporter.
 
-This document is the format. Version: **13**.
+This document is the format. Version: **14**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Writer of the Blender nodes | `crates/starbreaker-nodes` |
-| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v14` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -36,9 +36,11 @@ surface output `refraction` and gives `transmission` of lighting type
 `glass` only the blend share (see [Surface outputs](#surface-outputs)).
 Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
 [Pixel derivatives](#pixel-derivatives)). Version 13 adds the operation
-`sample_level` (see [Operations](#operations)). A
-reader of version 13 refuses an earlier version (`unknown_version`). So an
-export made with version 12 or earlier needs
+`sample_level` (see [Operations](#operations)). Version 14 adds the input
+class `object_value` and its field `default` (see [Values of the
+object](#values-of-the-object)). A
+reader of version 14 refuses an earlier version (`unknown_version`). So an
+export made with version 13 or earlier needs
 a new export:
 until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -65,7 +67,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `11` |
+| `contract_version` | integer | `14` |
 | `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -99,6 +101,8 @@ class sets the other fields. A field that is not in the row must be absent.
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
 | `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). The input `adapted_luminance` (type `float`) is the adapted luminance of the frame, linear: the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure sets for each frame; a settled frame has `0.18 / exposure` (`exposure = 0.18 / 2^(logLum - evCompensation)`). With `DBA_GLOBAL` a screen, hologram or glass multiplies its emission by `clamp(adapted_luminance, 0.00025, 2.048) / 0.18` (`GetGlobalDBAMultiplier_HDR`), so the exposure does not change how it looks. The input `mean_log_luminance` (type `float`) is the mean log2 luminance of the frame, `ExposureState[0].logLumAvg`: the metered value of the auto exposure. The add-on takes both from settings of the scene that the exposure metering sets; the defaults are the engine at exposure 1 (0.18 and its log2) (WOR-1547). Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+
+| `object_value` | `type`, `default` | A value that the object gives: see [Values of the object](#values-of-the-object). `default` is a constant of `type`. Since version 14. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -172,6 +176,39 @@ when an armature turns the mesh. A Blender test renders these inputs and the
 UV of a tilted, scaled plane, and compares them with the UV change from one
 rendered pixel to the next (`tests/test_translated_uv_pixel.py` at the tag
 `last-material-builder`).
+
+### Values of the object
+
+Some values of a shader are not in a material: the game gets them from the
+place of the object, for example the colour of the ground under a rock. Such an
+input has the class `object_value`. Its `name` is the name of the value. Its
+`default` is the value for an object that does not have it.
+
+The writer of the nodes reads the value from the attribute
+`starbreaker_<name>` of the instance (Attribute node, type `INSTANCER`): of
+the points on which the objects are placed (`Instance on Points`; it also works for a linked
+model), or a custom property of an object. A `vector` is a vector attribute, a
+`float` is a float attribute. `starbreaker_nodes::object_value_attribute` gives
+the name. An attribute that is not there gives 0 for `Alpha`, and the nodes
+then use the default.
+
+The names now, all from the table of `Organic` (flag `PLANET_DRIVEN_SHADING`).
+The colours are linear.
+
+| `name` | Type | Default | Value |
+|---|---|---|---|
+| `ground_color`, `ground_gloss` | vector, float | 0.5 | The colour and the gloss of the soil at the object. |
+| `bedrock_color`, `bedrock_gloss` | vector, float | 0.5 | The colour and the gloss of the bedrock at the object. |
+| `up_direction` | vector | (0, 0, 1) | The direction away from the ground, in the axes of the scene, length 1. |
+| `cover_color` | vector | 0.5 | The colour of the cover. For a surface group that uses the ground colour: that colour. |
+| `cover_smoothness` | float | 0.2 | The smoothness of the cover. |
+| `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
+| `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
+| `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
+
+The table has where each default comes from (`why`). The `cover_*` values are in
+a graph only if the caller names a cover material (`SubMaterial::cover`): see
+[The cover of a second material](#the-cover-of-a-second-material).
 
 ### Texture encodings
 
@@ -1916,7 +1953,9 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     graph from it. 258 rows that link now stop at the planet's
     surface-group parameters, `SurfaceParamsBuffer` `isZUp`
     (`SRV_PlanetSurfaceGroups`), which the engine fills from the planet:
-    a `runtime_values` entry of the table, cause `runtime_value`. The rest
+    a `runtime_values` entry of the table, cause `runtime_value` (until WOR-4771:
+    they are now values of the object, see "The cover of a second
+    material"). The rest
     stay `per_vertex_value` (1475). Organic is 521 graph, 1913 shared,
     0 refused. The domain-shader probe (`OrganicDS`) still reads a texture
     as 0; only the last vertex probe names a texture read
@@ -2170,6 +2209,27 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     or game data gives a rule; the hand-made shader gives no value. See
     "Missing layers" and [WOR-924](/WOR/issues/WOR-924) item 1.
 
+### The cover of a second material
+
+With `%PLANET_DRIVEN_SHADING` the shader `Organic` can put the ground of the
+planet (snow, sand) on an object. The textures are those of a second material,
+which depends on the place. In the game they are elements of texture arrays,
+and the instance says which element.
+
+- The caller names the second material (`SubMaterial::cover`). The table entry
+  `cover` has the generation flag, the words of the engine that switch the
+  code on and select element 0, and the slot of the second material for each
+  array. So the element is fixed when the graph is made, and one material with
+  two covers gives two graphs or two sets of images.
+- Without a cover the words are 0. Then the shader's own switch is off, and
+  the material has its graph without that code.
+- The sidecar record of the submaterial has the slots of the cover in
+  `cover_texture_slots`, in the form of `texture_slots`.
+- The numbers of the cover are [values of the object](#values-of-the-object).
+  The shader reads them from the buffer `SurfaceParamsBuffer` with the index of the
+  surface group. The translator does not keep that index (`[*]`); it is always
+  the group of the object, so one set of numbers is enough.
+
 ## The translator's tidy pass
 
 This section is not part of the format. It says what the translator writes.
@@ -2212,7 +2272,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 13
+## Not in version 14
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.
