@@ -13,7 +13,7 @@ use super::placed_objects::PlacedScene;
 use super::tests_scene_materials::{instance, package_files, record, slot, write_scene_of, GRAPH};
 use super::*;
 use crate::pipeline::{export_models, ExportKind, ModelLibrary, ObjectAir};
-use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, PlacedObject, PlacedObjects, SoilLook, find_planet};
+use crate::planet::{Area, CoverLook, Ground, ObjectKind, ObjectModel, ObjectRules, PlacedObject, PlacedObjects, Season, SoilLook, find_planet};
 
 /// A small star: the scene that needs no image but the sky.
 fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> PlanetScene<'a> {
@@ -30,7 +30,7 @@ fn model(geometry: &str) -> ObjectModel {
 }
 
 fn object(kind: ObjectKind, model: u32, x: f64) -> PlacedObject {
-    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE, number: 7 }
+    PlacedObject { kind, model, position: DVec3::new(x, 0.0, 5000.0), rotation: Quat::from_rotation_z(1.0), size: 0.5, climate: CLIMATE, number: 7, season: Season::SINGLE }
 }
 
 const CLIMATE: [u16; 2] = [1000, 2000];
@@ -129,7 +129,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
 #[test]
 fn a_point_has_what_its_material_takes_from_the_ground() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["stone".into()], vec!["stone".into()]] };
-    let bare = PlacedObject { climate: [3, 4], number: 255, ..object(ObjectKind::Rock, 1, 0.0) };
+    let bare = PlacedObject { climate: [3, 4], number: 255, season: Season::GROUND_COVER, ..object(ObjectKind::Rock, 1, 0.0) };
     let mut placed = PlacedObjects {
         models: vec![model("stone.cgf"); 2], objects: vec![object(ObjectKind::Rock, 0, 0.0), bare],
         soils: [(CLIMATE, SNOW), ([3, 4], SoilLook { ground: [1.0; 4], cover: None, ..SNOW })].into(),
@@ -165,6 +165,8 @@ fn a_point_has_what_its_material_takes_from_the_ground() {
         near(&format!("starbreaker_cover_{name}"), &[value, 0.0]);
     }
     near("starbreaker_object_number", &[7.0, 255.0]);
+    near("starbreaker_season_offset", &[0.498, 0.498]);
+    near("starbreaker_health", &[0.0, 1.0]);
 
     placed.soils.remove(&[3, 4]);
     assert!(write(&placed).unwrap_err().to_string().contains("[3, 4]"));
@@ -199,6 +201,7 @@ fn spiral(count: u32, distance: f64) -> Vec<PlacedObject> {
             size: 0.75 + 0.5 * (index % 101) as f32 / 100.0,
             climate: CLIMATE,
             number: (index % 255 + 1) as u8,
+            season: if MODELS[model].0 == ObjectKind::Plant { Season::GROUND_COVER } else { Season::SINGLE },
         }
     }).collect()
 }

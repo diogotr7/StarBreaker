@@ -21,7 +21,7 @@ use super::chance::{Rolls, cover_seed, own_number, percent, table};
 use super::presets::Group;
 use super::spawn::{size_between, upright};
 use super::{ObjectRules, TABLE_SIDE};
-use crate::planet::{Area, Ground, ObjectKind, PlacedObject, PlacedObjects};
+use crate::planet::{Area, Ground, ObjectKind, PlacedObject, PlacedObjects, Season};
 
 /// Metres of ground for one cell. A patch has as many whole cells as fit, so its cells are a little larger. The game
 /// also takes the normal and the bend of the ground from points this far away.
@@ -247,6 +247,7 @@ impl ObjectRules {
                     size: size_between(source.smallest, source.largest, table(roll)),
                     climate: stand.climate,
                     number: own_number(roll),
+                    season: Season::GROUND_COVER,
                 });
             }
         }
@@ -401,7 +402,7 @@ mod tests {
             let side = DVec3::X * away(0) - DVec3::Y * away(3);
             assert_near(object.position, (DVec3::Z * RADIUS + side).normalize() * (RADIUS + 9.0) - DVec3::Z * 0.5);
             assert!((object.size - (1.0 + 2.0 * table(roll))).abs() < 1e-6);
-            assert_eq!(object.number, own_number(roll));
+            assert_eq!((object.number, object.season), (own_number(roll), Season::GROUND_COVER));
         }
     }
 

@@ -1,5 +1,6 @@
-//! LIVE proof of the values of the object and of the cover (WOR-4771), and of
-//! the number that picks the tint of a plant (WOR-4780): the
+//! LIVE proof of the values of the object and of the cover (WOR-4771), of
+//! the number that picks the tint of a plant (WOR-4780), and of the season and
+//! the health of a plant (WOR-4833): the
 //! compiled shader of the game and the graph of the material give the same
 //! surface for the same fixed values.
 //!
@@ -9,6 +10,9 @@
 //! side is the variant that the export writes (the export itself proves the
 //! written file against the variant, `tidy::check`). Its inputs get the values
 //! that the export writes for the material ([`Variant::live`]).
+//!
+//! The season of a plant comes from the vertex shader of the game
+//! ([`vertex_outputs`]), which gets the words of the instance.
 //!
 //! The paths are test subjects, never production selectors. Set STARBREAKER_TEST_P4K to an
 //! archive path, or use normal discovery.
@@ -21,12 +25,14 @@ use starbreaker_shadergraph::binding::{MeshSource, TableBinding};
 use starbreaker_shadergraph::difftest::RandomInputs;
 use starbreaker_shadergraph::graph::{Inputs, Kind, TexMode, TexRead};
 use starbreaker_shadergraph::interp::interpret;
+use starbreaker_shadergraph::bind::SEASON;
 use starbreaker_shadergraph::variant::{Binding, LiveValue, Variant};
-use starbreaker_shadergraph::vertex::OBJECT_SIZE;
+use starbreaker_shadergraph::vertex::{OBJECT_SIZE, input_leaf, pixel_inputs};
 use starbreaker_shadergraph::{MeshAttribute, Module};
 
-use super::{ShaderGraphs, TRANSLATOR_STACK, load_material_file};
+use super::{Prepared, ShaderGraphs, TRANSLATOR_STACK, load_material_file};
 use crate::mtl::SubMaterial;
+use crate::planet::Season;
 
 /// A bark and two rocks whose vertex stage has a tessellation shader, and a
 /// bark without. The last has `WorldSpaceLayerTiling`: the size of the object
@@ -44,6 +50,25 @@ const TINTED: [(&str, &str); 2] = [
     ("objects/planets/flora/moss/moss_tiny_01/moss_tiny_01_green.mtl", "moss"),
     ("objects/planets/flora/grass/cotton_grass_01/cotton_grass_01.mtl", "cotton"),
 ];
+/// Plants whose colour changes with the season (`Vegetation` with no
+/// `%DISABLE_SEASON`), and what of the plant changes it.
+const SEASONAL: [(&str, &str, ChangedBy); 5] = [
+    ("objects/planets/flora/grass/grass_01/grass_01_a.mtl", "atlas", ChangedBy::RuleAndNumber),
+    ("objects/planets/flora/tree/betula_01/betula_01.mtl", "atlas", ChangedBy::RuleAndNumber),
+    ("objects/planets/flora/bush/corylus_02/corylus_02_dead.mtl", "atlas", ChangedBy::Nothing),
+    ("objects/planets/flora/bush/retama_01/retama_01.mtl", "leaves", ChangedBy::RuleAndNumber),
+    ("objects/planets/flora/grass/high_grass_dry_01/shrubs_mix_01.mtl", "high_grass_dry", ChangedBy::Rule),
+];
+/// What of a plant changes its season and health.
+#[derive(Clone, Copy, PartialEq)]
+enum ChangedBy {
+    /// The rule that placed it, and its number.
+    RuleAndNumber,
+    /// `RandomSeasonOffsetRange` is 0: not the number.
+    Rule,
+    /// `%DEBUG_SEASON`: the material has one season and one health for all plants.
+    Nothing,
+}
 const NUMBER: &str = "object_number";
 const COVERS: &str = "Data\\Materials\\planets\\layers\\surfacegroups\\";
 const TRIALS: u64 = 48;
@@ -77,6 +102,8 @@ struct Pixel<'a> {
     cover_images: &'a BTreeSet<String>,
     /// The values of the inputs of the graph. The shader has no such leaf.
     live: &'a BTreeMap<String, LiveValue>,
+    /// What the vertex shader gives the pixel shader ([`vertex_outputs`]).
+    vertex: &'a BTreeMap<String, f32>,
 }
 
 impl Pixel<'_> {
@@ -122,6 +149,12 @@ impl Inputs for Pixel<'_> {
             }
             return live.value.unwrap_or_else(|| panic!("the material has no value for {name}")).to_bits();
         }
+        if name == SEASON {
+            return self.object[SEASON][0].to_bits();
+        }
+        if name == SEASON_WORD {
+            return season_word(self.object);
+        }
         if let Some((attribute, component)) = starbreaker_shadergraph::bind::parse_mesh_leaf(name) {
             return self.attribute(attribute, component).to_bits();
         }
@@ -140,6 +173,7 @@ impl Inputs for Pixel<'_> {
                 let size = |cell: &str| if cell == OBJECT_SIZE { self.object["size"][0] } else { panic!("no value for {cell}") };
                 return a.cells.iter().fold(self.uv(&a.base), |sum, (cell, c)| sum + size(cell) * self.uv(c)).to_bits();
             }
+            Some(MeshSource::OfObject(_)) => return self.vertex[name].to_bits(),
             Some(MeshSource::Object(value)) => {
                 let number = self.object[value.name.as_str()][usize::from(value.component.unwrap_or(0))];
                 return if kind == Kind::F { number.to_bits() } else { u32::from(number > 0.5) };
@@ -165,16 +199,96 @@ impl Inputs for Pixel<'_> {
     }
 }
 
+/// A whole number or the season, as the half float in the low bits of a word.
+fn half(value: f32) -> u32 {
+    if value == 0.0 { 0 } else { (value.to_bits() >> 13) - (112 << 10) }
+}
+
+/// The word of the engine with the season at the camera in its low half. The
+/// vertex shader reads it for a plant of a planet, and the pixel shader in the
+/// build for one object.
+const SEASON_WORD: &str = "CB_PER_VIEW_COMMON.g_PlanetData.y";
+
+/// The other half is not the season.
+fn season_word(object: &Values) -> u32 {
+    half(0.75) << 16 | half(object[SEASON][0])
+}
+
+/// A vertex of a plant: what the vertex shader of the game reads.
+struct Vertex<'a> {
+    binding: &'a TableBinding<'a>,
+    object: &'a Values,
+}
+
+impl Inputs for Vertex<'_> {
+    fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+        let byte = |name: &str| (self.object[name][0] * 255.0).round() as u32;
+        let member = |member: &str| name.starts_with("cbMassiveInstancing.") && name.ends_with(member);
+        if member("].matInfo.y") {
+            // `UnpackUint4` has the highest byte first: the zone, the health and
+            // the offset. The lowest byte has no reader here.
+            return 0x4d00_004d | byte("health") << 16 | byte("season_offset") << 8;
+        }
+        if member("].matInfo.w") {
+            return half(self.object[NUMBER][0]);
+        }
+        if name == SEASON_WORD {
+            return season_word(self.object);
+        }
+        if name.starts_with("in.var.") {
+            return RandomInputs { seed: 1 }.leaf(kind, name);
+        }
+        self.binding.value(kind, name).unwrap_or(0)
+    }
+
+    fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+        [0.0; 4]
+    }
+}
+
+/// The pixel inputs that the vertex shader makes from the words of the object,
+/// by leaf, from the compiled vertex shaders of the game.
+fn vertex_outputs(graphs: &ShaderGraphs, family: &str, prepared: &Prepared, binding: &TableBinding, mesh: &BTreeMap<String, MeshSource>, object: &Values) -> BTreeMap<String, f32> {
+    let wanted: BTreeSet<&String> = mesh.iter().filter(|(_, source)| matches!(source, MeshSource::OfObject(_))).map(|(leaf, _)| leaf).collect();
+    if wanted.is_empty() {
+        return BTreeMap::new();
+    }
+    let pixel = &prepared.selected.colour;
+    let inputs = pixel_inputs(&Module::parse(&pixel.spirv).unwrap()).unwrap();
+    let shaders = graphs.shared.opened().unwrap().feeding_spirv(family, prepared.selected.vertex_entry.as_deref(), pixel);
+    let run = |spirv: &Vec<u8>| {
+        let given = interpret(&Module::parse(spirv).unwrap(), &mut Vertex { binding, object }).unwrap().outputs;
+        let names = starbreaker_shadercache::reflect::reflect(spirv).unwrap().outputs;
+        let mut found = BTreeMap::new();
+        for (location, name, count) in &inputs {
+            let output = names.iter().find(|output| output.location == *location).expect("the vertex shader gives each input");
+            let mut bits = Vec::new();
+            given[&output.name].flatten(&mut bits);
+            found.extend(bits.into_iter().take(*count).enumerate().map(|(i, bits)| (input_leaf(name, *count, i), f32::from_bits(bits))));
+        }
+        found.retain(|leaf, _| wanted.contains(leaf));
+        assert_eq!(found.len(), wanted.len(), "{wanted:?}");
+        found
+    };
+    let all: Vec<_> = shaders.iter().map(run).collect();
+    assert!(all.iter().all(|found| *found == all[0]), "{all:?}");
+    all[0].clone()
+}
+
 /// The packed albedo of `variant` in each trial, after the comparison with `module`.
-fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel<'a>, what: &str) -> Vec<[f32; 3]> {
+/// With no `module` there is no comparison.
+fn compared<'a>(module: Option<&Module>, variant: &Variant, pixel: impl Fn(u64) -> Pixel<'a>, what: &str) -> Vec<[f32; 3]> {
     // Channels that no surface value reads are 0 in the variant (`drawn`):
     // the opacity of the albedo, and the last two of the specular target.
     let targets = starbreaker_shadergraph::tidy::surface::Targets::from_roots(&(0..variant.roots.len() as u32).collect::<Vec<_>>()).unwrap();
     let unread = [targets.albedo[3], targets.specular[2], targets.specular[3]];
     let (mut colours, mut wrong) = (Vec::new(), Vec::new());
     for seed in 0..TRIALS {
-        let shader = interpret(module, &mut pixel(seed)).unwrap();
         let ours = variant.graph.evaluate(&variant.roots, &mut pixel(seed));
+        let colour = |ours: &[u32]| [0, 1, 2].map(|c| f32::from_bits(ours[targets.albedo[c] as usize]));
+        colours.push(colour(&ours));
+        let Some(module) = module else { continue };
+        let shader = interpret(module, &mut pixel(seed)).unwrap();
         assert_eq!(ours[variant.roots.len() - 1] != 0, shader.discarded, "{what}, trial {seed}: the discard");
         let ours: Vec<f32> = ours.into_iter().map(f32::from_bits).collect();
         for target in 0..3 {
@@ -193,7 +307,6 @@ fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel
                 }
             }
         }
-        colours.push([0, 1, 2].map(|c| ours[targets.albedo[c] as usize]));
     }
     assert!(wrong.is_empty(), "{what}: {} values differ:\n{}", wrong.len(), wrong.join("\n"));
     colours
@@ -202,6 +315,12 @@ fn compared<'a>(module: &Module, variant: &Variant, pixel: impl Fn(u64) -> Pixel
 /// The albedo of the material `sub` on an object with the values `object`,
 /// after the comparison of the shader and the graph.
 fn colours(graphs: &mut ShaderGraphs, p4k: &MappedP4k, sub: &SubMaterial, object: &Values, what: &str) -> Vec<[f32; 3]> {
+    graph_colours(graphs, p4k, sub, object, what, true)
+}
+
+/// The albedo of the material `sub` on an object with the values `object`.
+/// `compare`: after the comparison of the shader and the graph.
+fn graph_colours(graphs: &mut ShaderGraphs, p4k: &MappedP4k, sub: &SubMaterial, object: &Values, what: &str, compare: bool) -> Vec<[f32; 3]> {
     graphs.material_graph(p4k, sub).unwrap_or_else(|why| panic!("{what}: {why}"));
     let table = graphs.shared.table(&sub.shader).unwrap();
     let prepared = graphs.prepare(table, sub).unwrap();
@@ -216,9 +335,10 @@ fn colours(graphs: &mut ShaderGraphs, p4k: &MappedP4k, sub: &SubMaterial, object
     let rule = &graphs.shared.tables[table];
     let cover_images = rule.cover.iter().flat_map(|cover| cover.textures.keys().cloned()).collect();
     let binding = TableBinding::new(rule, &values);
-    let module = Module::parse(&prepared.selected.colour.spirv).unwrap();
-    let pixel = |seed| Pixel { seed, binding: &binding, mesh: &values.mesh, object, cover_images: &cover_images, live: &variant.live };
-    compared(&module, &variant, pixel, what)
+    let module = compare.then(|| Module::parse(&prepared.selected.colour.spirv).unwrap());
+    let vertex = if compare { vertex_outputs(graphs, &sub.shader, &prepared, &binding, &values.mesh, object) } else { BTreeMap::new() };
+    let pixel = |seed| Pixel { seed, binding: &binding, mesh: &values.mesh, object, cover_images: &cover_images, live: &variant.live, vertex: &vertex };
+    compared(module.as_ref(), &variant, pixel, what)
 }
 
 fn game() -> Option<MappedP4k> {
@@ -242,6 +362,49 @@ fn a_number_picks_the_tint_body() {
             colours(&mut graphs, &p4k, sub, &Values::from([(NUMBER, [number, 0.0, 0.0])]), &format!("{path} {name}, number {number}"))
         });
         assert!(first != some && some != last && last != first, "{path} {name}: the number changes the colour");
+    }
+}
+
+/// The compiled shaders of the game for a plant of a planet, against the graph.
+/// A plant with no values of its own has the colour of the build for one object.
+fn a_plant_has_its_own_season_body() {
+    let Some(p4k) = game() else { return };
+    let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
+    let mut one_object = ShaderGraphs::open(&p4k, None).unwrap();
+    for table in &mut one_object.shared.tables {
+        table.placed_build = None;
+    }
+    for (path, name, by) in SEASONAL {
+        let file = load_material_file(&p4k, path).unwrap();
+        let sub = file.materials.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{path} has no {name}"));
+        let what = |plant: &Values| format!("{path} {name}, {plant:?}");
+        // Seasons that a half float holds: near those of the frames of the forest and of the snow.
+        for season in [0.8896484375, 0.10333251953125, 0.5] {
+            let plant = |number: f32, offset: f32, health: f32| {
+                Values::from([(NUMBER, number), ("season_offset", offset), ("health", health), (SEASON, season)].map(|(name, value)| (name, [value, 0.0, 0.0])))
+            };
+            let mut game = |plant: Values| colours(&mut graphs, &p4k, sub, &plant, &what(&plant));
+            let of = |number: f32, season: Season| plant(number, season.offset, season.health);
+            let tree = game(of(1.0, Season::SINGLE));
+            let by_rule = by != ChangedBy::Nothing;
+            assert_eq!(tree != game(of(255.0, Season::SINGLE)), by == ChangedBy::RuleAndNumber, "{path} {name}: the number moves the season");
+            assert_eq!(tree != game(of(1.0, Season::GROUND_COVER)), by_rule, "{path} {name}: ground cover is healthy");
+            assert_eq!(tree != game(plant(1.0, 1.0, 0.0)), by_rule, "{path} {name}: the offset moves the season");
+            game(plant(37.0, 0.0, 0.4));
+
+            // The defaults of the table. The build for one object reads no word of
+            // the object, so this also proves which byte is the health and which the
+            // offset: the comparison above gives both sides the same bytes.
+            let table = graphs.shared.table(&sub.shader).unwrap();
+            let mut bare = plant(0.0, 0.0, 0.0);
+            for (name, rule) in &graphs.shared.tables[table].object_values {
+                bare.iter_mut().find(|(known, _)| **known == name.as_str()).expect("a value of a plant").1[0] = rule.default[0] as f32;
+            }
+            let ours = graph_colours(&mut graphs, &p4k, sub, &bare, &what(&bare), false);
+            let before = colours(&mut one_object, &p4k, sub, &bare, &what(&bare));
+            let near = |(a, b): (&[f32; 3], &[f32; 3])| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-3);
+            assert!(ours.iter().zip(&before).all(near), "{path} {name}, no values:\n{ours:?}\n{before:?}");
+        }
     }
 }
 
@@ -283,4 +446,9 @@ fn the_graph_has_the_colour_of_the_shader_for_fixed_values_of_the_object() {
 #[test]
 fn the_graph_has_the_tint_of_the_shader_for_the_number_of_a_plant() {
     with_a_large_stack(a_number_picks_the_tint_body);
+}
+
+#[test]
+fn the_graph_has_the_season_of_the_shader_for_a_plant_of_a_planet() {
+    with_a_large_stack(a_plant_has_its_own_season_body);
 }

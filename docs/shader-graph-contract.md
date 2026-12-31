@@ -197,8 +197,9 @@ then use the default.
 The names now. All but `ground_color_srgb` and `object_number` are from the table
 of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
 `TERRAIN_BLENDING` has `ground_color_srgb` and `ground_gloss`, and with the flag
-`LUT_TINTING` it has `object_number`. The colours are linear, but not
-`ground_color_srgb`.
+`LUT_TINTING` it has `object_number`. `Vegetation` without the flag
+`DISABLE_SEASON` has `object_number`, `season_offset` and `health` (see "The
+season of a plant"). The colours are linear, but not `ground_color_srgb`.
 
 | `name` | Type | Default | Value |
 |---|---|---|---|
@@ -212,7 +213,9 @@ of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
 | `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
 | `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
 | `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
-| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. |
+| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. In a graph of `Vegetation` it moves the season, and the default is 127.5: not moved. |
+| `season_offset` | float | 1.5 | How far a plant is ahead of the season at the camera, as `offset - 0.5` of its parameter `InputSeasonOffsetRange`. The game has 127 / 255 for the plants of microTech: almost not moved. The default is the shader of an object that no planet placed. |
+| `health` | float | 1 | 1: the healthy colours of a plant, 0: those of a dying one, and a mix between them. The game has 1 for the ground cover and 0 for all other objects. |
 
 The table has where each default comes from (`why`). The `cover_*` values are in
 a graph only if the caller names a cover material (`SubMaterial::cover`): see
@@ -1386,6 +1389,24 @@ has no other writer. `source.translator_version` is `tidy-33` (WOR-4781: contrac
   byte as a float is the wear: that stays the input `Instance Wear`. The
   row is `GradientIndex`, or `TransmittanceGradientIndex` where the SSS mask
   is above 0.5. The hand-made shader has no LUT tint.
+- **The season of a plant.** For a plant of a planet the game draws
+  `Vegetation` with `%_RT_MASSIVE_INSTANCING_ATTR` (`placed_build` of the
+  table). Its vertex shader makes the season and the health of the plant
+  (`GetHealthAndSeason`) from the season at the camera, two parameters of the
+  material and two words of the instance: `matInfo.y` has the offset in bits 8
+  to 16 and the health in bits 16 to 24, and the low half of `matInfo.w` is the
+  number of the object. These words are values of the object (`read` of the
+  rule `field`: `unorm` or `half`). A pixel input that the vertex shader makes
+  from those bits, and from no mesh value, stays that calculation
+  (`vertex::Component::OfObject`), and the variant does it in place of the
+  input. The build for one object has health 1 and no colours of a dying plant,
+  so it cannot take the values. The defaults of the values give its picture.
+  A material with `%DEBUG_SEASON` has one season and one health for all its
+  plants (`DebugSeason`, `DebugHealth`), and the values change nothing.
+  The tilt of a plant that follows the ground (`%CONFORM_TO_TERRAIN` with
+  `%USE_KAJIYA_KAY`) is 0 here: the export writes the mesh at rest. A
+  material whose flags have no such build in the cache keeps the build for one
+  object (WOR-4833).
 - **Texel fetch.** A texel fetch at level 0 of an image of known size (an
   engine texture: one image for all materials) is a read at the centre of
   the texel, `(2i + 1) / (2 * size)`, where a filter gives the texel alone
