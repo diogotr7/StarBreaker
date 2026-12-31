@@ -11,7 +11,7 @@ fn bindings() -> Bindings {
     Bindings {
         inputs: vec![GraphInput {
             name: "x".into(), class: InputClass::Parameter, value_type: Some(ValueType::Float),
-            encoding: None, attribute: None, entry: None, part: None,
+            encoding: None, attribute: None, entry: None, part: None, default: None,
         }],
         leaves: [("x".into(), LeafBinding { input: "x".into(), component: None })].into(),
         ..Bindings::default()
@@ -36,7 +36,7 @@ fn source_format_bounds_prove_texture_driven_integer_arithmetic() {
     let mut b = bindings();
     b.inputs.push(GraphInput { name: "image".into(), class: InputClass::Texture,
         value_type: None, encoding: Some(starbreaker_shadergraph::Encoding::Linear),
-        attribute: None, entry: None, part: None });
+        attribute: None, entry: None, part: None, default: None });
     b.textures.insert("synthetic_unorm".into(), TextureBinding { input: "image".into(), layer: None, unorm: false });
     assert!(vectorize(&g, &surface, &b).is_err(), "unknown image bounds must refuse");
     b.textures.get_mut("synthetic_unorm").unwrap().unorm = true;
@@ -332,7 +332,7 @@ fn colour_bindings(attribute: Option<MeshAttribute>) -> Bindings {
             name: "c".into(),
             class: if attribute.is_some() { InputClass::MeshAttribute } else { InputClass::Parameter },
             value_type: Some(if vector { ValueType::Vector } else { ValueType::Float }),
-            encoding: None, attribute, entry: None, part: None,
+            encoding: None, attribute, entry: None, part: None, default: None,
         }],
         leaves: [("c.z".into(), LeafBinding { input: "c".into(), component: vector.then_some(2) })].into(),
         ..Bindings::default()

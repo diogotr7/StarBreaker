@@ -37,7 +37,8 @@ pub(super) struct Pixel {
     pub per_triangle: Arc<BTreeSet<String>>,
     /// The pixel input leaves that a vertex shader reads from textures, with
     /// those textures (`Component::VertexTexture`, WOR-1335). They are not in
-    /// `mesh`: the engine binds the textures at run time.
+    /// `mesh`: the engine binds the textures at run time. A leaf that a rule of
+    /// the table replaces is not here.
     pub vertex_textures: Arc<BTreeMap<String, Vec<String>>>,
 }
 
@@ -201,7 +202,9 @@ impl ShaderGraphs {
                     let vertex_textures: BTreeMap<String, Vec<String>> = inputs
                         .iter()
                         .filter_map(|(leaf, c)| match c {
-                            Component::VertexTexture(read) => Some((leaf.clone(), read.clone())),
+                            Component::VertexTexture(read) if !t.replaces_input(leaf) && !sources.contains_key(leaf) => {
+                                Some((leaf.clone(), read.clone()))
+                            }
                             _ => None,
                         })
                         .collect();

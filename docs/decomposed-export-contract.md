@@ -2675,6 +2675,25 @@ attributes (WOR-1221):
   second UV set has not been checked. The `.glb` format does not carry the
   steps.
 
+### Unpacked vertex colour (shader-graph contract version 15)
+
+A plant can pack several values in the bits of its vertex colour. The game
+unpacks them in the vertex shader, and the pixel gets their mean between the
+vertices. The mean of the packed colour gives other values, so a `.blend` mesh
+asset carries the unpacked values of each vertex, in the point domain:
+
+| Attribute | Type | Value |
+| --- | --- | --- |
+| `starbreaker_unpacked_color` | `FLOAT_VECTOR` | The height of blend layer 1 (bits 2 to 5 of blue, over 15), of blend layer 2 (bits 1 to 4 of green, over 15), and the ambient occlusion (bits 5 to 7 of alpha, over 7). |
+| `starbreaker_unpacked_color_alpha` | `FLOAT` | The displacement mask (bit 1 of blue). |
+
+A mesh asset has them when it has a vertex colour and a submesh whose
+submaterial the `packed_color` rule of a binding table names: `Organic` with
+`%ORGANIC_WIND_BENDING`, and `Vegetation` with `%WIND_BENDING_VEGETATION` and the
+parameter `PackedVertexData`. A graph that reads them for another material is
+refused. A mesh asset of an earlier export to the same root that lacks them is
+written again. The colour itself stays in `Color`.
+
 ### UV metric (shader-graph contract version 12)
 
 A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the

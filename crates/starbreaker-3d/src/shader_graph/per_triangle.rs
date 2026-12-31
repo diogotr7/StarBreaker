@@ -86,6 +86,9 @@ impl Binding for Probe<'_> {
     fn packed_word(&self, leaf: &str) -> bool {
         self.inner.packed_word(leaf)
     }
+    fn flag_input(&self, leaf: &str) -> bool {
+        self.inner.flag_input(leaf) && !self.leaves.contains(leaf)
+    }
     fn view_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
         self.inner.view_field(leaf, shift, width).filter(|_| !self.leaves.contains(leaf))
     }

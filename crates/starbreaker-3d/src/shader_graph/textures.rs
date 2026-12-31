@@ -10,8 +10,8 @@
 //!   table's assumed value. A slot whose file is not in the game data
 //!   ([`NoFormat::NotInGameData`]) uses the slot default except for a named
 //!   HardSurface 2-D layer texture, which binds the engine's failed-load image.
-//! - [`missing_layer_files`]: the engine's default textures of a layer whose
-//!   file is not in the archive.
+//! - [`missing_layer_files`]: the engine's default textures of a layer that
+//!   has its default block (a file that is not in the archive, or no file name).
 //! - [`layer_slot_averages`]: the header average brightness of the file of
 //!   each texture slot of each layer, which the engine bakes into the layer
 //!   words.
@@ -25,6 +25,7 @@ use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
 
+use super::values::default_block_layers;
 use crate::mtl::SubMaterial;
 
 /// What the header of a texture file says about its values (the format and
@@ -372,6 +373,10 @@ fn resolve(
     out.paths.insert(name, path);
 }
 
+/// The field of a submaterial record with the texture slots of its cover
+/// ([`SubMaterial::cover`]).
+pub(crate) const COVER_SLOTS: &str = "cover_texture_slots";
+
 /// The textures of the material with the sidecar record `record`.
 /// `info(source path)` gives the format of a texture's source file, or why
 /// it has none. `slot_default(shader texture name)` gives what the engine
@@ -401,6 +406,15 @@ pub(crate) fn material_textures(
             resolve(&mut out, name, Some(layer_name), table.family == "HardSurface", rule, slots(layer), info, &mut layer_slot);
         }
     }
+    // The cover of another material: its slots are not declarations of the
+    // shader, as those of a layer.
+    if let (Some(cover), Some(slots)) = (&table.cover, record.get(COVER_SLOTS).and_then(|v| v.as_array())) {
+        for (name, rule) in &cover.textures {
+            resolve(&mut out, name.clone(), None, false, rule, Some(slots), info, &mut |_| {
+                EmptySlot::Unknown("a texture of the cover material has no engine slot".to_owned())
+            });
+        }
+    }
     // A layer that the material does not have and that takes the default
     // layer: the engine finds no texture of it and reads the image index 0,
     // as for an empty slot of a layer (WOR-1421). Each slot is then empty.
@@ -416,7 +430,7 @@ pub(crate) fn material_textures(
 }
 
 /// Bind the engine's default textures ([`Table::missing_layer_file`]) in the
-/// slots of each layer of `sub` whose file is not in the archive.
+/// slots of each of the [`default_block_layers`] of `sub`.
 /// `texel(file)` reads an engine texture as one constant.
 pub(crate) fn missing_layer_files(
     out: &mut MaterialTextures,
@@ -425,7 +439,7 @@ pub(crate) fn missing_layer_files(
     texel: &mut dyn FnMut(&str) -> Result<DefaultTexel, NotOneValue>,
 ) {
     let Some(engine) = &table.missing_layer_file else { return };
-    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+    for layer in default_block_layers(sub, engine) {
         for (suffix, file) in &engine.textures {
             let name = format!("{}_{suffix}", layer.name);
             // The table's assumed value of the empty slot gives way.

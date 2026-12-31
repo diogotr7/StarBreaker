@@ -12,7 +12,7 @@
 //! `contract`) and the reader and validator ([`parse_graph`],
 //! [`parse_graph_value`], [`validate`], [`ContractError`], in `validate`).
 //! `starbreaker-nodes` makes the materials from the files. The tests run the fixtures in
-//! `tests/fixtures/contract_v13`.
+//! `tests/fixtures/contract_v15`.
 //!
 //! The contract is the public face of the crate, so its names are at the
 //! crate root. The translator's types stay in their modules: [`graph::Op`] is
@@ -87,7 +87,7 @@ pub mod variant;
 pub mod vertex;
 
 pub use contract::{
-    CONTRACT_VERSION, Encoding, GraphInput, InputClass, LightingType, MeshAttribute, Op, OpKind,
+    CONTRACT_VERSION, unpack_color, Encoding, GraphInput, InputClass, LightingType, MeshAttribute, Op, OpKind,
     OpOutputs, PalettePart, Ref, Region, RegionOutput, ShaderGraph, Signature, Socket, Source,
     SurfaceOutputs, ValueType,
 };

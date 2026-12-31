@@ -30,10 +30,10 @@ fn material_matrix_reprobe_retains_an_affine_uv() {
         "MAT.Matrix[3].x" => 0.125,
         _ => return None,
     }.to_bits());
-    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false, false);
+    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false, &BTreeSet::new());
     assert_eq!(actual.outputs[&0][0], Component::UvAffine([3.0, -2.0, 0.0, 0.0, 0.125]));
     // The proof does not guess a value for an absent matrix cell.
-    let missing = layout(&g, &outputs, &locations, &streams, &|_, _| None, &|_| false, false);
+    let missing = layout(&g, &outputs, &locations, &streams, &|_, _| None, &|_| false, &BTreeSet::new());
     assert!(!matches!(missing.outputs[&0][0], Component::UvAffine(_)));
 }
 
@@ -47,7 +47,7 @@ fn a_small_material_uv_scale_is_not_rounded_back_to_mesh_uv() {
     let locations = BTreeMap::from([("out.uv".into(), 0)]);
     let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
     let uniform = |_: Kind, _: &str| Some(1.0001f32.to_bits());
-    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false, false);
+    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false, &BTreeSet::new());
     assert_eq!(actual.outputs[&0][0], Component::UvAffine([1.0001, 0.0, 0.0, 0.0, 0.0]));
 }
 
@@ -68,6 +68,34 @@ fn affine_uv_proof_keeps_uv2_and_refuses_nonlinear_or_unbound_inputs() {
     let parameter = g.leaf(Kind::F, "MAT.LiveScale");
     let live = g.op(ScalarOp::Mul, &[u, parameter]);
     assert_eq!(proof(&g, live, &streams, &|_, _| Some(3.0f32.to_bits())), None);
+}
+
+/// `uv * matrix * lerp(1, length(row of the object), tiling)`: with the tiling
+/// off the scale of the object has no part in it.
+#[test]
+fn a_parameter_that_is_off_takes_the_scale_of_the_object_out_of_the_uv() {
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "in.TEXCOORD0.x");
+    let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
+    let matrix = g.leaf(Kind::F, "MAT.Matrix[0].x");
+    let object = g.leaf(Kind::F, "INST.world[0].x");
+    let square = g.op(ScalarOp::Mul, &[object, object]);
+    let length = g.op(ScalarOp::Sqrt, &[square]);
+    let one = g.float(1.0);
+    let tiling = g.leaf(Kind::F, "MAT.WorldTiling");
+    let scale = g.op(ScalarOp::Mix, &[one, length, tiling]);
+    let base = g.op(ScalarOp::Mul, &[u, matrix]);
+    let root = g.op(ScalarOp::Mul, &[base, scale]);
+    let with = |tiling: f32| {
+        move |_: Kind, name: &str| match name {
+            "MAT.Matrix[0].x" => Some(0.5f32.to_bits()),
+            "MAT.WorldTiling" => Some(tiling.to_bits()),
+            _ => None,
+        }
+    };
+    assert_eq!(proof(&g, root, &streams, &with(0.0)), Some([0.5, 0.0, 0.0, 0.0, 0.0]));
+    // With the tiling on, the size of the object counts: no proof.
+    assert_eq!(proof(&g, root, &streams, &with(1.0)), None);
 }
 
 #[test]
@@ -147,6 +175,19 @@ fn a_matrix_cell_that_moves_with_time_stays_a_symbol_of_the_proof() {
     // The re-probe layout names it.
     let outputs = BTreeMap::from([("out.uv".into(), vec![root])]);
     let locations = BTreeMap::from([("out.uv".into(), 0)]);
-    let layout = layout(&g, &outputs, &locations, &streams, &uniform, &cell, false);
+    let layout = layout(&g, &outputs, &locations, &streams, &uniform, &cell, &BTreeSet::new());
     assert!(matches!(&layout.outputs[&0][0], Component::UvAffineCells(a) if a.cells.len() == 1));
+}
+
+/// A mesh value that is the same on all probes gives its name to each constant
+/// with that value.
+#[test]
+fn no_packed_value_of_the_probe_colours_is_a_constant() {
+    let values: Vec<[f32; 4]> = probes().iter().map(|p| unpack_color(p.color.map(|c| (c * 255.0) as u8))).collect();
+    for field in 0..4 {
+        assert!(values.iter().any(|v| v[field] != values[0][field]), "field {field}: {values:?}");
+    }
+    for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+        assert!(values.iter().any(|v| (v[a] - v[b]).abs() > TOLERANCE), "fields {a} and {b}: {values:?}");
+    }
 }

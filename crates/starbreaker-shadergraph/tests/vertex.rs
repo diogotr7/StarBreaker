@@ -158,6 +158,62 @@ fn each_output_of_a_static_vertex_shader_is_named_by_the_probe() {
     );
 }
 
+/// A vertex shader that unpacks the bits of the colour: location 0 is the
+/// colour with field 2 of the alpha in its place, location 1 the four values.
+/// `unpack` is a uniform: at 0 location 0 is the colour itself.
+fn packed_color_shader() -> Module {
+    let mut s = Frag::new();
+    s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let color = s.located("in.var.COLOR", s.vec4, StorageClass::Input, 1);
+    let unpack = s.variable("MAT.Packed", s.float, StorageClass::Uniform);
+    let plain = s.located("out.var.PLAIN", s.vec4, StorageClass::Output, 0);
+    let all = s.located("out.var.ALL", s.vec4, StorageClass::Output, 1);
+    let (zero, byte) = (s.f(0.0), s.f(255.0));
+    let fields = [(2, 2, 15), (1, 1, 15), (3, 5, 7), (2, 1, 1)].map(|(c, shift, most)| (c, s.i(shift), s.i(most), s.f(most as f32)));
+    s.begin();
+    let c = s.load(s.vec4, color);
+    let values = fields.map(|(channel, shift, mask, most)| {
+        let v = s.b.composite_extract(s.float, None, c, [channel]).unwrap();
+        let v = s.b.f_mul(s.float, None, v, byte).unwrap();
+        let v = s.b.convert_f_to_s(s.sint, None, v).unwrap();
+        let v = s.b.shift_right_arithmetic(s.sint, None, v, shift).unwrap();
+        let v = s.b.bitwise_and(s.sint, None, v, mask).unwrap();
+        let v = s.b.convert_s_to_f(s.float, None, v).unwrap();
+        s.b.f_div(s.float, None, v, most).unwrap()
+    });
+    let on = s.load(s.float, unpack);
+    let on = s.b.f_unord_not_equal(s.boolean, None, on, zero).unwrap();
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| s.b.composite_extract(s.float, None, c, [i]).unwrap());
+    let w = s.b.select(s.float, None, on, values[2], w).unwrap();
+    let c = s.b.composite_construct(s.vec4, None, [x, y, z, w]).unwrap();
+    s.store(plain, c);
+    let c = s.b.composite_construct(s.vec4, None, values).unwrap();
+    s.store(all, c);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+/// The bits of a colour have no meaning between two vertices, so the unpacked
+/// values are attributes of the mesh. A parameter of the material can say if
+/// the vertex shader unpacks them.
+#[test]
+fn the_values_in_the_bits_of_the_vertex_colour_are_named_by_the_probe() {
+    let probed = starbreaker_shadergraph::vertex::Probed::new(&packed_color_shader()).unwrap().expect("a static mesh");
+    let colour = [mesh(Color, 0), mesh(Color, 1), mesh(Color, 2)];
+    let off = probed.layout();
+    assert_eq!(off.outputs[&0], [&colour[..], &[mesh(ColorAlpha, 0)]].concat());
+    assert_eq!(off.outputs[&1], [all(UnpackedColor, 3), vec![mesh(UnpackedColorAlpha, 0)]].concat());
+    let on = probed.layout_with(&|_, name| (name == "MAT.Packed").then_some(1.0f32.to_bits()));
+    assert_eq!(on.outputs[&0], [&colour[..], &[mesh(UnpackedColor, 2)]].concat());
+}
+
+#[test]
+fn a_stored_colour_gives_its_packed_values() {
+    // Blue 0b11_1010_1_0, green 0b110_0110_1, alpha 0b101_10011.
+    let [layer1, layer2, occlusion, mask] = starbreaker_shadergraph::unpack_color([255, 0b1100_1101, 0b1110_1010, 0b1011_0011]);
+    assert_eq!([layer1, layer2, occlusion, mask], [10.0 / 15.0, 6.0 / 15.0, 5.0 / 7.0, 1.0]);
+}
+
 #[test]
 fn the_second_uv_stream_is_its_own_attribute() {
     let layout = classify(&vertex_shader(true, false)).unwrap().expect("a static mesh");

@@ -1,0 +1,38 @@
+{
+ "contract_version": 15,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "object_value",
+ "inputs": [
+  {
+   "name": "ground_color",
+   "class": "object_value",
+   "type": "vector",
+   "default": [
+    0.5,
+    0.25,
+    0.125
+   ]
+  },
+  {
+   "name": "ground_gloss",
+   "class": "object_value",
+   "type": "float",
+   "default": 0.5
+  }
+ ],
+ "regions": [],
+ "ops": [],
+ "outputs": {
+  "lighting_type": "standard",
+  "albedo": {
+   "input": "ground_color"
+  },
+  "smoothness": {
+   "input": "ground_gloss"
+  }
+ }
+}

@@ -11,6 +11,9 @@ use crate::builder::Constant;
 
 /// The exporter writes the mesh colour with this name.
 pub const COLOR_ATTRIBUTE: &str = "Color";
+/// The exporter writes the unpacked vertex colour of a plant with these names (`mesh_steps.rs`).
+pub const UNPACKED_COLOR_ATTRIBUTE: &str = "starbreaker_unpacked_color";
+pub const UNPACKED_COLOR_ALPHA_ATTRIBUTE: &str = "starbreaker_unpacked_color_alpha";
 pub const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
 
 impl Body<'_, '_> {
@@ -38,6 +41,14 @@ impl Body<'_, '_> {
             }
             MeshAttribute::UvPixelX => self.uv_pixel(0),
             MeshAttribute::UvPixelY => self.uv_pixel(1),
+            MeshAttribute::UnpackedColor => {
+                let node = self.attribute_node("Unpacked Colour", "GEOMETRY", UNPACKED_COLOR_ATTRIBUTE);
+                self.builder.output(node, "Vector")
+            }
+            MeshAttribute::UnpackedColorAlpha => {
+                let node = self.attribute_node("Unpacked Colour Alpha", "GEOMETRY", UNPACKED_COLOR_ALPHA_ATTRIBUTE);
+                self.builder.output(node, "Fac")
+            }
             step => self.step(step),
         };
         self.attributes.push((attribute, socket));

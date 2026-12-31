@@ -174,6 +174,10 @@ pub struct SubMaterial {
     /// Parsed MatLayers (LayerBlend/HardSurface shaders). Each layer references
     /// an external .mtl with its own textures, tint color, and palette channel.
     pub layers: Vec<MatLayer>,
+    /// The MatLayers entries with no `Path`. Most readers want the layers with
+    /// a file (`layers`). The engine keeps such an entry in some families
+    /// (`starbreaker_shadergraph::binding::MissingLayerFile::no_path`).
+    pub layers_without_file: Vec<MatLayer>,
     /// Palette tint channel from first layer with PaletteTint > 0: 1=entryA, 2=entryB, 3=entryC, 0=none.
     pub palette_tint: u8,
     /// All parsed texture bindings, including non-exported slots and virtual inputs.
@@ -188,6 +192,10 @@ pub struct SubMaterial {
     pub authored_child_blocks: Vec<AuthoredBlock>,
     /// What the add-on edits after import (not in the `.mtl` file).
     pub editable: EditableInputs,
+    /// The material whose textures cover this one (snow or sand on a rock), as
+    /// the caller names it for the place of the object (not in the `.mtl` file;
+    /// `starbreaker_shadergraph::binding::CoverRule`).
+    pub cover: Option<std::sync::Arc<SubMaterial>>,
     /// The `TexSlot1` alpha of a decal, read from the archive for the decal
     /// host split (not in the `.mtl` file; WOR-3323). `None`: not read, so the
     /// decal counts as painted everywhere.
@@ -438,6 +446,11 @@ impl SubMaterial {
             self.public_param(name)
                 .and_then(|value| value.parse::<f32>().ok())
         })
+    }
+
+    /// True for a material whose vertex shader unpacks the bits of the vertex colour.
+    pub(crate) fn packs_vertex_color(&self, rule: &starbreaker_shadergraph::binding::PackedColor) -> bool {
+        rule.applies(&self.string_gen_mask, |name| self.public_param_f32(&[name]))
     }
 
     pub fn public_param_rgb(&self, names: &[&str]) -> Option<[f32; 3]> {
@@ -998,6 +1011,7 @@ fn parse_sub_material(
     let mut diffuse_tex = None;
     let mut normal_tex = None;
     let mut layers = Vec::new();
+    let mut layers_without_file = Vec::new();
     let mut palette_tint: u8 = 0;
     let mut texture_slots = Vec::new();
     let mut public_params = Vec::new();
@@ -1086,26 +1100,25 @@ fn parse_sub_material(
                             _ => {}
                         }
                     }
-                    if !lpath.is_empty() {
-                        layers.push(MatLayer {
-                            name: lname,
-                            path: lpath,
-                            sub_material: lsub_material,
-                            tint_color: ltint,
-                            wear_tint: lwear_tint,
-                            palette_tint: lpalette,
-                            gloss_mult: lgloss_mult,
-                            wear_gloss: lwear_gloss,
-                            uv_tiling: luv_tiling,
-                            height_bias: lheight_bias,
-                            height_scale: lheight_scale,
-                            authored_attributes,
-                            authored_child_blocks,
-                            snapshot: None,
-                            resolved_material: None,
-                            file_missing: false,
-                        });
-                    }
+                    let list = if lpath.is_empty() { &mut layers_without_file } else { &mut layers };
+                    list.push(MatLayer {
+                        name: lname,
+                        path: lpath,
+                        sub_material: lsub_material,
+                        tint_color: ltint,
+                        wear_tint: lwear_tint,
+                        palette_tint: lpalette,
+                        gloss_mult: lgloss_mult,
+                        wear_gloss: lwear_gloss,
+                        uv_tiling: luv_tiling,
+                        height_bias: lheight_bias,
+                        height_scale: lheight_scale,
+                        authored_attributes,
+                        authored_child_blocks,
+                        snapshot: None,
+                        resolved_material: None,
+                        file_missing: false,
+                    });
                     // First layer with PaletteTint > 0 determines the palette channel
                     if lpalette > 0 && palette_tint == 0 {
                         palette_tint = lpalette;
@@ -1121,6 +1134,8 @@ fn parse_sub_material(
 
     SubMaterial {
         editable: Default::default(),
+        cover: None,
+        layers_without_file,
         decal_alpha: None,
         name,
         shader,
@@ -1389,6 +1404,8 @@ mod tests {
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            cover: None,
+            layers_without_file: Vec::new(),
             decal_alpha: None,
             name: String::new(),
             shader: shader.to_string(),
@@ -1707,6 +1724,8 @@ mod tests {
     fn submaterial_metallic_uses_authored_data_not_name() {
         let material = SubMaterial {
             editable: Default::default(),
+            cover: None,
+            layers_without_file: Vec::new(),
             decal_alpha: None,
             name: "chrome".to_string(),
             shader: String::new(),

@@ -12,9 +12,13 @@
 //!   (`starbreaker_uv_metric`, contract v12) for a mesh with a submaterial of
 //!   a family whose table has a `pixel_derivatives` rule (`HairPBR`): the material makes the exact
 //!   screen derivatives of the UV set from it.
+//! - [`reads_unpacked_color`]: the values that a plant packs in the bits of its
+//!   vertex colour (contract v15), for a mesh with a submaterial that the family
+//!   table's `packed_color` rule names. A shader cannot unpack them between
+//!   the vertices, where the colour is a mean.
 //! - [`MeshStepLayers`]: the writers' block pattern (allocate, attribute
-//!   entries, blocks), as for `custom_normals`. It holds the steps, the
-//!   metric, or both.
+//!   entries, blocks), as for `custom_normals`. It holds each of these that
+//!   the mesh needs.
 //!
 //! A shader that builds a frame from `ddx`/`ddy` of the position `P` and of
 //! a UV set uses only ratios of `cross(ddx P, N) * ddy(f)` and so on, so any
@@ -26,10 +30,12 @@
 use std::sync::OnceLock;
 
 use starbreaker_blend::{
-    build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT3,
+    build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT, ATTR_TYPE_FLOAT3,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
+use starbreaker_nodes::{UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
 use starbreaker_shadergraph::binding::{MeshSteps, Table};
+use starbreaker_shadergraph::unpack_color;
 
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
@@ -68,6 +74,19 @@ pub(crate) fn reads_uv_metric(mesh: &Mesh, materials: &Option<MtlFile>) -> bool 
     };
     mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(|sub| {
         all_tables().iter().any(|t| t.pixel_derivatives.is_some() && t.family.eq_ignore_ascii_case(&sub.shader))
+    })
+}
+
+/// True when the mesh has a vertex colour and a submesh whose submaterial the
+/// family table's `packed_color` rule names: its graph reads
+/// `unpacked_color` and `unpacked_color_alpha`.
+pub(crate) fn reads_unpacked_color(mesh: &Mesh, materials: &Option<MtlFile>) -> bool {
+    let (Some(_), Some(mtl)) = (&mesh.colors, materials) else {
+        return false;
+    };
+    mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(|sub| {
+        let mut rules = all_tables().iter().filter(|t| t.family.eq_ignore_ascii_case(&sub.shader)).filter_map(|t| t.packed_color.as_ref());
+        rules.any(|rule| sub.packs_vertex_color(rule))
     })
 }
 
@@ -124,7 +143,7 @@ pub(crate) fn has_attributes(blend_bytes: &[u8], names: &[&str]) -> bool {
 }
 
 /// The attributes that the graphs of the mesh's submaterials read: the
-/// mesh steps, the UV metric, both or none.
+/// mesh steps, the UV metric, the unpacked vertex colour, or none.
 pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<&'static str> {
     let mut names = Vec::new();
     if reads_mesh_steps(mesh, materials) {
@@ -132,6 +151,9 @@ pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec
     }
     if reads_uv_metric(mesh, materials) {
         names.push(UV_METRIC_ATTRIBUTE);
+    }
+    if reads_unpacked_color(mesh, materials) {
+        names.extend([UNPACKED_COLOR_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE]);
     }
     names
 }
@@ -265,10 +287,12 @@ struct Layer {
     name_ptr: u64,
     array_ptr: u64,
     raw_ptr: u64,
+    /// `ATTR_TYPE_FLOAT3`, or `ATTR_TYPE_FLOAT` for a number.
+    data_type: i16,
     data: Vec<u8>,
 }
 
-/// The step attributes and the UV metric of one mesh, and their block pointers.
+/// The attributes of one mesh ([`needed_attributes`]) and their block pointers.
 #[derive(Debug, Clone)]
 pub(super) struct MeshStepLayers {
     vertices: usize,
@@ -276,31 +300,40 @@ pub(super) struct MeshStepLayers {
 }
 
 impl MeshStepLayers {
-    /// The steps ([`reads_mesh_steps`]) and the UV metric
-    /// ([`reads_uv_metric`]) of `mesh`, or `None` when it needs neither.
+    /// The steps ([`reads_mesh_steps`]), the UV metric ([`reads_uv_metric`])
+    /// and the unpacked vertex colour ([`reads_unpacked_color`]) of `mesh`, or
+    /// `None` when it needs none of them.
     pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh, materials: &Option<MtlFile>) -> Option<Self> {
-        let mut values: Vec<(&'static str, Vec<[f32; 3]>)> = Vec::new();
+        let mut values: Vec<(&'static str, i16, Vec<u8>)> = Vec::new();
+        let vectors = |name, vectors: Vec<[f32; 3]>| (name, ATTR_TYPE_FLOAT3, floats3_data(&vectors));
         if reads_mesh_steps(mesh, materials) {
             if let Some(steps) = vertex_steps(mesh) {
-                values.extend(MESH_STEP_ATTRIBUTES.into_iter().zip(steps));
+                values.extend(MESH_STEP_ATTRIBUTES.into_iter().zip(steps).map(|(name, step)| vectors(name, step)));
             }
         }
         if reads_uv_metric(mesh, materials) {
             if let Some(metric) = vertex_uv_metric(mesh) {
-                values.push((UV_METRIC_ATTRIBUTE, metric));
+                values.push(vectors(UV_METRIC_ATTRIBUTE, metric));
             }
+        }
+        if let Some(colors) = mesh.colors.as_ref().filter(|_| reads_unpacked_color(mesh, materials)) {
+            let unpacked: Vec<[f32; 4]> = colors.iter().map(|color| unpack_color(*color)).collect();
+            values.push(vectors(UNPACKED_COLOR_ATTRIBUTE, unpacked.iter().map(|[x, y, z, _]| [*x, *y, *z]).collect()));
+            let mask = unpacked.iter().flat_map(|v| v[3].to_le_bytes()).collect();
+            values.push((UNPACKED_COLOR_ALPHA_ATTRIBUTE, ATTR_TYPE_FLOAT, mask));
         }
         if values.is_empty() {
             return None;
         }
         let layers = values
             .into_iter()
-            .map(|(name, values)| Layer {
+            .map(|(name, data_type, data)| Layer {
                 name,
                 name_ptr: ptrs.alloc(),
                 array_ptr: ptrs.alloc(),
                 raw_ptr: ptrs.alloc(),
-                data: floats3_data(&values),
+                data_type,
+                data,
             })
             .collect();
         Some(Self { vertices: mesh.positions.len(), layers })
@@ -315,7 +348,7 @@ impl MeshStepLayers {
     pub fn attributes(&self) -> Vec<u8> {
         self.layers
             .iter()
-            .flat_map(|layer| build_attribute(layer.name_ptr, ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, layer.array_ptr))
+            .flat_map(|layer| build_attribute(layer.name_ptr, layer.data_type, ATTR_DOMAIN_POINT, layer.array_ptr))
             .collect()
     }
 

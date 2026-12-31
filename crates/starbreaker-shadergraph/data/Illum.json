@@ -201,6 +201,18 @@
   "virtual_inputs": {
     "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.x": {"virtual_input": "$TintPaletteDecal", "input": "Tint Palette Decal", "assumed": "assumed: the game sets this value above 0 for a material whose stencil slot names the decal texture of the palette. The shader only tests it (HasTintPaletteDecal in the shader include FXConstantDefs) and then reads the decal colours of the palette. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:469 (the palette mode for a virtual stencil)."}
   },
+  "object_values": {
+    "ground_color_srgb": {
+      "vertex_texture": "PlanetNearColorGlossLUT",
+      "default": [0.5, 0.5, 0.5],
+      "why": "engine: the shader's own value for a surface with no planet (MaterialBufferGenCS of the shader cache, and the vertex shader with a planet radius of 1 or less). The vertex shader reads the value from the ground colour of the planet at each vertex; here it is one value for the object"
+    },
+    "ground_gloss": {
+      "vertex_texture": "PlanetNearColorGlossLUT",
+      "default": [0.5],
+      "why": "engine: the shader's own value for a surface with no planet (MaterialBufferGenCS of the shader cache, and the vertex shader with a planet radius of 1 or less). The vertex shader reads the value from the ground colour of the planet at each vertex; here it is one value for the object"
+    }
+  },
   "view_constants": {
     "CB_PER_VIEW_COMMON.g_RenderOffsetAndScale.x": {"value": 0.0, "assumed": "assumed: 0, no offset: the picture fills its render target. Illum %HOLOGRAPHIC_PROJECTION reads the interference image at screenUV * g_RenderResolution.xy, with screenUV = screenProj.xy / screenProj.w * g_RenderOffsetAndScale.zw + g_RenderOffsetAndScale.xy (frag_get_vert_inputs in vertexLib): the part of the render target that the engine draws the view in. A render in Blender is one whole picture."},
     "CB_PER_VIEW_COMMON.g_RenderOffsetAndScale.y": {"value": 0.0, "assumed": "assumed: 0, no offset: the picture fills its render target. Illum %HOLOGRAPHIC_PROJECTION reads the interference image at screenUV * g_RenderResolution.xy, with screenUV = screenProj.xy / screenProj.w * g_RenderOffsetAndScale.zw + g_RenderOffsetAndScale.xy (frag_get_vert_inputs in vertexLib): the part of the render target that the engine draws the view in. A render in Blender is one whole picture."},
