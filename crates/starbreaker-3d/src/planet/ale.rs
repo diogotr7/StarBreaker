@@ -246,6 +246,10 @@ pub(super) struct VolumeGeneral {
 pub(super) struct VolumeAnimation {
     #[serde(rename = "EnableDynamicGlobalPropertyMap")]
     pub dynamic: bool,
+    #[serde(rename = "WindSpeed")]
+    pub wind_speed: f32,
+    #[serde(rename = "ShapeNoiseWindSpeedRatio")]
+    pub noise_ratio: f32,
 }
 
 /// The two maps with a default are only in the files with a newer layout.

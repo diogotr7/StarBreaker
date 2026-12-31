@@ -52,7 +52,7 @@ impl<'a> CloudImages<'a> {
     pub(super) fn export(p4k: &MappedP4k, planet: &'a Planet, air: &Air, files: &mut OutputFiles) -> Result<Option<Self>, Error> {
         let Some(clouds) = &planet.volume_clouds else { return Ok(None) };
         let failed = |reason: String| planet_error(&planet.container, reason);
-        let rule = rule(p4k, clouds, planet.air_radius())?;
+        let rule = rule(p4k, clouds, planet.air_radius(), 0.0)?;
         let tint = clouds.tint_gradient.as_deref().map(|path| read_map(p4k, path, false)).transpose()?;
         let map = CloudMap::of(&rule, tint.as_ref()).map_err(failed)?;
         if map.seen_radius >= air.top {
@@ -100,6 +100,7 @@ impl<'a> CloudImages<'a> {
             seen_radius: self.seen_radius,
             top: self.top,
             thickness: self.thickness,
+            moves: self.clouds.moves(),
             scatter: self.scatter,
             extinction: self.extinction,
             light_tint: self.light_tint,
@@ -137,6 +138,11 @@ impl<'a> CloudImages<'a> {
             },
             "changes_in_game": clouds.dynamic,
             "drift": 0.0,
+            "wind": clouds.moves().then(|| json!({
+                "speed": clouds.wind.speed,
+                "turns_per_second": clouds.turns_per_second(planet.air_radius()),
+                "noise_ratio": clouds.wind.noise_ratio,
+            })),
             "layer": self.layer,
             "tint": self.tint,
             "bottom_height": bottom,
@@ -154,8 +160,9 @@ impl<'a> CloudImages<'a> {
     }
 }
 
-/// The rule with its images, for a map with the texels of the property map. `radius` is that of the ground of the air in metres.
-fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64) -> Result<CloudRule<'a>, Error> {
+/// The rule with its images, for a map with the texels of the property map. `radius` is that of the ground of the air in metres,
+/// `time` the cloud time in seconds.
+fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64, time: f64) -> Result<CloudRule<'a>, Error> {
     let changed = |path: &Option<String>| path.as_deref().map(|path| read_map(p4k, path, true)).transpose();
     let property = read_map(p4k, &clouds.property_map, true)?;
     let [shape_noise, erosion_noise] = [Volume::load(p4k, &clouds.shape_noise.path)?, Volume::load(p4k, &clouds.erosion_noise.path)?];
@@ -164,5 +171,6 @@ fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64) -> Result<Cl
     Ok(CloudRule {
         clouds, property, types, stencil: changed(&clouds.stencil)?, type_offset: changed(&clouds.type_offset)?, shape_noise, erosion_noise,
         layer: CloudRule::layer(clouds, radius), levels, local_length: CloudRule::game_length(clouds.scattering.local_length, radius),
+        drift: clouds.turns_per_second(radius) * time,
     })
 }
