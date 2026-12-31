@@ -27,7 +27,7 @@ use super::sun::Sky;
 use super::{ColorMip, ObjectPlan, Planet, far_colors, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
-use crate::pipeline::DecomposedExport;
+use crate::pipeline::{DecomposedExport, ObjectAir};
 use crate::pipeline::blend_assembly::{AreaScene, BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, area_object, units};
 use crate::skybox::export_world;
 
@@ -83,9 +83,6 @@ fn export(
     let level = sea.as_ref().map(|sea| sea.sea.level);
     let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
-    let objects = area.as_ref().zip(objects)
-        .map(|((_, area), (plan, root))| ObjectFiles::of(p4k, db, planet, area.area, package, plan, root).map(|files| (files, area.origin())))
-        .transpose()?;
     let air = Air::new(&planet.atmosphere, planet.air_radius())
         .and_then(|air| match &planet.volume_clouds {
             Some(clouds) if planet.atmosphere.clouds_in_air => air.under(clouds, planet.air_radius()),
@@ -106,7 +103,12 @@ fn export(
         Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, ".air_inside.exr"), image))
     }).transpose()?;
     let sunlight = DVec3::from_array(sky.sun.color) * sky.sun.lamp_strength();
-    let inside = light_inside.as_deref().map(|light| air.inside(light, units(planet.air_radius()).into(), sunlight));
+    let ground_radius = units(planet.air_radius()).into();
+    let inside = light_inside.as_deref().map(|light| air.inside(light, ground_radius, sunlight));
+    let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
+        let object_air = ObjectAir { image, air: air.inside("", ground_radius, sunlight) };
+        ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
+    }).transpose()?;
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 

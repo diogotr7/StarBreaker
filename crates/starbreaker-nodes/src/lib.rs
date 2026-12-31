@@ -60,6 +60,7 @@ mod mesh_object;
 mod mip;
 mod mip_chain;
 mod names;
+mod object_air;
 mod palette;
 mod placed_objects;
 pub mod plan;
