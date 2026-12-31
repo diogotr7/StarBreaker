@@ -7,7 +7,7 @@
 //! made, and the numbers are in their names. `attributes` has the mesh attributes, with the mesh
 //! steps in `steps` and the pixel derivatives in `pixel`; `view` has the camera and scene inputs; `object_value` the values of the instance;
 //! `operations` names the settings of the math nodes; `axes` leaves no component unread. `parity`
-//! compares all of it with what that file made.
+//! compares all of it with what that file made, and `scene_unit` reads it in a scene that is not in metres.
 
 mod attributes;
 mod axes;
@@ -16,6 +16,8 @@ mod operations;
 #[cfg(test)]
 mod parity;
 mod pixel;
+#[cfg(test)]
+mod scene_unit;
 mod steps;
 mod view;
 
