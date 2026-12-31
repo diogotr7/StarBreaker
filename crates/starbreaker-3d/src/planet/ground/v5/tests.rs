@@ -12,6 +12,8 @@ use crate::planet::{BodyGround, Ground, ObjectRules, Planet, find_planet, plan_a
 
 /// Places of objects of two GPU frames.
 const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1.tsv");
+/// Colours that the game baked for its far patches in two GPU frames.
+const COLORS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_colour.tsv");
 const RULE: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_rule.tsv");
 
 fn body() -> Option<(MappedP4k, Planet)> {
@@ -59,6 +61,29 @@ fn the_objects_of_the_game_stand_on_the_ground_of_nyx1() {
 }
 
 #[test]
+fn the_ground_of_nyx1_has_the_colours_of_the_game() {
+    let Some((p4k, planet)) = body() else { return };
+    let ground = GroundV5::load(&p4k, &planet).unwrap();
+    let to_srgb = |value: f32| 255.0 * f64::from(if value <= 0.003_130_8 { value * 12.92 } else { 1.055 * value.powf(1.0 / 2.4) - 0.055 });
+    let [mut all, mut beaches] = [const { Vec::new() }; 2];
+    for row in rows(COLORS) {
+        let up = DVec3::new(row[0], row[1], row[2]).normalize();
+        let point = ground.at(up, 0.0);
+        let color = ground.color_at(up, &point, 0.0).map(to_srgb);
+        let off = (0..3).map(|channel| (color[channel] - row[4 + channel]).abs()).fold(0.0, f64::max);
+        all.push(off);
+        if point.shape.beach > 0.001 { beaches.push(off) }
+    }
+    // The game keeps 8 x 8 colours for a patch of 4 to 32 km, so single points can be off by more.
+    for (name, off, count, limits) in [("all", &mut all, 480, [3.5, 10.0]), ("beaches", &mut beaches, 100, [3.0, 7.0])] {
+        off.sort_by(f64::total_cmp);
+        let found = [0.5, 0.9].map(|part| percentile(off, part));
+        println!("{name}: {} colours, off by {found:.2?} of 255 for 50 and 90 %", off.len());
+        assert!(off.len() >= count && found[0] < limits[0] && found[1] < limits[1], "{name}: {} {found:?}", off.len());
+    }
+}
+
+#[test]
 fn the_rule_is_that_of_the_other_program() {
     let Some((p4k, planet)) = body() else { return };
     let ground = GroundV5::load(&p4k, &planet).unwrap();
@@ -81,7 +106,7 @@ fn the_rule_is_that_of_the_other_program() {
         }
         let rock = match point.rock { Rock::None => -1.0, Rock::Covered => 3.0, Rock::Shown { image: 1, .. } => 2.0, Rock::Shown { .. } => row[11].clamp(0.0, 1.0) };
         other_rock += usize::from(rock != row[11]);
-        if shape.beach == 0.0 && row[13] == 0.0 && !matches!(point.rock, Rock::Shown { .. }) {
+        if row[13] == 0.0 && !matches!(point.rock, Rock::Shown { .. }) {
             let color = ground.color_at(up, &point, 0.0);
             colors.push((0..3).map(|channel| (f64::from(color[channel]) - row[14 + channel]).abs()).fold(0.0, f64::max));
         }
