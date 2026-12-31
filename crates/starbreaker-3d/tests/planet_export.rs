@@ -3,7 +3,7 @@
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
-use starbreaker_3d::planet::{Sky, all_planets, export_planet, export_star, find_planet, find_star};
+use starbreaker_3d::planet::{Planet, Sky, all_planets, export_planet, export_star, find_planet, find_star};
 use starbreaker_blend::reader::BlendFile;
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
@@ -20,6 +20,12 @@ fn game_data() -> Option<(MappedP4k, Vec<u8>)> {
     let p4k = MappedP4k::open(path).unwrap();
     let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
     Some((p4k, dcb))
+}
+
+/// The images and the objects that the clouds of a body add: their layer, their colour, the three images of the air over them;
+/// the shell and three empties.
+fn of_clouds(planet: &Planet) -> [usize; 2] {
+    planet.volume_clouds.as_ref().map_or([0, 0], |clouds| [4 + usize::from(clouds.tint_gradient.is_some()), 4])
 }
 
 #[test]
@@ -97,7 +103,7 @@ fn each_gas_giant_has_its_clouds_and_its_tint() {
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
         // The sky, the two above and the three of the air.
-        assert_eq!(blend.ids(b"IM").count(), 6, "{}", planet.id);
+        assert_eq!(blend.ids(b"IM").count(), 6 + of_clouds(&planet)[0], "{}", planet.id);
     }
 }
 
@@ -119,7 +125,7 @@ fn each_frozen_sea_has_its_level_and_its_ice() {
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
         // The sky, the climate, two tables, three of the air and the two above.
-        assert_eq!(blend.ids(b"IM").count(), 9, "{}", planet.id);
+        assert_eq!(blend.ids(b"IM").count(), 9 + of_clouds(&planet)[0], "{}", planet.id);
         let snow = image::load_from_memory(file(sea["snow_share"]["image"].as_str().unwrap())).unwrap().into_luma8();
         let share = snow.iter().map(|texel| f64::from(*texel) / 255.0).sum::<f64>() / f64::from(snow.width() * snow.height());
         if planet.id == "stanton4" {
@@ -162,9 +168,10 @@ fn each_sea_of_water_has_its_level_and_its_colours() {
         assert!(sea.get("ice").is_none() && sea.get("snow_share").is_none(), "{sea}");
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
         // The sky, the climate, two tables, three of the air and the height map.
-        assert_eq!(blend.ids(b"IM").count(), 8, "{}", planet.id);
+        let [cloud_images, cloud_objects] = of_clouds(&planet);
+        assert_eq!(blend.ids(b"IM").count(), 8 + cloud_images, "{}", planet.id);
         // The body, the lamp, the air, the camera and the three empties of the water.
-        assert_eq!(blend.ids(b"OB").count(), 7, "{}", planet.id);
+        assert_eq!(blend.ids(b"OB").count(), 7 + cloud_objects, "{}", planet.id);
         let water = &sea["water"];
         if planet.id == "stanton1" {
             // From the constants of a GPU frame of the game (WOR-4697).
@@ -217,4 +224,23 @@ fn each_star_gives_the_light_of_its_disc_in_the_game() {
         }
     }
     assert!(find_star(&p4k, &db, "stanton2b").unwrap().is_none(), "a moon is no star");
+}
+
+#[test]
+fn the_clouds_are_in_the_package() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let export = export_planet(&p4k, &db, &find_planet(&p4k, "stanton4").unwrap()).unwrap();
+    let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+    let scene: serde_json::Value = serde_json::from_slice(file("Packages/stanton4/scene.json")).unwrap();
+    let clouds = &scene["planet"]["clouds"];
+    for image in [&clouds["layer"], &clouds["air"]["rayleigh"], &clouds["air"]["mie"], &clouds["air"]["light"]] {
+        assert!(!file(image.as_str().unwrap()).is_empty());
+    }
+    assert!(clouds["tint"].is_null() && clouds["changes_in_game"] == true && clouds["sources"]["stencil_map"].is_string(), "{clouds}");
+    assert_eq!((&clouds["octaves"]["game_data"], &clouds["octaves"]["drawn"]), (&4.into(), &3.into()));
+    // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.
+    let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;
+    let (place, seen) = (height("radius"), height("light_radius"));
+    assert!((place - 4.77).abs() < 0.05 && (seen - 5.45).abs() < 0.05, "{place} {seen}");
 }

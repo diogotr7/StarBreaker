@@ -44,13 +44,16 @@ pub(crate) struct Reader<'a> {
     pub(crate) sun: [f64; 3],
     /// The direction to the viewer. The object is not turned.
     pub(crate) incoming: [f64; 3],
+    /// The point is on a face that looks away from the viewer.
+    pub(crate) is_back: bool,
+    pub(crate) is_shadow_ray: bool,
     /// By the label of the node.
     pub(crate) pictures: &'a [(&'a str, &'a Picture)],
 }
 
 impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
-        Self { tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], pictures }
+        Self { tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, pictures }
     }
 
     pub(crate) fn node(&self, label: &str) -> usize {
@@ -82,8 +85,15 @@ impl<'a> Reader<'a> {
                 }
             }
             "ShaderNodeNewGeometry" => {
-                assert_eq!(data.outputs().nth(output).unwrap().name, "Incoming");
-                self.incoming
+                match &*data.outputs().nth(output).unwrap().name {
+                    "Incoming" => self.incoming,
+                    "Backfacing" => [f64::from(self.is_back); 3],
+                    name => panic!("{name}"),
+                }
+            }
+            "ShaderNodeLightPath" => {
+                assert_eq!(data.outputs().nth(output).unwrap().name, "Is Shadow Ray");
+                [f64::from(self.is_shadow_ray); 3]
             }
             "ShaderNodeVectorTransform" => {
                 assert!(has_setting(data, "vector_type", "VECTOR") && has_setting(data, "convert_from", "WORLD") && has_setting(data, "convert_to", "OBJECT"));
@@ -97,6 +107,9 @@ impl<'a> Reader<'a> {
             "ShaderNodeVectorMath" if is("ADD") => each(a(), b(), |a, b| a + b),
             "ShaderNodeVectorMath" if is("SUBTRACT") => each(a(), b(), |a, b| a - b),
             "ShaderNodeVectorMath" if is("MULTIPLY") => each(a(), b(), |a, b| a * b),
+            "ShaderNodeVectorMath" if is("DIVIDE") => each(a(), b(), |a, b| if b == 0.0 { 0.0 } else { a / b }),
+            "ShaderNodeVectorMath" if is("POWER") => each(a(), b(), f64::powf),
+            "ShaderNodeVectorMath" if is("MULTIPLY_ADD") => each(each(a(), b(), |a, b| a * b), c(), |a, b| a + b),
             "ShaderNodeVectorMath" if is("DOT_PRODUCT") || is("LENGTH") => {
                 assert_eq!(output, 1);
                 let a = a();

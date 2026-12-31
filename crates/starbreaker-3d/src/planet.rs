@@ -15,6 +15,7 @@
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
 //! `air` works out the light of the air, and `air_images` puts it into images.
 //! `sea` reads the sea, of ice or water, and `sea_snow` works out the snow on its ice.
+//! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat and `cloud_export` writes them.
 //!
 //! [`Ground`] answers the height and the colour of the ground near the surface, with the ground tiles
 //! of the game. [`area_cost`] says what an [`Area`] of it costs, and [`named_places`] lists the places on it.
@@ -30,6 +31,10 @@
 mod air;
 mod air_images;
 mod ale;
+mod cloud_export;
+mod cloud_map;
+mod cloud_volume;
+mod clouds;
 mod color_table;
 mod export;
 mod far_colors;
@@ -50,6 +55,7 @@ mod tree;
 #[cfg(test)]
 mod tree_tests;
 
+pub use clouds::{CloudEdge, CloudNoise, CloudScattering, CloudShape, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{export_planet, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors};
@@ -221,17 +227,6 @@ pub struct CloudLayer {
     pub u_slide_speed: f32,
 }
 
-/// The volumetric clouds, which also colour a gas giant.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct VolumeClouds {
-    /// P4k path of the global property map.
-    pub property_map: String,
-    /// P4k path of the tint gradient, when the body names one.
-    pub tint_gradient: Option<String>,
-    /// The game changes the property map at run time.
-    pub dynamic: bool,
-}
-
 /// A container with planet data: the body, or the reason it does not read.
 #[derive(Debug)]
 pub struct PlanetEntry {
@@ -339,14 +334,35 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
             u_slide_speed: clouds.animation.u_slide_speed,
         })
     }).transpose()?;
-    let volume_clouds = volume_clouds.general.enabled.then(|| {
-        let textures = &volume_clouds.textures;
-        Ok::<_, Error>(VolumeClouds {
-            property_map: image_path(p4k, file, "GlobalPropertyMap", &textures.property_map)?,
-            tint_gradient: optional_image("TintGradientMap", &textures.tint_gradient)?,
-            dynamic: volume_clouds.animation.dynamic,
+    let volume_clouds = ale::volume_clouds(volume_clouds).map_err(|error| planet_error(file, format!("volCloudParams: {error}")))?
+        .map(|clouds| {
+            let ale::VolumeClouds { general, scattering, shape, animation, textures } = clouds;
+            // The game adds these two only where it changes the property map.
+            let changed = |field: &str, authored: &str| if animation.dynamic { optional_image(field, authored) } else { Ok(None) };
+            Ok::<_, Error>(VolumeClouds {
+                heights: [general.bottom, general.top],
+                property_map: image_path(p4k, file, "GlobalPropertyMap", &textures.property_map)?,
+                u_offset: textures.u_offset,
+                type_map: image_path(p4k, file, "CloudTypeMap", &textures.type_map)?,
+                tint_gradient: optional_image("TintGradientMap", &textures.tint_gradient)?,
+                dynamic: animation.dynamic,
+                stencil: changed("StencilMap", &textures.stencil)?,
+                type_offset: changed("TypeOffsetMap", &textures.type_offset)?,
+                shape_noise: CloudNoise {
+                    path: image_path(p4k, file, "ShapeNoiseMap", &textures.shape_noise)?,
+                    range: [textures.shape_noise_min, textures.shape_noise_max],
+                    level_bias: textures.mip_bias.shape,
+                },
+                erosion_noise: CloudNoise {
+                    path: image_path(p4k, file, "ErosionNoiseMap", &textures.erosion_noise)?,
+                    range: [0.0, 1.0],
+                    level_bias: textures.mip_bias.erosion,
+                },
+                scattering,
+                shape,
+            })
         })
-    }).transpose()?;
+        .transpose()?;
     Ok(Planet {
         id: stem(container).to_owned(),
         system: system_name(container)?,

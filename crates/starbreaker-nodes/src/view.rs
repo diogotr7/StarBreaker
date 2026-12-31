@@ -103,6 +103,13 @@ pub fn write_sphere(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str
     write_mesh(ptrs, out, ptr, name, &sphere(), [radius; 3], material);
 }
 
+/// The radius of such a mesh that has the sphere with this radius inside it, with a small gap. The middle of a flat face
+/// is nearer to the centre than its corners.
+pub fn radius_around(radius: f64) -> f64 {
+    let face = (std::f64::consts::PI / SEGMENTS as f64).cos().powi(2);
+    radius / (face * face)
+}
+
 /// The sphere of radius 1. A mesh is smooth when it does not say that its faces are flat.
 fn sphere() -> ShapeData {
     let mut vertices = vec![[0.0, 0.0, 1.0]];

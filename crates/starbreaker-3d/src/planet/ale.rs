@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use starbreaker_chunks::{ChunkFile, known_types::crch};
 
-use super::{Absorption, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading};
+use super::{Absorption, CloudScattering, CloudShape, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading};
 
 /// One level of a colour table: rows of RGB and gloss.
 pub(super) type Level = Vec<Vec<[u8; 4]>>;
@@ -54,7 +54,7 @@ pub(super) struct Data {
     #[serde(rename = "cloudParams")]
     pub clouds: Clouds,
     #[serde(rename = "volCloudParams")]
-    pub volume_clouds: VolumeClouds,
+    pub volume_clouds: serde_json::Value,
     #[serde(rename = "oceanParams")]
     pub ocean: Ocean,
     #[serde(rename = "nearColorGlossLUT")]
@@ -173,10 +173,33 @@ pub(super) struct CloudsTextures {
     pub map: String,
 }
 
+/// The clouds in the part `volCloudParams`, or `None` where they are off: then the other fields are not read.
+pub(super) fn volume_clouds(part: serde_json::Value) -> Result<Option<VolumeClouds>, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Switch {
+        #[serde(rename = "General")]
+        general: Enabled,
+    }
+    if !Switch::deserialize(&part)?.general.enabled {
+        return Ok(None);
+    }
+    serde_json::from_value(part).map(Some)
+}
+
+#[derive(Deserialize)]
+struct Enabled {
+    #[serde(rename = "Enabled")]
+    enabled: bool,
+}
+
 #[derive(Deserialize)]
 pub(super) struct VolumeClouds {
     #[serde(rename = "General")]
-    pub general: Enabled,
+    pub general: VolumeGeneral,
+    #[serde(rename = "Scattering")]
+    pub scattering: CloudScattering,
+    #[serde(rename = "Shape")]
+    pub shape: CloudShape,
     #[serde(rename = "Animation")]
     pub animation: VolumeAnimation,
     #[serde(rename = "Textures")]
@@ -184,9 +207,11 @@ pub(super) struct VolumeClouds {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Enabled {
-    #[serde(rename = "Enabled")]
-    pub enabled: bool,
+pub(super) struct VolumeGeneral {
+    #[serde(rename = "MinCloudHeight")]
+    pub bottom: f32,
+    #[serde(rename = "MaxCloudHeight")]
+    pub top: f32,
 }
 
 #[derive(Deserialize)]
@@ -195,12 +220,39 @@ pub(super) struct VolumeAnimation {
     pub dynamic: bool,
 }
 
+/// The two maps with a default are only in the files with a newer layout.
 #[derive(Deserialize)]
 pub(super) struct VolumeTextures {
     #[serde(rename = "GlobalPropertyMap")]
     pub property_map: String,
+    #[serde(rename = "GlobalPropertyMapUOffset")]
+    pub u_offset: f32,
+    #[serde(rename = "CloudTypeMap")]
+    pub type_map: String,
     #[serde(rename = "TintGradientMap")]
     pub tint_gradient: String,
+    #[serde(rename = "StencilMap", default)]
+    pub stencil: String,
+    #[serde(rename = "TypeOffsetMap", default)]
+    pub type_offset: String,
+    #[serde(rename = "ShapeNoiseMap")]
+    pub shape_noise: String,
+    #[serde(rename = "ShapeNoiseMin")]
+    pub shape_noise_min: f32,
+    #[serde(rename = "ShapeNoiseMax")]
+    pub shape_noise_max: f32,
+    #[serde(rename = "ErosionNoiseMap")]
+    pub erosion_noise: String,
+    #[serde(rename = "MipBias")]
+    pub mip_bias: NoiseBias,
+}
+
+#[derive(Deserialize)]
+pub(super) struct NoiseBias {
+    #[serde(rename = "ShapeNoise")]
+    pub shape: f32,
+    #[serde(rename = "ErosionNoise")]
+    pub erosion: f32,
 }
 
 #[derive(Deserialize)]

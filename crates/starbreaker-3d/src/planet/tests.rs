@@ -215,6 +215,31 @@ fn color_tables_keep_the_row_order_and_the_mips_of_the_file() {
     assert_eq!(planet.bedrock_colors.mips[0].texels[0], [200, 1, 2, 3]);
 }
 
+/// The part of clouds that are on. The values are made up.
+pub(super) fn volume_clouds() -> Value {
+    json!({
+        "General": { "Enabled": true, "MinCloudHeight": 2.0, "MaxCloudHeight": 9.0 },
+        "Scattering": {
+            "Beta": [0.4, 0.8, 1.2], "Albedo": 0.8, "FwdEccentricity": 0.8, "BwdEccentricity": -0.3, "PreferredScatteringDirection": 0.5,
+            "NumOctaves": 5, "OctaveAttenuation": 0.5, "OctaveContribution": 0.6, "OctaveEccentricityAttenuation": 0.7,
+            "EdgeAlbedoControl": {
+                "Amplitude": 0.02, "DensityRamp": 0.5, "DensityFalloff": 2.0, "OpticalDepthFalloff": 0.3, "AmbientOcclusionInfluence": 0.25,
+            },
+        },
+        "Shape": {
+            "UseImprovedCloudShaping": true, "ShapeNoiseTileFactor": 0.25, "ErosionNoiseTileFactor": 0.5, "ErosionScale": 0.25,
+            "DetailedDensityBlendInScale": 0.7, "DetailedDensityBlendInBias": 0.1, "ShapeFactorControl": 1.2,
+        },
+        "Animation": { "EnableDynamicGlobalPropertyMap": true },
+        "Textures": {
+            "GlobalPropertyMap": "textures/moon/clouds.dds", "GlobalPropertyMapUOffset": 0.25, "CloudTypeMap": "textures/moon/s.dds", "TintGradientMap": "",
+            "StencilMap": "textures/moon/h.dds", "TypeOffsetMap": "",
+            "ShapeNoiseMap": "textures/moon/s.tif", "ShapeNoiseMin": -0.5, "ShapeNoiseMax": 1.5, "ErosionNoiseMap": "textures/moon/h.dds",
+            "MipBias": { "ShapeNoise": -1.0, "ErosionNoise": -2.0 },
+        },
+    })
+}
+
 /// The leftovers of a layer that is off name files that do not exist.
 #[test]
 fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
@@ -227,22 +252,36 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     data["oceanParams"]["Geometry"]["MaterialOceanPlanet"] = "textures/moon/sea".into();
     data["cloudParams"]["General"]["Enabled"] = true.into();
     data["cloudParams"]["Textures"]["globalCloudsMap"] = "textures/moon/clouds.tif".into();
-    data["volCloudParams"]["General"]["Enabled"] = true.into();
-    data["volCloudParams"]["Textures"]["GlobalPropertyMap"] = "textures/moon/clouds.dds".into();
+    data["volCloudParams"] = volume_clouds();
     let planet = read(&json).unwrap();
     let ocean = planet.ocean.unwrap();
     assert_eq!((ocean.material.as_str(), ocean.frozen, ocean.radius_offset), (r"Data\Textures\Moon\sea.mtl", true, -3.0));
     let layer = planet.cloud_layer.unwrap();
     assert_eq!((layer.map.as_deref(), layer.height, layer.u_slide_speed), (Some(r"Data\Textures\Moon\clouds.dds"), 4.0, 0.0001));
-    assert_eq!(planet.volume_clouds.unwrap(), VolumeClouds {
-        property_map: r"Data\Textures\Moon\clouds.dds".into(),
-        tint_gradient: None,
-        dynamic: true,
-    });
+    let clouds = planet.volume_clouds.unwrap();
+    assert_eq!((clouds.property_map.as_str(), clouds.type_map.as_str()), (r"Data\Textures\Moon\clouds.dds", r"Data\Textures\Moon\s.dds"));
+    assert_eq!((clouds.heights, clouds.u_offset, clouds.tint_gradient, clouds.dynamic), ([2.0, 9.0], 0.25, None, true));
+    assert_eq!((clouds.stencil.as_deref(), clouds.type_offset), (Some(r"Data\Textures\Moon\h.dds"), None));
+    assert_eq!(clouds.shape_noise, CloudNoise { path: r"Data\Textures\Moon\s.dds".into(), range: [-0.5, 1.5], level_bias: -1.0 });
+    assert_eq!((clouds.erosion_noise.range, clouds.erosion_noise.level_bias), ([0.0, 1.0], -2.0));
 
-    json["data"]["volCloudParams"]["Textures"]["TintGradientMap"] = "textures/moon/tint.dds".into();
+    // A map that does not change has no stencil. Files of a newer layout have the extinction in place of the scatter.
+    let part = &mut json["data"]["volCloudParams"];
+    part["Textures"]["TintGradientMap"] = "textures/moon/tint.dds".into();
+    part["Animation"]["EnableDynamicGlobalPropertyMap"] = false.into();
+    let first = clouds.scattering.coefficients().unwrap();
+    let scattering = part["Scattering"].as_object_mut().unwrap();
+    scattering.remove("Beta");
+    scattering.insert("BetaEx".into(), json!([0.5, 1.0, 1.5]));
     let clouds = read(&json).unwrap().volume_clouds.unwrap();
-    assert_eq!(clouds.tint_gradient.as_deref(), Some(r"Data\Textures\Moon\tint.dds"));
+    assert_eq!((clouds.tint_gradient.as_deref(), clouds.stencil), (Some(r"Data\Textures\Moon\tint.dds"), None));
+    let near = |got: glam::DVec3, wanted: [f64; 3]| assert!(got.abs_diff_eq(wanted.into(), 1e-6), "{got}");
+    for coefficients in [first, clouds.scattering.coefficients().unwrap()] {
+        near(coefficients[0], [0.4, 0.8, 1.2]);
+        near(coefficients[1], [0.5, 1.0, 1.5]);
+    }
+    json["data"]["volCloudParams"]["Scattering"].as_object_mut().unwrap().remove("BetaEx");
+    assert!(read(&json).unwrap().volume_clouds.unwrap().scattering.coefficients().unwrap_err().contains("Beta"));
 
     json["data"]["cloudParams"]["Textures"]["globalCloudsMap"] = "".into();
     let layer = read(&json).unwrap().cloud_layer.unwrap();
@@ -397,8 +436,7 @@ fn an_export_reads_the_climate_of_a_rock_body_and_the_clouds_of_a_gas_giant() {
     let refused = |json: &Value| GroundSources::of(p4k, &read(json).unwrap()).unwrap_err().to_string();
     let error = refused(&json);
     assert!(error.contains(r"Data\System\Test\moon1.socpak") && error.contains("volCloudParams"), "{error}");
-    json["data"]["volCloudParams"]["General"]["Enabled"] = true.into();
-    json["data"]["volCloudParams"]["Textures"]["GlobalPropertyMap"] = "textures/moon/clouds.tif".into();
+    json["data"]["volCloudParams"] = volume_clouds();
     assert!(refused(&json).contains("TintGradientMap"));
     json["data"]["volCloudParams"]["Textures"]["TintGradientMap"] = "textures/moon/tint.tif".into();
     let planet = read(&json).unwrap();

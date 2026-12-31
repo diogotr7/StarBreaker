@@ -19,7 +19,8 @@
 //! - [`zones_group`]: the modifier that takes the covered zones out of a character's body or garment.
 //! - [`skybox_tree`]: the nodes of a skybox world.
 //! - [`MeshObject`]: a new object with a fixed mesh, for the fog volumes and the radar holograms.
-//! - [`Camera`], [`Sun`], [`write_sphere`]: what the scene of a planet has beside its material.
+//! - [`Library::cloud_tree`]: its clouds, as one flat layer ([`planet_clouds`]).
+//! - [`Camera`], [`Sun`], [`write_sphere`], [`radius_around`]: what the scene of a planet has beside its material.
 //! - [`SceneValue`]: the values of the scene that a material reads at render time.
 //! - [`Library`]: the node groups and images of one `scene.blend`. [`Library::material_tree`]
 //!   gives the tree of one material and adds the groups and images that it needs.
@@ -61,6 +62,7 @@ mod palette;
 pub mod plan;
 mod planet;
 mod planet_air;
+mod planet_clouds;
 mod planet_sea;
 mod planet_water;
 mod print;
@@ -93,6 +95,7 @@ pub use relief::{relief_clear_tree, DecalSurface};
 pub use palette::Palette;
 pub use planet::{Ground, PlanetSurface};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
+pub use planet_clouds::{CloudPhases, CloudShell};
 pub use planet_sea::{Ice, Sea, SeaLook, SeaPart};
 pub use planet_water::Water;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
@@ -108,4 +111,4 @@ pub use skin_medium::{skin_medium_group, type_scatters, SkinSource, SKIN_MEDIUM_
 pub use support::{card_refusal, refusal};
 pub use surface::{Alpha, HandMadeSurface, Roughness, TextureFile};
 pub use surface_use::{SurfaceUse, SurfaceUses};
-pub use view::{write_sphere, Camera, Sun};
+pub use view::{radius_around, write_sphere, Camera, Sun};

@@ -49,16 +49,14 @@ impl Builder<'_> {
         let depth = self.number("MINIMUM", &[depth.into(), 1.0.into()], "Depth Share");
         let color = self.mixed(water.shore.into(), water.deep.into(), depth, "Water Colour");
 
-        let sun = self.way_to_sun(air);
+        let sun = self.way_to_sun(air.shell, air.sun_axes);
         let sight = self.sight();
         let to_sun = self.measure("DOT_PRODUCT", &[sight.into(), sun.into()], "Sight To Sun");
         let forward = self.number("MULTIPLY_ADD", &[to_sun.into(), (-FORWARD).into(), 1.0.into()], "");
         let forward = self.number("MULTIPLY", &[forward.into(), forward.into()], "");
         let phase = self.number("DIVIDE", &[((1.0 - FORWARD * FORWARD) / (4.0 * PI * EXTINCTION)).into(), forward.into()], "Water Phase");
 
-        let coordinates = self.add("ShaderNodeTexCoord");
-        let position = self.output(coordinates, "Object");
-        let up = self.vector("NORMALIZE", &[position.into()], "Up");
+        let up = self.up();
         let down = self.measure("DOT_PRODUCT", &[up.into(), sight.into()], "");
         let facing = self.number("MULTIPLY", &[down.into(), (-1.0).into()], "");
         let fresnel = self.schlick(facing, "Fresnel");
@@ -93,9 +91,10 @@ impl Builder<'_> {
         (mix, 0)
     }
 
-    /// The direction to the sun in the space of the body.
-    fn way_to_sun(&mut self, air: &GroundAir) -> SocketRef {
-        let [center, axes @ ..] = [air.shell, air.sun_axes[0], air.sun_axes[1], air.sun_axes[2]].map(|object| {
+    /// The direction to the sun in the space of the object that the three empties `axes` stand on. `shell` is in the
+    /// centre of that object, and its +Z points to the sun.
+    pub(crate) fn way_to_sun(&mut self, shell: u64, axes: [u64; 3]) -> SocketRef {
+        let [center, axes @ ..] = [shell, axes[0], axes[1], axes[2]].map(|object| {
             let coordinates = self.add("ShaderNodeTexCoord");
             self.tree.node_mut(coordinates).id_ptr = object;
             let position = self.output(coordinates, "Object");

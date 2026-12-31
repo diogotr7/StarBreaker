@@ -12,6 +12,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::air::Air;
 use super::air_images::AirImages;
+use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
 use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
@@ -49,6 +50,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     let radius = f64::from(planet.radius);
     let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
     let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
+    let clouds = CloudImages::export(p4k, planet, &air, &mut files)?;
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
@@ -69,6 +71,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
             sea: sea.as_ref().map(|sea| sea.nodes(planet)),
             reflectance: planet.surface.specular,
             air,
+            clouds: clouds.as_ref().map(|clouds| clouds.scene(&air)),
             sun: SunLamp {
                 place: place(sky.sun.direction * radius * LAMP_PLACE),
                 color: sky.sun.color,
@@ -86,7 +89,10 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         sky_strength,
     };
     let blend = scene.write()?;
-    let record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
+    let mut record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
+    if let Some(clouds) = &clouds {
+        record["clouds"] = clouds.record(p4k, planet);
+    }
     insert_package(&mut files, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
 }

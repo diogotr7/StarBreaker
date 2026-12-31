@@ -28,7 +28,7 @@ use super::Atmosphere;
 
 /// The ground radius of the game's air, in kilometres. A constant of the engine: it is in the
 /// buffers of each frame that was captured on `stanton1` and `stanton4`, and not in the data of a body.
-const GAME_RADIUS: f64 = 6360.0;
+pub(super) const GAME_RADIUS: f64 = 6360.0;
 /// The part of the Mie extinction that is scatter. A constant of the engine, seen in the same buffers.
 const MIE_ALBEDO: f64 = 0.9;
 
@@ -150,18 +150,24 @@ impl Air {
         Ok(air)
     }
 
-    /// The light of the air to a viewer outside it. `nearest`: the distance of the line of sight from
-    /// the centre. The other two are at the ground that it hits, or else at the nearest point:
-    /// `sun_height` is the cosine between up and the sun, and `to_sun` between the sight and the sun.
-    pub(super) fn eye(&self, nearest: f64, hits_ground: bool, sun_height: f64, to_sun: f64) -> Eye {
-        let ray = self.sight(nearest, hits_ground, sun_height, to_sun);
+    /// The light of the air to a viewer outside it, down to the distance `floor` from the centre: 1 is the ground.
+    /// `nearest`: the distance of the line of sight from the centre. The other two are at the floor that it hits, or
+    /// else at the nearest point: `sun_height` is the cosine between up and the sun, and `to_sun` between the sight and the sun.
+    pub(super) fn eye(&self, floor: f64, nearest: f64, hits_floor: bool, sun_height: f64, to_sun: f64) -> Eye {
+        let ray = self.sight(floor, nearest, hits_floor, sun_height, to_sun);
         let sums = self.sums(&ray, self.ramp(ray.length));
         Eye { rayleigh: self.tint * (sums.rayleigh + sums.night + sums.many / rayleigh_phase(to_sun)), mie: self.tint * sums.mie }
     }
 
-    /// The part of the light from behind the air that a viewer outside it gets.
-    pub(super) fn eye_through(&self, nearest: f64, hits_ground: bool) -> DVec3 {
-        self.through(self.depth(&self.sight(nearest, hits_ground, 0.0, 0.0)))
+    /// The part of the light from behind that air that a viewer outside it gets.
+    pub(super) fn eye_through(&self, floor: f64, nearest: f64, hits_floor: bool) -> DVec3 {
+        self.through(self.depth(&self.sight(floor, nearest, hits_floor, 0.0, 0.0)))
+    }
+
+    /// What lights a cloud at the distance `radius` from the centre: the sun through the air, and the light that the air
+    /// scatters many times. The game gives the clouds the tint of the air.
+    pub(super) fn cloud_light(&self, radius: f64, sun_height: f64) -> [DVec3; 2] {
+        [self.sun_through(radius, sun_height), self.many_at(radius, sun_height)].map(|light| self.tint * light)
     }
 
     /// The part of the sun that comes to the ground.
@@ -205,13 +211,13 @@ impl Air {
     }
 
     /// The ray from the top of the air for [`Air::eye`].
-    fn sight(&self, nearest: f64, hits_ground: bool, sun_height: f64, to_sun: f64) -> Ray {
+    fn sight(&self, floor: f64, nearest: f64, hits_floor: bool, sun_height: f64, to_sun: f64) -> Ray {
         let down = side_of(nearest / self.top);
-        let (radius, below) = if hits_ground { (1.0, side_of(nearest)) } else { (nearest, 0.0) };
+        let (radius, below) = if hits_floor { (floor, floor * side_of(nearest / floor)) } else { (nearest, 0.0) };
         // From the top to the point that `sun_height` belongs to.
         let way = self.top * down - below;
-        let length = if hits_ground { way } else { 2.0 * way };
-        Ray { radius: self.top, up: -down, sun_height: (radius * sun_height - way * to_sun) / self.top, to_sun, length, hits_ground }
+        let length = if hits_floor { way } else { 2.0 * way };
+        Ray { radius: self.top, up: -down, sun_height: (radius * sun_height - way * to_sun) / self.top, to_sun, length, hits_ground: hits_floor }
     }
 
     fn ray(&self, radius: f64, up: f64, sun_height: f64, to_sun: f64) -> Ray {
@@ -264,13 +270,16 @@ impl Air {
             sums.rayleigh += rayleigh * sun;
             sums.mie += mie * ramp * sun;
             sums.night += rayleigh * self.night * self.sun_through(radius, -sun_height);
-            if let Some(many) = &self.many {
-                sums.many += (rayleigh + mie * ramp) * many.at([(sun_height + 1.0) / 2.0, self.level(radius)]);
-            }
+            sums.many += (rayleigh + mie * ramp) * self.many_at(radius, sun_height);
             sums.part += rayleigh + mie;
             sums.through *= 1.0 - loss;
         }
         sums
+    }
+
+    /// `many` of the rule from its table, 0 while that is made.
+    fn many_at(&self, radius: f64, sun_height: f64) -> DVec3 {
+        self.many.as_ref().map_or(DVec3::ZERO, |many| many.at([(sun_height + 1.0) / 2.0, self.level(radius)]))
     }
 
     /// The part of the sun that comes to a point, 0 behind the ground.

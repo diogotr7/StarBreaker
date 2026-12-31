@@ -1,6 +1,7 @@
 //! The images that the surface of a body reads, as linear float EXR files.
 //!
 //! [`values_exr`] keeps the two channels of a global map with no rounding to 8 bits, [`height_exr`] the 16 bits of a height map.
+//! [`read_map`] is for the maps that the exporter reads itself: those of the clouds.
 //! [`table_exr`] and [`color_exr`] make the colours of a table level, of the tint gradient of a gas
 //! giant and of the image of a star linear: the game does that before it filters a texture, and Cycles filters an 8-bit
 //! sRGB image first (WOR-4650).
@@ -8,6 +9,7 @@
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
+use super::clouds::Map;
 use super::{ColorMip, planet_error};
 use crate::Error;
 use crate::decomposed::rgb_to_exr;
@@ -64,6 +66,17 @@ pub(super) fn color_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
     let (width, height) = image.dimensions(0);
     exr(width, height, &colors(texels.as_chunks::<4>().0, image.is_srgb()))
         .ok_or_else(|| planet_error(path, "the image could not be written as EXR"))
+}
+
+/// The image at the P4k path `path` with linear values. The game `repeats` a global map.
+pub(super) fn read_map(p4k: &MappedP4k, path: &str, repeats: bool) -> Result<Map, Error> {
+    let image = read_dds(p4k, path)?;
+    let (width, height) = image.dimensions(0);
+    let texels = image.decode_rgba(0).map_err(|error| planet_error(path, error))?;
+    let texels = texels.as_chunks::<4>().0;
+    let colors = colors(texels, image.is_srgb());
+    let texels = colors.as_chunks::<3>().0.iter().zip(texels).map(|([red, green, blue], texel)| [*red, *green, *blue, f32::from(texel[3]) / 255.0]).collect();
+    Ok(Map { size: [width as usize, height as usize], texels, repeats })
 }
 
 pub(super) fn read_dds(p4k: &MappedP4k, path: &str) -> Result<DdsFile, Error> {

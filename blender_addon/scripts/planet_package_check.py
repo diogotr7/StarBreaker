@@ -8,9 +8,9 @@ Move or copy the export root first: the package must find its images from its ne
 It fails when an image is missing, when the scene is not as ``scene.json`` says, or when Cycles
 shows another colour than the rule of the game, which is worked out here a second time from
 the images and ``scene.json`` for each pixel of the disc. The colour of a planet is that of its ground
-with the air hidden (of water without the part that depends on the view), the colour of a star is its light.
+with the air and the clouds hidden (of water without the part that depends on the view), the colour of a star is its light.
 It fails too when the shell of the air has another size, or when the shell or an empty of the water does not
-turn with the sun.
+turn with the sun, when the check box of the collection of the clouds does not take them away, and when EEVEE would draw the air over them.
 """
 
 from __future__ import annotations
@@ -93,6 +93,8 @@ def _check_air(planet: dict) -> None:
     radius = max(shell.dimensions) / 2 * planet["blender_meters_per_unit"]
     assert abs(radius / planet["air"]["top_radius"] - 1) < 1e-5, f"the air has the radius {radius}"
     axes = [bpy.data.objects[f"{planet['id']} Sun {axis}"] for axis in "XYZ"] if "water" in planet["surface"].get("sea", {}) else []
+    if "clouds" in planet:
+        axes += [bpy.data.objects[f"{planet['id']} Clouds Sun {axis}"] for axis in "XYZ"]
     for item in (shell, *axes):
         turns = item.constraints["Copy Rotation"]
         assert (turns.target, turns.mix_mode, turns.influence) == (sun, "REPLACE", 1.0), f"the constraint of {item.name}"
@@ -106,6 +108,30 @@ def _check_air(planet: dict) -> None:
             assert (up - toward).length < 1e-5, f"{item.name} has its sun at {up}, the lamp is at {toward}"
     sun.rotation_euler = kept
     bpy.context.view_layer.update()
+
+
+def _check_clouds(planet: dict) -> bpy.types.LayerCollection:
+    """The shell is around the air, and a turn around its Z moves it over the body. Gives the collection of the clouds."""
+    name = f"{planet['id']} Clouds"
+    shell, body, air = (bpy.data.objects[item] for item in (name, planet["id"], f"{planet['id']} Air"))
+    assert shell.parent == body and not shell.constraints, "the clouds do not belong to the body"
+    corners = [vertex.co.length for vertex in shell.data.vertices]
+    faces = [polygon.center.dot(polygon.normal) for polygon in shell.data.polygons]
+    outer = planet["air"]["top_radius"] / planet["blender_meters_per_unit"]
+    assert min(corners) > min(faces) > outer, f"the shell of the clouds is at {min(faces)}, the air at {outer}"
+    order = [item.name for item in bpy.context.view_layer.objects]
+    assert order.index(air.name) < order.index(name), "EEVEE draws the air over the clouds"
+    shell.rotation_euler.z = 1.0
+    bpy.context.view_layer.update()
+    turn = (body.matrix_world.inverted() @ shell.matrix_world).to_euler()
+    assert np.allclose(turn, (0, 0, 1), atol=1e-5), f"the clouds turned by {turn}"
+    shell.rotation_euler.z = 0.0
+    collection = bpy.context.view_layer.layer_collection.children[name]
+    collection.exclude = True
+    bpy.context.view_layer.update()
+    shown = [item.name for item in bpy.context.view_layer.objects]
+    assert not any(item.startswith(name) for item in shown) and air.name in shown, f"without the clouds there are {shown}"
+    return collection
 
 
 def _ground(root: Path, planet: dict, up: np.ndarray) -> np.ndarray:
@@ -256,10 +282,13 @@ def main(picture: Path) -> None:
     if shell:
         _check_air(planet)
         shell.hide_render = True
+    clouds = _check_clouds(planet) if "clouds" in planet else None
     with tempfile.TemporaryDirectory() as folder:
         _check_colors(scene, root, planet, Path(folder))
     if shell:
         shell.hide_render = False
+    if clouds:
+        clouds.exclude = False
     scene.cycles.samples, scene.cycles.use_denoising = SAMPLES, True
     scene.cycles.denoiser, scene.cycles.denoising_use_gpu = "OPENIMAGEDENOISE", True
     scene.render.image_settings.file_format, scene.render.image_settings.color_depth = "PNG", "8"

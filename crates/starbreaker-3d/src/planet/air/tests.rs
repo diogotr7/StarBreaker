@@ -26,7 +26,7 @@ fn assert_light(got: DVec3, wanted: [f64; 3], what: &str) {
 }
 
 fn seen(air: &Air, nearest: f64, hits_ground: bool, sun_height: f64, to_sun: f64) -> DVec3 {
-    let Eye { rayleigh, mie } = air.eye(nearest, hits_ground, sun_height, to_sun);
+    let Eye { rayleigh, mie } = air.eye(1.0, nearest, hits_ground, sun_height, to_sun);
     rayleigh * rayleigh_phase(to_sun) + mie * mie_phase(air.mie_g, to_sun)
 }
 
@@ -54,7 +54,7 @@ fn the_light_is_that_of_the_shaders() {
     for (nearest, hits_ground, sun_height, to_sun, light, through) in eyes {
         let what = format!("{nearest} {sun_height}");
         assert_light(seen(&air, nearest, hits_ground, sun_height, to_sun), light, &what);
-        assert_light(air.eye_through(nearest, hits_ground), through, &what);
+        assert_light(air.eye_through(1.0, nearest, hits_ground), through, &what);
     }
 }
 
@@ -92,4 +92,31 @@ fn a_height_of_zero_is_an_error() {
     let mut atmosphere = atmosphere();
     atmosphere.mie.height_scale = 0.0;
     assert_eq!(Air::new(&atmosphere, RADIUS).err().unwrap(), "Mie.HeightScale of the air is 0");
+}
+
+/// The air down to the clouds and the air below them make the whole.
+#[test]
+fn a_floor_cuts_the_air_in_two() {
+    let air = Air::new(&atmosphere(), RADIUS).unwrap();
+    let (floor, to_sun) = (1.01, 0.3);
+    // Straight down with the sun at `to_sun` from the line: `sun_height` is the same all the way.
+    let front = air.eye_through(floor, 0.0, true);
+    let below = air.through(air.depth(&air.ray(1.0, 1.0, 0.0, 0.0)) - air.depth(&air.ray(floor, 1.0, 0.0, 0.0)));
+    assert_light(front * below, air.eye_through(1.0, 0.0, true).to_array(), "through");
+    let [near, whole] = [floor, 1.0].map(|floor| air.eye(floor, 0.0, true, -to_sun, to_sun).rayleigh);
+    assert!(near.cmpgt(DVec3::ZERO).all() && near.cmplt(whole).all(), "{near} {whole}");
+    // A line that only touches the clouds goes through the same air on the other side of them.
+    assert_light(air.eye_through(floor, floor, true).powf(2.0), air.eye_through(1.0, floor, false).to_array(), "at the edge");
+}
+
+#[test]
+fn a_cloud_has_the_sun_of_its_height_and_the_tint() {
+    let air = Air::new(&atmosphere(), RADIUS).unwrap();
+    let [sun, even] = air.cloud_light(1.0, 0.5);
+    assert_light(sun, (air.tint * air.sun_light(0.5)).to_array(), "at the ground");
+    assert!(even.cmpgt(DVec3::ZERO).all());
+    assert!(air.cloud_light(1.01, 0.5)[0].cmpgt(sun).all());
+    // Over the ground the sun sets later.
+    assert_eq!(air.cloud_light(1.0, -0.05)[0], DVec3::ZERO);
+    assert!(air.cloud_light(1.01, -0.05)[0].x > 0.0);
 }

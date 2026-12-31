@@ -67,7 +67,8 @@ impl Library {
 impl Builder<'_> {
     /// The place on the image of a star, with `v` from the bottom row as Blender reads it.
     fn star_uv(&mut self, [by_u, by_v, offset]: [[f64; 2]; 3]) -> SocketRef {
-        let [x, y, latitude] = self.sphere_place();
+        let up = self.up();
+        let [x, y, latitude] = self.sphere_place(up);
         let longitude = self.number("ARCTAN2", &[y.into(), x.into()], "Longitude");
         let u = self.number("MULTIPLY_ADD", &[longitude.into(), (1.0 / PI).into(), 0.5.into()], "U");
         let v = self.number("MULTIPLY_ADD", &[latitude.into(), (-1.0 / PI).into(), 0.5.into()], "V From Top");
