@@ -14,7 +14,9 @@ use super::relief::{Shape, from_above};
 /// From this value of the mask down the ground is rock, and from the second one down its images have their full strength.
 const ROCK_MASK: f64 = 0.5;
 const FULL_ROCK_MASK: f64 = 0.325;
-/// The game divides the soil of a tile by it (`localClimateYInf`). It comes from a captured GPU frame (WOR-4842).
+/// The game divides the soil of a tile by it (`localClimateYInf`). It comes from a captured GPU frame of the one v5 body (WOR-4842).
+/// The field of the `.ale` with that name, `localTemperatureInfluence`, has another value there. `fMaxSoilDepth` is 2 too, but it is
+/// not proven that the game takes it from there.
 const TILE_SOIL: f64 = 2.0;
 /// The distances over which the game takes the slope: a part of a cell of the middle grid, and at least this many metres.
 const TAP: f64 = 0.02;
