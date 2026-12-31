@@ -19,8 +19,8 @@ const MAX_STEPS: u32 = 4000;
 /// 6.6 and 19.6 million of microTech.
 const BLENDER_MEMORY: f64 = 1.4e9;
 const MEMORY_PER_POINT: f64 = 295.0;
-/// The files of the same areas: 30 bytes for each point, and 34 with the heights for a sea.
-const FILE_PER_POINT: f64 = 34.0;
+/// The files of six areas: 33 bytes for each point, and 35 to 37 with the heights for a sea.
+const FILE_PER_POINT: f64 = 37.0;
 
 /// A square area of a body with a grid of points on it.
 #[derive(Debug, Clone, PartialEq)]
