@@ -159,6 +159,38 @@ fn each_engine_default_file_is_in_the_game_data() {
     assert!(stale.is_empty(), "assumed values that the engine default replaces: {stale:?}");
 }
 
+/// A material with no entry for a texture reads the default of the texture's
+/// declared `TexUsage`, also in a named slot (WOR-3877, a capture of the
+/// running game: `Illum` binds `White` to `$Diffuse` and `flatHeight_displ`
+/// to both height slots). An entry whose file does not load is another case:
+/// the colour slot then reads the failed-load image (WOR-4759).
+#[test]
+fn a_named_slot_with_no_entry_reads_the_default_of_its_use() {
+    let Ok(found) = starbreaker_common::discover::find_p4k() else {
+        eprintln!("skipping: no Data.p4k installed");
+        return;
+    };
+    let p4k = MappedP4k::open(found.path).expect("open p4k");
+    let graphs = ShaderGraphs::open(&p4k, None).expect("the shader cache opens");
+    let source = graphs.shared.source(&p4k).expect("the shader cache opens");
+    let table = graphs.shared.tables.iter().position(|t| t.family == "Illum").expect("the Illum table");
+    let file = |entry: &str, name: &str| {
+        let xml = format!(r#"<Material Shader="Illum" StringGenMask="%BLENDLAYER"><Textures>{entry}</Textures></Material>"#);
+        let mtl = crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).expect("the synthetic material parses");
+        match graphs.shared.empty_slots(&p4k, Some(source), table, &mtl.materials[0])(name) {
+            EmptySlot::Default(texel) => texel.file.rsplit('/').next().unwrap().to_owned(),
+            other => format!("{other:?}"),
+        }
+    };
+    assert_eq!(file("", "diffuseMap"), "White.dds");
+    assert_eq!(file("", "heightMapTexture"), "flatHeight_displ.dds");
+    assert_eq!(file("", "normalMapTexture"), "White_ddn.dds");
+    for path in ["", "synthetic/not_in_p4k.dds"] {
+        let entry = format!(r#"<Texture Map="TexSlot1" File="{path}"/>"#);
+        assert_eq!(file(&entry, "diffuseMap"), "ReplaceMeRelease.dds", "{path:?}");
+    }
+}
+
 /// A synthetic 4x4 BC6H DDS (DX10 header), one face or a cube of six, with
 /// the given block for each face. Not a copy of a game file.
 fn bc6h_dds(faces: &[[u8; 16]]) -> Vec<u8> {
