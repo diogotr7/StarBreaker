@@ -105,6 +105,9 @@ impl Pixel<'_> {
             MeshAttribute::Normal => normal[c],
             MeshAttribute::Tangent => tangent[c],
             MeshAttribute::Bitangent => cross(normal, tangent)[c],
+            // The shader normalizes the position in the object, and the origin
+            // has no direction: 0 / 0 there. So the range is 1 down to above 0.
+            MeshAttribute::Position => 1.0 - self.random(&format!("{attribute:?}.{c}")).abs().fract(),
             _ => self.random(&format!("{attribute:?}.{c}")).abs().fract(),
         }
     }
