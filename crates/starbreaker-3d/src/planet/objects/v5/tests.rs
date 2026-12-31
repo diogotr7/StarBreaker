@@ -168,7 +168,8 @@ fn the_objects_of_nyx1_stand_where_the_game_has_them() {
     for (square, wanted) in captured() {
         let cell = Cell { side: 1, place: square.map(|at| at >> 1) };
         let mut found = Vec::new();
-        rules.fill(&ground, cell, &mut |object| {
+        rules.find(&ground, cell, true, &mut |object| {
+            let object = object.stand();
             if (cell.on_side(rules.radius, object.position.normalize()) / half).floor() == DVec2::from(square.map(f64::from)) {
                 found.push((name(&rules, &object), object));
             }
@@ -269,8 +270,7 @@ fn a_plan_has_the_objects_of_the_rule_in_their_squares() {
     let most = all.len() / 4 * 3;
     let refused = plan(every).counted(&area, most as u64, &AtomicBool::new(false));
     println!("{:?}", refused.blocked);
-    assert_eq!(refused.objects, all.len() as u64);
-    assert!(refused.blocked.is_some());
+    assert!(refused.blocked.is_some() && refused.objects > most as u64);
     let fits = |large: f64, cover: f64| {
         let inside = |object: &&ScatteredObject| area.with_width(if object.cover { cover } else { large }).contains(object.position.normalize(), 0.0);
         all.iter().filter(inside).count() <= most

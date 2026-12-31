@@ -11,7 +11,7 @@
 //! `tests/planet_objects.rs` has some of them. That place has no coast, no area that keeps objects away, no ice and no
 //! model that leans, so those parts are only as the program says.
 //!
-//! `plan` says which of them a package gets, and stops when they are too many: [`plan_objects`].
+//! `plan` says which of them a package gets, and stops when they are too many: [`plan_objects`]. `outward` counts them.
 //!
 //! What is not here: the presets along rivers with their cliffs and banks, which need the rivers in the ground; decals,
 //! animals and what players can harvest. The objects of a tech v5 body follow other files and have a rule of their own:
@@ -23,6 +23,7 @@ mod cells;
 mod chance;
 mod choice;
 mod ground_cover;
+mod outward;
 mod plan;
 mod presets;
 mod spawn;

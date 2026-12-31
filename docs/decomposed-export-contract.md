@@ -4023,8 +4023,8 @@ Without it, the package is the one of the chapter above. A body whose ground or 
 - The game stops drawing small plants and stones far from the camera. The package keeps them at every distance.
 - `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
   is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
-- **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says how
-  many objects there are, the largest width that fits, and the largest ground cover that fits in the area as it is. It never leaves out a part of the objects.
+- **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says
+  the largest width that fits, and the largest ground cover that fits in the area as it is, unless the large objects alone seem too many. The count stops at the limit, so it does not say how many objects there are. It never leaves out a part of the objects.
   `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
 
 **Package.** The models are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of

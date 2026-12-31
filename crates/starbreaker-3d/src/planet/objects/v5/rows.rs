@@ -406,6 +406,12 @@ impl Rows {
         Ok(rows)
     }
 
+    /// The places of the plants that can stand where `space` metres are free: the large ones, and those of the ground cover.
+    pub(super) fn plants_with_space(&self, space: f64) -> [Vec<usize>; 2] {
+        [0..self.cover_start, self.cover_start..self.plants.len()]
+            .map(|rows| rows.filter(|row| (0.5 * space..=2.0 * space).contains(&self.plants[*row].size)).collect())
+    }
+
     fn figure(&mut self, source: &FigureSource) -> Figure {
         let model = ObjectModel {
             geometry: source.geometry.clone(),

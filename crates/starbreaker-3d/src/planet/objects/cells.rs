@@ -93,6 +93,11 @@ impl Cell {
         Self { place, up, sides: [first, up.cross(first)], size: sides.map(|side| f64::from((side.length() as f32).min(LONGEST_SIDE))) }
     }
 
+    /// The direction of its middle, and an angle from it that no point of it is beyond, with `reach` metres around each point.
+    pub(super) fn circle(&self, radius: f64, reach: f64) -> (DVec3, f64) {
+        (self.up, (CELL + reach) / radius)
+    }
+
     /// The points of the cell on the flat square `height` metres from the centre of the body, with their ids.
     pub(super) fn points<'a>(&'a self, table: &'a [TablePoint], height: f64) -> impl Iterator<Item = (DVec3, u32)> + 'a {
         let [columns, rows] = self.size.map(|size| (size / STEP) as u32);

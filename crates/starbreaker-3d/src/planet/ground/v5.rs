@@ -23,7 +23,7 @@ mod tiles;
 
 use std::sync::Mutex;
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use rayon::prelude::*;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
@@ -253,6 +253,19 @@ impl Types {
         // The game counts the soils of the map from 1. The first soil of a body is the one below its beaches.
         let texels = texels.as_chunks::<4>().0.iter().map(|[rock, soil, ..]| [usize::from(rock / TYPE_STEP), usize::from(soil / TYPE_STEP) + 1]).collect();
         Ok(Self { size: [width as usize, height as usize], texels })
+    }
+
+    /// The 9 texels around a place with their parts of a smooth mix, and the index of the nearest one.
+    fn around(&self, uv: [f64; 2]) -> ([([usize; 2], f64); 9], usize) {
+        let [width, height] = self.size;
+        let at = DVec2::new(uv[0] * width as f64, uv[1] * height as f64);
+        let near = (at + 0.5).floor();
+        let (left, top) = (near.x as i64 - 1, near.y as i64 - 1);
+        let columns: [usize; 3] = std::array::from_fn(|right| (left + right as i64).rem_euclid(width as i64) as usize);
+        let rows: [usize; 3] = std::array::from_fn(|down| (top + down as i64).clamp(0, height as i64 - 1) as usize * width);
+        let parts = |off: f64| [0.5 * (0.5 - off).powi(2), 0.75 - off * off, 0.5 * (0.5 + off).powi(2)];
+        let (across, below) = (parts(at.x - near.x), parts(at.y - near.y));
+        (std::array::from_fn(|index| (self.texels[rows[index / 3] + columns[index % 3]], across[index % 3] * below[index / 3])), rows[1] + columns[1])
     }
 }
 

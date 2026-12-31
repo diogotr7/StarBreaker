@@ -6,7 +6,7 @@
 
 use glam::{DVec2, DVec3};
 
-use super::super::mapping::pole_axes;
+use super::super::mapping::{longitude_latitude_uv, pole_axes};
 use super::super::tile_value;
 use super::GroundV5;
 use super::relief::{Shape, from_above};
@@ -30,6 +30,8 @@ const SIDE_METRES: f64 = 160.0;
 const SOIL_STRENGTH: f64 = 0.42;
 
 pub(super) struct Soil {
+    /// The soil of the global map and of the tiles, 0 to 1.
+    pub total: f64,
     /// The soil of the tiles, 0.5 on average.
     pub tile: f64,
     /// The same with the middle layer.
@@ -74,6 +76,7 @@ impl GroundV5 {
         let [amount] = self.soil_amount.read_average(self.color_place(shape), step / self.global_texel(self.soil_amount.rows()));
         let [size, tile] = tile_value(&self.mapping, &self.cells, &self.tiles, &shape.base.spot, step, |tile| &tile.data);
         let tile = (tile - 0.5) * 2.0;
+        let total = (amount + tile).clamp(0.0, 1.0);
         let sphere = &self.settings.sphere;
         let (mut size, mut number) = (size, shape.base.kinds.soil);
         if sphere.beach_additive > 0.0 && shape.beach > 0.0 && shape.base.kinds.beach > 0.0 {
@@ -84,6 +87,7 @@ impl GroundV5 {
         let [most, least] = self.settings.exposed_soil.map(f64::from);
         let middle = shape.middle[1] - 0.5;
         Soil {
+            total,
             tile,
             local: tile + f64::from(sphere.middle_local_soil) * middle,
             middle: shape.middle[1],
@@ -98,11 +102,11 @@ impl GroundV5 {
         let radius = self.mapping.radius;
         let near = (self.cell() * TAP).max(SHORTEST_TAP);
         let far = (std::f64::consts::TAU * radius / self.height.columns() as f64).max(near);
-        let local = |shape: &Shape| shape.height - shape.base.global;
+        let local = shape.height - shape.base.global;
         let [first, second] = pole_axes(up).map(|axis| {
             let beside = |distance: f64| (up * radius + axis * distance).normalize();
-            let rise = (local(&self.shape(beside(near), step)) - local(shape)) / near;
-            let global = self.global(self.mapping.spot(beside(far)).global, step);
+            let rise = (self.local_height(beside(near), step) - local) / near;
+            let global = self.global(longitude_latitude_uv(beside(far)), step);
             -rise - (global - shape.base.global) / far
         });
         DVec3::new(first, second, 1.0).normalize()

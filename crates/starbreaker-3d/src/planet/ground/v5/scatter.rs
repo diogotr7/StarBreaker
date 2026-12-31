@@ -3,10 +3,9 @@
 //! It is the ground of [`GroundV5::at`] with the parts that only the rule of the objects reads: the total soil, the mix of the
 //! soils around the point and the loose rock. The rule itself is in `planet::objects::v5`.
 
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 
-use super::super::mapping::pole_axes;
-use super::super::tile_value;
+use super::super::mapping::{longitude_latitude_uv, pole_axes};
 use super::GroundV5;
 use super::color::loose_rock;
 use super::rock::{ROCK_MASK, Rock};
@@ -72,8 +71,6 @@ impl GroundV5 {
     pub(in crate::planet) fn scatter_site(&self, up: DVec3) -> ScatterSite {
         let point = self.at(up, 0.0);
         let (shape, soil, normal) = (&point.shape, &point.soil, point.normal);
-        let [amount] = self.soil_amount.read(self.color_place(shape), 0.0);
-        let [_, tile] = tile_value(&self.mapping, &self.cells, &self.tiles, &shape.base.spot, 0.0, |tile| &tile.data);
         let covered = point.rock == Rock::Covered;
         let set = self.rock_set(shape);
         let (soils, texel) = self.soils_around(shape.base.spot.global);
@@ -93,7 +90,7 @@ impl GroundV5 {
             stand: if covered { point.height } else { shape.height },
             normal: first * normal.x + second * normal.y + up * normal.z,
             slope: 1.0 - normal.z,
-            soil: (amount + 2.0 * (tile - 0.5)).clamp(0.0, 1.0),
+            soil: soil.total,
             tile_soil: soil.tile,
             local_soil: soil.local,
             middle_soil: soil.middle,
@@ -122,27 +119,17 @@ impl GroundV5 {
 
     /// Humidity and temperature of the global map, 0 to 1.
     pub(in crate::planet) fn global_climate(&self, up: DVec3) -> [f64; 2] {
-        let global = self.mapping.spot(up).global;
+        let global = longitude_latitude_uv(up);
         self.climate.read(std::array::from_fn(|axis| global[axis] + 0.5 / self.mapping.cells[axis] as f64), 0.0)
     }
 
     /// A smooth mix of the 9 texels around, in the steps of 8 bits that the game keeps, and the nearest texel.
     fn soils_around(&self, uv: [f64; 2]) -> ([f64; SOIL_NUMBERS], usize) {
-        let [width, height] = self.types.size;
-        let at = DVec2::new(uv[0] * width as f64, uv[1] * height as f64);
-        let near = (at + 0.5).floor();
-        let texel = |right: f64, down: f64| {
-            (near.y + down).clamp(0.0, (height - 1) as f64) as usize * width + (near.x + right).rem_euclid(width as f64) as usize
-        };
-        let parts = |off: f64| [0.5 * (0.5 - off).powi(2), 0.75 - off * off, 0.5 * (0.5 + off).powi(2)];
-        let (across, below) = (parts(at.x - near.x), parts(at.y - near.y));
+        let (texels, nearest) = self.types.around(uv);
         let mut soils = [0.0; SOIL_NUMBERS];
-        for (row, below) in below.into_iter().enumerate() {
-            for (column, across) in across.into_iter().enumerate() {
-                let [_, soil] = self.types.texels[texel(column as f64 - 1.0, row as f64 - 1.0)];
-                soils[soil] += across * below;
-            }
+        for ([_, soil], part) in texels {
+            soils[soil] += part;
         }
-        (soils.map(|part| (part.clamp(0.0, 1.0) * 255.0 + 0.5).floor() / 255.0), texel(0.0, 0.0))
+        (soils.map(|part| (part.clamp(0.0, 1.0) * 255.0 + 0.5).floor() / 255.0), nearest)
     }
 }
