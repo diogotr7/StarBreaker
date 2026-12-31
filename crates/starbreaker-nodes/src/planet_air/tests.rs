@@ -1,5 +1,7 @@
 //! The nodes of the shell go from a line of sight to the texel that [`AirLayout`] has for it.
 
+use starbreaker_blend::node_tree::SocketValue;
+
 use super::*;
 use crate::planet::tests::{Picture, Reader};
 

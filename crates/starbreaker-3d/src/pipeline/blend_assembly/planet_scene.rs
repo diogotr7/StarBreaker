@@ -195,9 +195,10 @@ impl PlanetScene<'_> {
         let [light, air_mesh, air_material_ptr] = std::array::from_fn(|_| ptrs.alloc());
         let air_name = format!("{} Air", self.body);
         let lamp = object("Sun", Shows::Light(light), sun.place).write(ptrs, blocks);
-        // The sun on the ground has the loss in the air already: the shell must not take it again.
+        // In the package of a whole body the sun on the ground has the loss in the air already: the shell must not take it again. In
+        // that of an area the shell takes it, for the ground and all that stands on it.
         let shell = SceneObject {
-            parent: objects[0], turns_with: lamp, hidden_from: HIDE_SHADOW,
+            parent: objects[0], turns_with: lamp, hidden_from: if self.area.is_some() { 0 } else { HIDE_SHADOW },
             ..object(&air_name, Shows::Mesh { ptr: air_mesh, slots: &[0] }, Place::default())
         }
         .write(ptrs, blocks);
@@ -251,7 +252,7 @@ impl PlanetScene<'_> {
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
             let tree = library.area_tree(ptrs, &surface, area.color_fades, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
-            // The ground gives back the light of the sky. Cycles would take each of its millions of faces for a lamp, which
+            // The ground gives the light of the haze. Cycles would take each of its millions of faces for a lamp, which
             // is most of the memory and of the time of a render.
             material.hide_from_light_samples(ptrs);
             material.write(blocks, &name, material_ptr)?;

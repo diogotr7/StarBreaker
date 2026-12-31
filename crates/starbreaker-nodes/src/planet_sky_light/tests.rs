@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 use starbreaker_blend::node_tree::{NodeTree, SocketRef};
 use starbreaker_blend::PtrAlloc;
 
+use crate::planet_air::side_of;
 use crate::planet::tests::{assert_near, Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{picture, AIR_INSIDE, RADIUS};
 use crate::{has_setting, AirLayout, AirShell, Ground, GroundAir, Library, PlanetSurface, Sea, SeaLook, Water};
@@ -80,16 +81,19 @@ fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3];
     shaded(&reader, drawn(&tree, in_cycles))
 }
 
-/// A plant, a rock or a ship on the ground gets the light that the ground has at its place: with the sun 30 degrees over the horizon here.
+/// A plant, a rock or a ship on the ground gets the light that the ground has at its place.
 #[test]
 fn a_ray_from_a_place_in_the_air_gets_the_sky_and_the_sun_of_that_place() {
-    let place = [0.75f64.sqrt() * RADIUS, 0.0, 0.5 * RADIUS];
+    // The sun is about 19 degrees over the horizon here: a column of the image, so nothing is between two texels.
+    let sun_height = AirLayout::sun_height(100);
+    let place = [side_of(sun_height) * RADIUS, 0.0, sun_height * RADIUS];
+    let day = 0.75 + 0.25 * sun_height;
     for to in [[TOP, 0.0, 0.0], [0.6 * TOP, 0.0, 0.8 * TOP], [0.8 * TOP, 0.6 * TOP, 0.0]] {
         let [sky, through] = leaves(place, to, Ray::Bounce, true);
         // Times the sun and over pi: 1, 2 and 3.
-        assert_near(sky, [0.0875, 0.1, 0.6]);
+        assert_near(sky, [0.1 * day, 0.1, 0.6]);
         assert_near(through, [1.0; 3]);
-        assert_near(leaves(place, to, Ray::Shadow, true)[1], [0.875, 0.5, 0.25]);
+        assert_near(leaves(place, to, Ray::Shadow, true)[1], [day, 0.5, 0.25]);
     }
     // On another side of the body the sun is straight up.
     assert_near(leaves([0.0, 0.0, RADIUS], [0.0, 0.0, TOP], Ray::Bounce, true)[0], [0.1, 0.1, 0.6]);
