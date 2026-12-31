@@ -12,7 +12,7 @@
 //! where a `way` is 1 straight up and grows to the horizon as it does in a shell with the thickness of the layer.
 //! The light is the sum over the layer of the rule of the game. With `mean(x) = (1 - exp(-x)) / x` that is
 //!
-//! `scatter * density * way * (octaves + even * occlusion * mean(viewer))`
+//! `scatter * density * way * (sun color * octaves + even * occlusion * mean(viewer))`
 //!
 //! where each octave has `backward * mean(viewer + a sun) * air^a + (forward - backward) * mean(viewer + (a + 1) sun) * near * air^(a + 1)`.
 //! `air` is what the air lets through from the sun, `near` what the cloud around a point does, and `even` the light that the
@@ -47,7 +47,8 @@ pub struct CloudShell<'a> {
     /// Colours of the clouds by longitude and latitude.
     pub tint: Option<&'a str>,
     /// The air in front of the clouds. Its ground is where most of their light comes from. The two lower bands of
-    /// its light image are what it lets through from the sun and the even light there, both without `light_tint`.
+    /// its light image are what it lets through from the sun and the even light there, both without `light_tint`,
+    /// and the first without `sun_color`: the octaves have powers of it.
     pub air: AirShell<'a>,
     /// The radius of the layer in units of the mesh, and its thickness in such radii.
     pub radius: f64,
@@ -57,6 +58,8 @@ pub struct CloudShell<'a> {
     pub extinction: [f64; 3],
     /// The tint of the light that the clouds scatter.
     pub light_tint: [f64; 3],
+    /// The colour of the sunlight. `even` and the light of the air have it in their images.
+    pub sun_color: [f64; 3],
     pub phases: CloudPhases,
     /// An object in the centre of the shell with its +Z to the sun.
     pub sun_shell: u64,
@@ -117,9 +120,10 @@ impl Library {
         let [to_sun, on_ray] = [(sun_way, "Depth To Sun"), (way, "Depth On Ray To Sun")].map(|(way, label)| builder.scaled(straight.into(), way.into(), label));
 
         let direct = builder.octaves(&shell.phases, place.to_sun, to_viewer, to_sun, sunlight);
+        let direct = builder.vector("MULTIPLY", &[direct, shell.sun_color.into()], "Sunlight In Clouds");
         let even = builder.mean_through(to_viewer);
         let even = builder.scaled(even.into(), occlusion.into(), "");
-        let light = builder.vector("MULTIPLY_ADD", &[even.into(), even_light.into(), direct], "");
+        let light = builder.vector("MULTIPLY_ADD", &[even.into(), even_light.into(), direct.into()], "");
         let amount = builder.number("MULTIPLY", &[density.into(), way.into()], "");
         let light = builder.scaled(light.into(), amount.into(), "");
         let factor: [f64; 3] = std::array::from_fn(|channel| shell.scatter[channel] * shell.air.sun[channel] * shell.light_tint[channel]);

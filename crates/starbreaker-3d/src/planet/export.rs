@@ -85,7 +85,7 @@ fn export(
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
     let air = Air::new(&planet.atmosphere, planet.air_radius())
         .and_then(|air| match &planet.volume_clouds {
-            Some(clouds) if planet.atmosphere.clouds_in_air => air.under(clouds, planet.air_radius()),
+            Some(clouds) if planet.atmosphere.new_multiscatter => air.under(clouds, planet.air_radius()),
             _ => Ok(air),
         })
         .map_err(|reason| planet_error(&planet.container, reason))?;
@@ -109,6 +109,7 @@ fn export(
         let object_air = ObjectAir { image, air: air.inside("", ground_radius, sunlight) };
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
+    let sun_color = air.sun_color.to_array();
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
@@ -152,6 +153,7 @@ fn export(
     };
     let blend = scene.write()?;
     let mut record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
+    record["air"]["sun_color"] = json!(sun_color);
     if let Some(clouds) = &clouds {
         record["clouds"] = clouds.record(p4k, planet);
     }

@@ -192,9 +192,10 @@ use super::values::ParamDefaults;
 /// vertex shader makes from the words of the object, `Component::OfObject`, and
 /// the zone of an instance, which is not rotated in the vertex stage, WOR-4833;
 /// 54: a named slot (`$Diffuse`, `$Height`) takes the default of its `TexUsage`
-/// too, WOR-4784) gets a new number, so that old index entries are not used
-/// again.
-pub(crate) const SELECT_VERSION: u32 = 54;
+/// too, WOR-4784; 55: the palette number of an `Organic` object is 0, a rock
+/// with no ore, WOR-4895) gets a new number, so that old index entries are not
+/// used again.
+pub(crate) const SELECT_VERSION: u32 = 55;
 
 const GLASS_PIXEL_ENTRY: &str = "GlassPBR_PS";
 

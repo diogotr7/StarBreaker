@@ -13,7 +13,8 @@ fn atmosphere() -> Atmosphere {
         absorption: Absorption { layer_height: 6.0, layer_thickness: 8.0, beta: [0.002, 0.001, 0.0005] },
         shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8] },
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
-        clouds_in_air: false,
+        solar_irradiance: false,
+        new_multiscatter: true,
     }
 }
 
@@ -107,7 +108,8 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         absorption: Absorption { layer_height: 0.0, layer_thickness: 0.0, beta: [0.0; 3] },
         shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
-        clouds_in_air: false,
+        solar_irradiance: false,
+        new_multiscatter: true,
     };
     let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
     assert_light(air.sun_through(ground, 1.0), [0.91957, 0.89296, 0.86125], "sun 1");
@@ -184,4 +186,85 @@ fn clouds_in_the_air_do_not_change_the_light_of_the_sky_on_the_ground() {
     assert_eq!(clouded.sky_light(1.0, 0.5), clear.sky_light(1.0, 0.5));
     assert_eq!(clouded.cloud_light(1.0, 0.5), [clear.cloud_light(1.0, 0.5)[0], DVec3::ZERO]);
     assert!(clouded.eye(1.0, 0.95, true, 0.3, 0.2).rayleigh.cmplt(clear.eye(1.0, 0.95, true, 0.3, 0.2).rayleigh).all());
+}
+
+/// `UseSolarIrradiance` gives each light that comes from the sun its colour, and not the light of the night.
+#[test]
+fn the_sunlight_in_the_air_can_have_the_colour_of_the_sun() {
+    for new_multiscatter in [true, false] {
+        the_sunlight_has_its_colour_by(new_multiscatter);
+    }
+}
+
+fn the_sunlight_has_its_colour_by(new_multiscatter: bool) {
+    let of = |solar_irradiance: bool, night: f32| {
+        let mut atmosphere = Atmosphere { solar_irradiance, new_multiscatter, ..atmosphere() };
+        atmosphere.night_sky.brightness = night;
+        Air::new(&atmosphere, RADIUS).unwrap()
+    };
+    let part = ale::volume_clouds(volume_clouds()).unwrap().unwrap();
+    let layer = CloudedLayer::new([part.general.bottom, part.general.top], &part.scattering, &part.in_air, RADIUS).unwrap();
+    let lights = |air: &Air, sun_height: f64| {
+        let Eye { rayleigh, mie } = air.eye(1.0, 0.95, true, sun_height, 0.2);
+        let inside = [LightInside::Rayleigh, LightInside::Mie, LightInside::Many].map(|light| air.light_inside(light, 1.01, sun_height));
+        let clouded = air.many_under_clouds(&layer, 1.01, sun_height);
+        let outside = [air.sun_light(1.0, sun_height), air.sky_light(1.0, sun_height), rayleigh, mie, air.cloud_light(1.01, sun_height)[1], clouded];
+        outside.into_iter().chain(inside).collect::<Vec<_>>()
+    };
+    let assert_same = |got: Vec<DVec3>, wanted: Vec<DVec3>| {
+        for (index, (got, wanted)) in got.into_iter().zip(wanted).enumerate() {
+            assert!(got.abs_diff_eq(wanted, 1e-12), "light {index}: {got}, not {wanted}");
+        }
+    };
+
+    // `SolarIrradiance` in a GPU frame of `stanton2`.
+    let color = DVec3::new(0.98267, 1.2336, 1.27465);
+    let [white, colored] = [false, true].map(|switch| of(switch, 0.0));
+    assert_eq!(white.sun_color, DVec3::ONE);
+    assert!(colored.sun_color.abs_diff_eq(color, 1e-5), "{}", colored.sun_color);
+    let by_day = lights(&white, 0.5);
+    assert!(by_day.iter().all(|light| light.cmpgt(DVec3::ZERO).all()), "{by_day:?}");
+    assert_same(lights(&colored, 0.5), by_day.into_iter().map(|light| light * colored.sun_color).collect());
+
+    // With the sun on the other side of the body only the night light is left.
+    let [white, colored] = [false, true].map(|switch| of(switch, 0.01));
+    let at_night = lights(&white, -1.0);
+    assert!(at_night[1].cmpgt(DVec3::ZERO).all(), "{at_night:?}");
+    assert_same(lights(&colored, -1.0), at_night);
+    // The clouds need the part that the air lets through as it is.
+    assert_eq!(colored.cloud_light(1.01, 0.5)[0], white.cloud_light(1.01, 0.5)[0]);
+}
+
+/// The older rule of the game, with a ground that gives back 5 times the light that it gets and haze that scatters far forward. The numbers
+/// are fine sums of a numpy copy of the shaders. On `stanton2` those are within 1 % of the bound `MultiScatteringTex` and 3 % of the bound
+/// `IrradianceTex` of a GPU frame, as a mean over the day side (WOR-4881).
+#[test]
+fn the_older_rule_adds_four_orders() {
+    let mut atmosphere = Atmosphere { new_multiscatter: false, ..atmosphere() };
+    atmosphere.ground.reflectance = 5.0;
+    atmosphere.mie.g = 0.8;
+    let air = Air::new(&atmosphere, RADIUS).unwrap();
+    // Without the factors of the light of the sky on the ground: the tint, and the day and the night.
+    let sky = |sun_height: f64| air.sky_light(1.0, sun_height) / air.tint / (1.5 + 1.5 * (-sun_height).clamp(0.0, 1.0));
+    let mut off = Vec::new();
+    let mut check = |got: DVec3, wanted: [f64; 3], what: String| {
+        let ratio = got / DVec3::from_array(wanted);
+        if (ratio - 1.0).abs().max_element() > 0.02 {
+            off.push(format!("{what}: {got} is {ratio} of {wanted:?}"));
+        }
+    };
+    for (sun, on_ground, many) in [
+        (-0.25, [0.000154, 0.0004, 0.00071], [[3.908244e-05, 8.476719e-05, 1.270211e-04], [6.347787e-05, 1.343427e-04, 2.176967e-04], [0.000125, 0.000209, 0.000278]]),
+        (0.0625, [0.039077, 0.051831, 0.043311], [[0.010161, 0.010643, 0.007398], [0.015309, 0.01692, 0.012956], [0.010122, 0.014087, 0.015671]]),
+        (0.25, [0.140529, 0.182772, 0.154437], [[0.036066, 0.039754, 0.028264], [0.050301, 0.056092, 0.045288], [0.029512, 0.035974, 0.034142]]),
+        (0.625, [0.375518, 0.522794, 0.501547], [[0.089454, 0.111134, 0.094683], [0.135538, 0.154756, 0.132651], [0.080919, 0.094101, 0.079312]]),
+        (1.0, [0.60655, 0.876549, 0.902703], [[0.142447, 0.184283, 0.170087], [0.223456, 0.258164, 0.228947], [0.134378, 0.156116, 0.129874]]),
+    ] {
+        check(sky(sun), on_ground, format!("sky {sun}"));
+        for (level, wanted) in [0.0, 4.0 / 16.0, 10.0 / 16.0].into_iter().zip(many) {
+            let radius = (1.0 + (level * air.horizon).powi(2)).sqrt();
+            check(air.cloud_light(radius, sun)[1], wanted, format!("many {level} {sun}"));
+        }
+    }
+    assert!(off.is_empty(), "{off:#?}");
 }

@@ -2281,6 +2281,19 @@ and the instance says which element.
   surface group. The translator does not keep that index (`[*]`); it is always
   the group of the object, so one set of numbers is enough.
 
+### Rocks that can carry ore
+
+With `%MINABLE_TINT_PALETTES` the shader `Organic` reads the palette number of
+the object (`tintPaletteIndex`) as the kind of ore, not as a tint palette: 0 and
+34 are no ore, 2 to 33 are the ore palettes (`IsMinableTintPaletteIndex`).
+
+- **The colour of ore is not supported.** The table gives the number 0
+  (`view_constants`), so each graph is the rock with no ore, also for an object
+  that has a tint palette. A caller that places a rock with ore must say so
+  itself: the graph does not show it.
+- Source of the 0: in two captured frames all 1351 rocks that keep the number
+  have 0 (WOR-4745). For `%CONFORM_TO_TERRAIN` the shader sets 0 itself.
+
 ## The translator's tidy pass
 
 This section is not part of the format. It says what the translator writes.
