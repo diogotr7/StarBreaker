@@ -3724,7 +3724,8 @@ EEVEE.
 - The object `<body> Air` is a sphere with the radius `air.top_radius`. It is a child of the body, so it moves and
   scales with it. A Copy Rotation constraint turns its +Z to the sun lamp: turn the lamp, and the air follows.
 - Its material adds the light of the air to the picture behind it, and takes away what the air does not let through.
-  It gives no shadow. In the package of a whole body it shows only its outer side.
+  It gives no shadow. In the package of a whole body it shows only its outer side, to every kind of ray (WOR-4802): the ground and the sea get no light from
+  it, and what a ship in orbit reflects has the air in it.
 - The material of the body has the colour of the sun after its way through the air, and gives back the light of the
   sky as emission.
 
@@ -3757,8 +3758,6 @@ and the light that is scattered many times. A column is a height of the sun over
 - In the package of a whole body the camera must be outside the air. From the inside the shell shows nothing.
 - The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`). Change
   them there too when you change the lamp.
-- In the package of a whole body, light rays that leave the ground in Cycles meet the shell and see its glow, so the ground gets a part of the light of the
-  sky two times. On microTech the picture is 2 to 4 % too bright from orbit. The package of an area does not have this error.
 - An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
   own material needs the group `SB Air In Front`.
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
@@ -4029,6 +4028,13 @@ The air, compared in WOR-4664 with the game's near view of microTech, same camer
   Crusader (7450 km) in a screenshot gets dark with the height as this scale says; a fixed factor of 6.36 is refuted there. Daymar was
   compared with a screenshot of unknown exposure, which cannot tell the scale.
 - Crusader's disc is too pale with its clouds switched off.
+- The numbers above were measured when light rays from the ground still met the shell of the air, which gave the ground a part of the light of the sky two
+  times. WOR-4802 ended that. Method: Cycles renders (64 samples, half size) of the same view before and after. On the lit disc (cosine of the sun above 0.1, of the
+  viewer above 0.2) the light goes down by 3.6, 4.0 and 2.2 % on microTech, 2.6, 3.0 and 3.1 % on Daymar and 1.1, 0.5 and 0.3 % on Hurston (red, green, blue).
+- After that change, with the clouds in the package, the mean light of the lit disc against that of a GPU frame, same camera and same sun, is 1.06, 1.04 and 1.11 on microTech and
+  1.20, 1.13 and 1.07 on Hurston; on the sea of Hurston 1.05, 0.98 and 0.99. The frame of Daymar has no air. Against a screenshot with air, with the exposure that fits
+  the mean, the mean error of its disc is 6.1 of 255, as before.
+- EEVEE has no such rays: its picture did not change.
 - Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
   `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`),
   `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`) and `SunIntensityByAltitude` (`nyx1`).
