@@ -138,9 +138,12 @@ fn a_texture_lies_over_the_bare_colour_and_fades_out() {
         assert_near(shown(climate, 0.175), overlay(mix(colors[texture], [GREY; 3], 0.5), FAR));
         assert_near(shown(climate, 0.3), FAR);
     }
-    // A type with no texture has the colour of the plain ground: here the close layer is black.
-    assert_near(shown([0.1, 0.9, -0.01], 0.01), [0.0; 3]);
-    assert_near(shown([0.1, 0.9, -0.01], 9.0), FAR);
+    // A type with no texture has the colour of the plain ground, whatever texel it reads: here the close layer is black.
+    let black = Picture::one([0.0; 3]);
+    let pictures = [("Type Table", &table), ("Ground Textures", &black)];
+    let shown = |distance| value(&tree, [0.3, 0.2, 0.1], Point { climate: [0.1, 0.9, -0.01], distance, ..POINT }, &pictures, "Textured Ground");
+    assert_near(shown(0.01), [0.0; 3]);
+    assert_near(shown(9.0), FAR);
 }
 
 /// The mean over all random numbers is the texture with linear filtering in a level and between two of them.
