@@ -8,10 +8,26 @@ use glam::{DVec2, DVec3};
 use super::super::mapping::pole_axes;
 use super::super::tile_value;
 use super::GroundV5;
-use super::rock::Rock;
+use super::color::loose_rock;
+use super::rock::{ROCK_MASK, Rock};
+use super::settings::VARIANTS;
 
 /// The numbers of the soils go from 0 to this, without it: the map has 4, counted from 1.
 const SOIL_NUMBERS: usize = 5;
+
+/// The image of rock that shows (`iExposedRockID`).
+const BARE_ROCK_IMAGE: usize = VARIANTS + 1;
+/// The image of soil: the game takes no slope, no soil of the place and the middle of its random numbers here, and that gives the
+/// second one (`GetAverageSurfaceProperties`, `GetSoilVariant`).
+const SOIL_IMAGE: usize = 1;
+
+/// The image that the ground has at a point, by its set in [`GroundV5Settings`](super::GroundV5Settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::planet) enum GroundImage {
+    /// Loose rock, or rock that shows.
+    Rock { set: usize, image: usize },
+    Soil { set: usize, image: usize },
+}
 
 /// The ground at the point of an object.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +57,11 @@ pub(in crate::planet) struct ScatterSite {
     /// The place of the kind of rock in `uniqueGeologySetGUIDs`, and how far its loose rock goes (`fScreeSpread`).
     pub rock: usize,
     pub scree_spread: f64,
+    /// The set of images of that rock, and its place in the global maps of the colours.
+    pub rock_set: usize,
+    pub color_place: [f64; 2],
+    /// Snow lies over it.
+    pub image: GroundImage,
     /// How much of the ground around the point has the soil with each number.
     pub soils: [f64; SOIL_NUMBERS],
     /// The nearest texel of the map of the kinds of ground.
@@ -57,6 +78,16 @@ impl GroundV5 {
         let set = self.rock_set(shape);
         let (soils, texel) = self.soils_around(shape.base.spot.global);
         let [first, second] = pole_axes(up);
+        let bare_rock = matches!(point.rock, Rock::Shown { .. });
+        let loose = loose_rock(&self.settings.rock_sets[set], soil, 0.0, 0.5);
+        // Just under the limit the rock has no relief yet, so `bare_rock` is not set, but the ground already has its image (`IsBedrock`).
+        let image = if soil.mask <= ROCK_MASK && !covered {
+            GroundImage::Rock { set, image: BARE_ROCK_IMAGE }
+        } else if loose > 0.0 {
+            GroundImage::Rock { set, image: (loose * (VARIANTS - 1) as f64).round() as usize }
+        } else {
+            GroundImage::Soil { set: self.settings.soils[soil.number % self.settings.soils.len()].set, image: SOIL_IMAGE }
+        };
         ScatterSite {
             height: shape.height,
             stand: if covered { point.height } else { shape.height },
@@ -69,9 +100,12 @@ impl GroundV5 {
             mask: soil.mask,
             stones: soil.size,
             covered_rock: covered,
-            bare_rock: matches!(point.rock, Rock::Shown { .. }),
+            bare_rock,
             rock: shape.base.kinds.rock % self.settings.rocks.len(),
             scree_spread: self.settings.rock_sets[set].scree_spread.into(),
+            rock_set: set,
+            color_place: self.color_place(shape),
+            image,
             soils,
             texel,
         }

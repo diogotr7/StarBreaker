@@ -204,8 +204,8 @@ season of a plant"). The colours are linear, but not `ground_color_srgb`.
 | `name` | Type | Default | Value |
 |---|---|---|---|
 | `ground_color`, `ground_gloss` | vector, float | 0.5 | The colour and the gloss of the soil at the object. |
-| `ground_color_srgb` | vector | 0.5 | The same colour as `ground_color`, as sRGB numbers: `Illum` blends it in that form (`Planet_ReadGroundColorSRGBGloss`). The game reads it at each vertex, the graph has one value for the object. |
-| `bedrock_color`, `bedrock_gloss` | vector, float | 0.5 | The colour and the gloss of the bedrock at the object. |
+| `ground_color_srgb` | vector | 0.5 | The same colour as `ground_color`, as sRGB numbers: `Illum` blends it in that form (`Planet_ReadGroundColorSRGBGloss`). The game reads it at each vertex, the graph has one value for the object. On a body of planet tech V5 the shader takes the tint of the object here, not the soil. |
+| `bedrock_color`, `bedrock_gloss` | vector, float | 0.5 | The colour and the gloss of the bedrock at the object. On a body of planet tech V5: the tint of the object, and a gloss of 0.5. |
 | `size` | float | 1 | The size of the object as a factor of its mesh. A material with `WorldSpaceLayerTiling` multiplies the texture coordinates of its layers and of its cover by it, so that their pattern has the same size on each object. |
 | `up_direction` | vector | (0, 0, 1) | The direction away from the ground, in the axes of the scene, length 1. |
 | `cover_color` | vector | 0.5 | The colour of the cover. For a surface group that uses the ground colour: that colour. |
@@ -213,9 +213,9 @@ season of a plant"). The colours are linear, but not `ground_color_srgb`.
 | `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
 | `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
 | `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
-| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. In a graph of `Vegetation` it moves the season, and the default is 127.5: not moved. |
-| `season_offset` | float | 1.5 | How far a plant is ahead of the season at the camera, as `offset - 0.5` of its parameter `InputSeasonOffsetRange`. The game has 127 / 255 for the plants of microTech: almost not moved. The default is the shader of an object that no planet placed. |
-| `health` | float | 1 | 1: the healthy colours of a plant, 0: those of a dying one, and a mix between them. The game has 1 for the ground cover and 0 for all other objects. |
+| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. In a graph of `Vegetation` it moves the season, and the default is 127.5: not moved. On a body of planet tech V5 it is from 0 to 255 and not a whole number, and only `Vegetation` reads it: `LUT_TINTING` takes the column 1 there, which the export does not do yet. No plant of the one V5 body has that flag. |
+| `season_offset` | float | 1.5 | How far a plant is ahead of the season at the camera, as `offset - 0.5` of its parameter `InputSeasonOffsetRange`. The game has 127 / 255 for the plants of microTech: almost not moved. On a body of planet tech V5 it is the season of the place plus 0.5. The default is the shader of an object that no planet placed. |
+| `health` | float | 1 | 1: the healthy colours of a plant, 0: those of a dying one, and a mix between them. The game has 1 for the ground cover and 0 for all other objects. On a body of planet tech V5 each plant has its own, from its climate and light. |
 
 The table has where each default comes from (`why`). The `cover_*` values are in
 a graph only if the caller names a cover material (`SubMaterial::cover`): see

@@ -3870,10 +3870,17 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   tint by it, so two plants of a model can have different colours. `starbreaker_season_offset` (127 / 255) and
   `starbreaker_health` (1 for the ground cover, 0 for all other objects) move the season of a plant and mix in the colours of a
   dying one, as the game writes them on microTech (WOR-4833).
-- On a body of tech `V5` a point has other values, because the game places its objects by another rule: `starbreaker_health`
-  (0 to 1, 1 is healthy; a rock has none and gets 0), `starbreaker_place_season` (how far the season of the place is from that of the
-  calendar, in years), `starbreaker_ground_height` (the height of the ground at the point, in metres over the radius of the
-  body) and `starbreaker_up_direction` as above (WOR-4896). The colours of the ground are not there yet.
+- On a body of tech `V5` a point has the same names, but the game makes the values by another rule (WOR-4877), and there are two more:
+  - `starbreaker_bedrock_color` is the tint of the point: a mix of the soil and the rock colour of the global maps, by the kind of rock
+    and the random number of the point. Only a point that spawned a rock has one, and then its plants have it too. Else it is white.
+    `starbreaker_ground_color_srgb` is the same tint. `starbreaker_ground_color` is the colour of the soil at the object. Both gloss
+    values are 0.5.
+  - The cover is that of the image that the ground has at the point. An object that bends to the ground has the cover of bare rock.
+  - `starbreaker_object_number` is from 0 to 255 and not a whole number: 255 times a random part from the place of the object.
+  - `starbreaker_health` is from 0 to 1, 1 is healthy. A rock has none and gets 0 (WOR-4896).
+  - `starbreaker_place_season` is how far the season of the place is from that of the calendar, in years. `starbreaker_season_offset`
+    is that number plus 0.5, the form that the material of a plant reads.
+  - `starbreaker_ground_height` is the height of the ground at the point, in metres over the radius of the body.
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
 - What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
   one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is

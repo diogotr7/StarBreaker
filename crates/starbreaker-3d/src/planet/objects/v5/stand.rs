@@ -1,13 +1,14 @@
-//! How an object of a tech v5 body stands at its point: its height, its turn, its size, and the numbers that its material reads.
+//! How an object of a tech v5 body stands at its point: its height, its turn, its size, and the values that its material reads.
 
 use glam::{DMat3, DQuat, DVec2, DVec3};
+use starbreaker_gfx::uimesh_look::srgb_to_linear;
 
 use super::super::cells::on_face;
 use super::choice::{Picked, Seat};
 use super::points::{Cell, chance};
 use super::rows::{Figure, RockRow};
 use super::{ObjectRulesV5, ScatteredObject};
-use crate::planet::GroundV5;
+use crate::planet::{GroundV5, SoilLook};
 
 /// Metres that a rock lies lower in snow (`SNOW_ROCK_SINK_DEPTH`). No captured rock lies in snow, so only the program says it.
 const SNOW_SINK: f64 = 0.1;
@@ -21,6 +22,8 @@ const SEASON_LATITUDE: f64 = 0.7;
 /// The game keeps the season in this many steps of this range.
 const SEASON_STEPS: f64 = 31.0;
 const SEASON_RANGE: f64 = 0.9;
+/// The gloss of the ground and of the bedrock on each body of tech V5: a constant of the shader `Organic`.
+const GLOSS: f32 = 0.5;
 
 /// The place of an object: its direction from the centre of the body, and metres over the radius.
 #[derive(Clone, Copy)]
@@ -28,6 +31,10 @@ pub(super) struct Place {
     pub cell: Cell,
     pub up: DVec3,
     pub height: f64,
+    /// The number of an object there, 0 to 255.
+    pub number: f64,
+    /// sRGB.
+    pub tint: [u8; 3],
 }
 
 fn mix([from, to]: [f64; 2], part: f64) -> f64 {
@@ -35,7 +42,7 @@ fn mix([from, to]: [f64; 2], part: f64) -> f64 {
 }
 
 impl ObjectRulesV5 {
-    pub(super) fn stand_rock(&self, seat: &Seat, row: &RockRow, cover: bool, mut place: Place) -> ScatteredObject {
+    pub(super) fn stand_rock(&self, ground: &GroundV5, seat: &Seat, row: &RockRow, cover: bool, mut place: Place) -> ScatteredObject {
         let random = seat.point.random;
         let size = if cover {
             chance(random.wrapping_mul(328).wrapping_add(2))
@@ -48,7 +55,7 @@ impl ObjectRulesV5 {
             let stones = (site.ground.stones.max(0.01) - row.stones[0]).clamp(0.0, row.growth) / row.growth.max(0.001);
             mix([stones, chance(random.wrapping_add(8))], row.chance_part)
         };
-        self.stand(seat, &row.figure, cover, place, size, None)
+        self.stand(ground, seat, &row.figure, cover, place, size, None)
     }
 
     pub(super) fn stand_plant(&self, ground: &GroundV5, seat: &Seat, plant: Picked, cover: bool, mut place: Place) -> ScatteredObject {
@@ -65,26 +72,33 @@ impl ObjectRulesV5 {
             place.height = 0.0;
         }
         let by_chance = chance(seat.point.number.wrapping_sub(23));
-        self.stand(seat, &model.figure, cover, place, size, Some(mix([by_chance, plant.health], row.climate.health_part)))
+        self.stand(ground, seat, &model.figure, cover, place, size, Some(mix([by_chance, plant.health], row.climate.health_part)))
     }
 
     fn raise(&self, seat: &Seat, figure: &Figure) -> f64 {
         mix(figure.raise, chance(seat.point.random.wrapping_add(610)))
     }
 
-    fn stand(&self, seat: &Seat, figure: &Figure, cover: bool, place: Place, size: f64, health: Option<f64>) -> ScatteredObject {
+    #[allow(clippy::too_many_arguments)]
+    fn stand(&self, ground: &GroundV5, seat: &Seat, figure: &Figure, cover: bool, place: Place, size: f64, health: Option<f64>) -> ScatteredObject {
         let axes = axes(figure, self.along_side(place), place.up, seat.site.ground.normal);
         let rotation = DQuat::from_mat3(&(axes * own_turn(figure, cover, seat.point.random)));
+        let group = self.surfaces.group(figure.model, seat.site);
+        let soil = ground.object_color(place.up);
+        let with_gloss = |[red, green, blue]: [f32; 3]| [red, green, blue, GLOSS];
+        let bedrock = place.tint.map(|channel| srgb_to_linear(f32::from(channel) / 255.0));
         ScatteredObject {
             kind: figure.kind,
             cover,
-            model: figure.model,
+            model: self.surfaces.covered(figure.model, group),
             position: place.up * (self.radius + place.height),
             rotation: rotation.as_quat(),
             size: mix(figure.scale, size) as f32,
             health: health.map(|health| health.clamp(0.0, 1.0) as f32),
             season: self.season(seat) as f32,
             ground_height: seat.site.ground.height as f32,
+            number: place.number as f32,
+            look: SoilLook { ground: with_gloss(soil), bedrock: with_gloss(bedrock), cover: self.surfaces.look(group, soil) },
         }
     }
 

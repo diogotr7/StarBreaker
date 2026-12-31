@@ -28,7 +28,7 @@ use rayon::prelude::*;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
-pub(in crate::planet) use scatter::ScatterSite;
+pub(in crate::planet) use scatter::{GroundImage, ScatterSite};
 pub use settings::GroundV5Settings;
 
 use self::relief::{CellKey, Corner, Shape};

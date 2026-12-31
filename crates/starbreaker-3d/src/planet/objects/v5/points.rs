@@ -51,6 +51,13 @@ pub(super) struct Point {
     pub random: u32,
 }
 
+impl Point {
+    /// Its random number, 0 to 1.
+    pub(super) fn random_part(&self) -> f64 {
+        f64::from(self.random) / RANDOM_NUMBERS
+    }
+}
+
 /// `LowBiasHashFunction`.
 fn hash(mut value: u32) -> u32 {
     value ^= value >> 16;
@@ -60,14 +67,23 @@ fn hash(mut value: u32) -> u32 {
     value ^ value >> 16
 }
 
+/// How many random numbers of 24 bits there are.
+const RANDOM_NUMBERS: f64 = 16_777_216.0;
+
 /// 0 to 1, in 24 bits.
 fn part(hash: u32) -> f64 {
-    f64::from(hash >> 8) / 16_777_216.0
+    f64::from(hash >> 8) / RANDOM_NUMBERS
 }
 
 /// A random number from 0 to 1 for one choice of an object (`GetSeed_Pop`).
 pub(super) fn chance(seed: u32) -> f64 {
     part(hash(seed ^ OBJECT_SALT))
+}
+
+/// The number of an object, 0 to 255, by its column and row in the [`Lattice`] (`SlimWindPhase`). The game keeps the column and 15 of
+/// the 17 bits of the row in the word that it is made of.
+pub(super) fn own_number(column: u32, row: u32) -> f64 {
+    255.0 * part(hash(column & 0x1_FFFF | row << 17))
 }
 
 /// The number of the first square of a level.
@@ -184,15 +200,14 @@ impl Lattice {
         Self { axes: [first, second, up], distance }
     }
 
-    /// The direction of the nearest point of the lattice.
-    pub(super) fn snap(&self, up: DVec3) -> DVec3 {
+    /// The direction of the nearest point of the lattice, and the number of an object there.
+    pub(super) fn snap(&self, up: DVec3) -> (DVec3, f64) {
         let [first, second, middle] = self.axes;
-        let [x, y] = [first, second].map(|axis| {
-            let steps = ((up.dot(axis) * self.distance + LATTICE / 2.0) / LATTICE_STEP + 0.5).floor();
-            steps * LATTICE_STEP - LATTICE / 2.0
-        });
+        let steps = [first, second].map(|axis| ((up.dot(axis) * self.distance + LATTICE / 2.0) / LATTICE_STEP + 0.5).floor());
+        let [x, y] = steps.map(|steps| steps * LATTICE_STEP - LATTICE / 2.0);
         let rest = (self.distance * self.distance - x * x - y * y).sqrt();
-        ((first * x + second * y + middle * rest) / self.distance).normalize()
+        let [column, row] = steps.map(|steps| steps as u32);
+        (((first * x + second * y + middle * rest) / self.distance).normalize(), own_number(column, row))
     }
 }
 
@@ -236,9 +251,10 @@ mod tests {
         for up in [DVec3::new(-0.612, 0.6, 0.52), DVec3::new(0.3, -0.2, -0.9)].map(DVec3::normalize) {
             let lattice = Lattice::new(up, RADIUS, 1700.0);
             let near = (up + DVec3::new(0.003, 0.002, -0.001)).normalize();
-            let snapped = lattice.snap(near);
+            let (snapped, number) = lattice.snap(near);
             assert!((snapped - near).length() * RADIUS < LATTICE_STEP * 0.72);
-            assert!((lattice.snap(snapped) - snapped).length() * RADIUS < 1e-6);
+            let (again, same) = lattice.snap(snapped);
+            assert!((again - snapped).length() * RADIUS < 1e-6 && same == number);
         }
     }
 
