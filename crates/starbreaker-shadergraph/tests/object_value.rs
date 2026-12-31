@@ -16,7 +16,11 @@ const DEMO: &str = r#"{
   "view_prefixes": ["VIEW."],
   "layer_words": {},
   "layer_textures": {},
+  "instance_words": {
+    "INST.packed": {"word": 0, "fields": [{"name": "Wear", "shift": 0, "width": 8, "fold": false}]}
+  },
   "object_values": {
+    "number": {"field": {"word": "INST.packed", "shift": 0, "width": 8}, "default": [0.0], "why": "a test"},
     "soil": {"leaves": ["in.SOIL.x", "in.SOIL.y", "in.SOIL.z"], "default": [0.5, 0.25, 0.125], "why": "a test"},
     "faces_up": {"leaves": ["PLACES.0[*].isUp"], "default": [1.0], "why": "a test"}
   },
@@ -113,6 +117,8 @@ fn a_table_refuses_a_value_of_the_object_that_is_not_complete() {
     let refused = |from: &str, to: &str| Table::parse(&DEMO.replace(from, to)).unwrap_err();
     assert!(refused("[0.5, 0.25, 0.125]", "[0.5]").contains("soil"));
     assert!(refused(r#""PLACES.0[*].isUp""#, r#""in.SOIL.x""#).contains("no other rule"));
+    assert!(refused(r#""word": "INST.packed", "shift": 0"#, r#""word": "INST.other", "shift": 0"#).contains("not in instance_words"));
+    assert!(refused(r#""shift": 0, "width": 8}, "default""#, r#""shift": 28, "width": 8}, "default""#).contains("number"));
     assert!(refused(r#""INST.group": 160"#, r#""PLACES.0[*].isUp": 160"#).contains("no other rule"));
 }
 
@@ -145,6 +151,78 @@ fn a_value_that_the_vertex_shader_reads_from_a_texture_is_found_by_the_texture()
     assert!(Table::parse(&DEMO.replace(rule, &both)).unwrap_err().contains("soil"));
 }
 
+/// `wear(packed) + Tints[max(packed & 255, 1), 2]`: the engine keeps the wear
+/// and the number of the object in one byte.
+fn tint_shader() -> (Graph, NodeId) {
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "INST.packed");
+    let (mask, one, row, level) = (g.int(0xFF), g.int(1), g.int(2), g.int(0));
+    let byte = g.op(ScalarOp::BAnd, &[word, mask]);
+    // `UMax`, as the translator makes it.
+    let below = g.op(ScalarOp::ULt, &[byte, one]);
+    let column = g.select(below, one, byte);
+    let read = TexRead { image: "Tints".into(), sampler: String::new(), mode: TexMode::Fetch, coords: 2 };
+    let tint = g.tex(read, &[column, row], Some(level));
+    let tint = g.tex_channel(tint, 0);
+    let (wear, scale) = (g.op(ScalarOp::U2F, &[byte]), g.float(1.0 / 255.0));
+    let wear = g.op(ScalarOp::Mul, &[wear, scale]);
+    let out = g.op(ScalarOp::Add, &[wear, tint]);
+    (g, out)
+}
+
+/// The number and the wear are 0 to 255 and 0 to 1. The texture gives its column.
+struct Plant {
+    number: f32,
+    wear: f32,
+}
+
+impl Inputs for Plant {
+    fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+        match name {
+            "INST.packed[0:8]" => self.number,
+            "live:Wear" => self.wear,
+            _ => panic!("no value for {name}"),
+        }
+        .to_bits()
+    }
+
+    fn texture(&mut self, _: &TexRead, coords: &[f32], _: Option<f32>) -> [f32; 4] {
+        assert_eq!(coords[1], 2.0);
+        [coords[0]; 4]
+    }
+}
+
+#[test]
+fn a_number_in_integer_logic_is_an_input_and_the_wear_in_the_same_byte_stays_its_own() {
+    let table = Table::parse(DEMO).unwrap();
+    let values = MaterialValues { mesh: table.pixel_sources(&BTreeMap::new()), ..MaterialValues::default() };
+    let (g, out) = tint_shader();
+    let variant = specialize(&g, &[out], &TableBinding::new(&table, &values)).unwrap();
+    assert_eq!(leaves(&variant), ["INST.packed[0:8]", "Tints with 2 coordinates", "live:Wear"]);
+    assert!(variant.structural.is_empty(), "{:?}", variant.structural);
+    let value = |number, wear| f32::from_bits(variant.graph.evaluate(&variant.roots, &mut Plant { number, wear })[0]);
+    // The shader reads column 1 for the number 0. The byte holds no more than 255.
+    assert_eq!([0.0, 1.0, 37.0, 255.0, 300.0].map(|number| value(number, 0.0)), [1.0, 1.0, 37.0, 255.0, 255.0]);
+    assert_eq!(value(37.0, 0.5), 37.5);
+    // Blender has no unsigned comparison.
+    let unsigned = |n: &NodeId| matches!(variant.graph.node(*n).op, Op::Scalar(ScalarOp::ULt | ScalarOp::UGt));
+    assert!(!variant.graph.live(&variant.roots).iter().any(unsigned));
+}
+
+/// A shader that reads the byte only as the wear has no number.
+#[test]
+fn a_number_that_no_integer_logic_reads_is_no_input() {
+    let table = Table::parse(DEMO).unwrap();
+    let values = MaterialValues { mesh: table.pixel_sources(&BTreeMap::new()), ..MaterialValues::default() };
+    let mut g = Graph::new();
+    let (word, mask, scale) = (g.leaf(Kind::I, "INST.packed"), g.int(0xFF), g.float(1.0 / 255.0));
+    let byte = g.op(ScalarOp::BAnd, &[word, mask]);
+    let wear = g.op(ScalarOp::U2F, &[byte]);
+    let wear = g.op(ScalarOp::Mul, &[wear, scale]);
+    let variant = specialize(&g, &[wear], &TableBinding::new(&table, &values)).unwrap();
+    assert_eq!(leaves(&variant), ["live:Wear"]);
+}
+
 /// The names that the caller writes on the points (`docs/shader-graph-contract.md`).
 #[test]
 fn the_organic_table_has_the_documented_values_of_the_object() {
@@ -157,5 +235,5 @@ fn the_organic_table_has_the_documented_values_of_the_object() {
     ]);
     assert_eq!(organic.cover.as_ref().unwrap().textures.len(), 4);
     let illum = tables.iter().find(|t| t.family == "Illum").unwrap();
-    assert_eq!(illum.object_values.keys().collect::<Vec<_>>(), ["ground_color_srgb", "ground_gloss"]);
+    assert_eq!(illum.object_values.keys().collect::<Vec<_>>(), ["ground_color_srgb", "ground_gloss", "object_number"]);
 }

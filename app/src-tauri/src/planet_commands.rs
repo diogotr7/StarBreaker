@@ -4,7 +4,7 @@
 //! writes the same packages.
 //!
 //! - [`planet_list`]: the tree. A body that cannot be exported has the reason in `blocked`.
-//! - [`planet_export`]: one export job. A planet or moon can have an area, chosen with `planet_area_commands`. It
+//! - [`planet_export`]: one export job. A planet or moon can have an area with its objects, chosen with `planet_area_commands`. It
 //!   reports each body on `planet-export-progress` with the payload of `export-progress`, so the frontend shows it with
 //!   the shared progress overlay. `export_planet` has no progress hook: a body reports its start and the start of the write.
 
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
-use starbreaker_3d::planet::{Body, StarSystem, export_planet, export_planet_area, export_star, find_planet, find_star, planet_tree};
+use starbreaker_3d::planet::{Body, StarSystem, export_planet, export_planet_area, export_star, find_planet, find_star, plan_objects, planet_tree};
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use tauri::{AppHandle, Emitter, State};
@@ -143,8 +143,10 @@ pub(crate) fn export_bodies(
             });
         };
         progress(0.05, "Building the package", None);
-        match export_body(p4k, db, id, area.as_ref(), output_root, &|| progress(0.9, "Writing the files", None)) {
+        match export_body(p4k, db, id, area.as_ref(), output_root, cancel, &|| progress(0.9, "Writing the files", None)) {
             Ok(()) => done.exported.push(id.clone()),
+            // The cancel stops the count of the objects, which is no failure of the body.
+            Err(_) if cancel.load(Ordering::SeqCst) => break,
             Err(error) => {
                 let error = format!("{id}: {error}");
                 progress(1.0, "Failed", Some(error.clone()));
@@ -155,10 +157,14 @@ pub(crate) fn export_bodies(
     done
 }
 
-fn export_body(p4k: &MappedP4k, db: &Database, id: &str, area: Option<&AreaChoice>, output_root: &Path, writing: &dyn Fn()) -> Result<(), AppError> {
-    let export = if let Some(area) = area {
+fn export_body(
+    p4k: &MappedP4k, db: &Database, id: &str, area: Option<&AreaChoice>, output_root: &Path, cancel: &AtomicBool, writing: &dyn Fn(),
+) -> Result<(), AppError> {
+    let export = if let Some(choice) = area {
         let planet = find_planet(p4k, id)?;
-        export_planet_area(p4k, db, &planet, &area.plan(p4k, &planet)?.0, None)?
+        let (area, _) = choice.plan(p4k, &planet)?;
+        let plan = (!choice.objects.is_empty()).then(|| plan_objects(p4k, &planet, &area, choice.objects, cancel)).transpose()?;
+        export_planet_area(p4k, db, &planet, &area, plan.as_ref().map(|plan| (plan, output_root)))?
     } else if let Some(star) = find_star(p4k, db, id)? {
         export_star(p4k, &star)?
     } else {

@@ -3842,6 +3842,8 @@ ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T
   the colour and the gloss of the soil and of the bedrock, the up direction in the axes of the scene, and how the cover lies on
   the object (WOR-4758). The game takes them from the climate at the point that spawned the object, so all objects of a point
   have the same. A place with no cover has 0 for the values of the cover, and its material does not read them.
+  `starbreaker_object_number` is the number of the object itself, 1 to 255, as the game makes it (WOR-4780): a plant takes its
+  tint by it, so two plants of a model can have different colours.
 - The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
 - What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
   one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is
@@ -3975,11 +3977,12 @@ Without it, the package is the one of the chapter above. A body whose ground or 
 
 - `rocks` also has the kind that is no rock and does not grow: icebergs, piles of snow and junk. They are an object of their own in the scene.
 - Each object stands where the game has it, with its size and turn. There is no random scatter and no setting for the density.
+- The game stops drawing small plants and stones far from the camera. The package keeps them at every distance.
 - `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
   is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
 - **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says how
   many objects there are, the largest width that fits, and the largest ground cover that fits in the area as it is. It never leaves out a part of the objects.
-  `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits, and the app can call it too.
+  `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
 
 **Package.** The models are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
 each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
@@ -4000,7 +4003,7 @@ and the object has the turn from the axes of the body to `area.axes`.
 - Plants and minerals that players harvest, creatures, and decals.
 
 **Not compared with the game:** coasts, the areas that keep objects away (around outposts), ice, and models with a random lean. They follow the
-game's program. The objects of one forest on microTech were compared one by one (WOR-4746).
+game's program. The objects of one forest and of one steep snow slope on microTech were compared one by one (WOR-4746, WOR-4831).
 
 ### Refused bodies
 

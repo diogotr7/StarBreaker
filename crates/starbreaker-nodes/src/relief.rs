@@ -39,8 +39,8 @@ pub enum DecalSurface {
 }
 
 impl Builder<'_> {
-    /// `1 - discard`, then `alpha` times it: the opacity of the decal.
-    fn coverage(&mut self, alpha: Fed, discard: Fed, keep_label: &str) -> SocketRef {
+    /// `1 - discard`, then `alpha` times it: the opacity of a decal or a thin sheet.
+    pub(crate) fn coverage(&mut self, alpha: Fed, discard: Fed, keep_label: &str) -> SocketRef {
         let keep = self.math("SUBTRACT", 2, keep_label);
         self.value((keep, 0), SocketValue::Float(1.0));
         self.feed(discard, (keep, 1));
@@ -81,7 +81,7 @@ impl Builder<'_> {
         (mix, 0)
     }
 
-    fn feed(&mut self, from: Fed, to: SocketRef) {
+    pub(crate) fn feed(&mut self, from: Fed, to: SocketRef) {
         from.into_input(self.ptrs, self.tree, to);
     }
 

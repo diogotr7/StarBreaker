@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findPlaces, fromGlobe, onGlobe, outline, placeWithin } from "./planet-area.ts";
+import { NO_OBJECTS, areaLabel, chosenObjects, findPlaces, fromGlobe, onGlobe, outline, placeWithin } from "./planet-area.ts";
 
 const near = (found, wanted) =>
   assert.ok(found.every((value, i) => Math.abs(value - wanted[i]) < 1e-9), `${found} is not ${wanted}`);
@@ -39,4 +39,13 @@ test("a search takes the words in any order", () => {
   assert.deepEqual(names("facility shubin"), ["Shubin Mining Facility SM0-10"]);
   assert.equal(names("").length, 2);
   assert.equal(names("orison").length, 0);
+});
+
+test("the objects are off until they are chosen, and the label names them", () => {
+  const area = { latitude: 1, longitude: 2, width: 10_000, detail: null, objects: NO_OBJECTS };
+  assert.deepEqual(chosenObjects(NO_OBJECTS), []);
+  // A width alone chooses nothing.
+  assert.deepEqual(chosenObjects({ ...NO_OBJECTS, ground_cover_width: 500 }), []);
+  assert.equal(areaLabel(area), "10 km at 1.00, 2.00");
+  assert.equal(areaLabel({ ...area, objects: { ...NO_OBJECTS, plants: true, rocks: true } }), "10 km at 1.00, 2.00, rocks, plants");
 });

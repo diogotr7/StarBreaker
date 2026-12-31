@@ -1,21 +1,25 @@
 // Choose one area of a planet or moon for the export: on a globe, by a place
 // search or by numbers. The globe is too rough to aim with, so a preview shows
-// the area from above. All pictures and the cost come from the Rust code of the
-// export (`planet_area_commands.rs`).
+// the area from above. Three switches add the rocks, trees and plants of the
+// game. All pictures, the cost, the number of objects and the limits come from
+// the Rust code of the export (`planet_area_commands.rs`).
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import {
   planetAreaClose,
   planetAreaCost,
   planetAreaGlobe,
+  planetAreaObjects,
   planetAreaOpen,
   planetAreaPreview,
   type PlanetArea,
   type PlanetAreaBody,
   type PlanetAreaCost,
   type PlanetBody,
+  type PlanetObjectCount,
+  type PlanetObjects,
 } from "../../lib/commands";
-import { findPlaces, placeWithin, rounded, type LatitudeLongitude } from "../../lib/planet-area";
+import { NO_OBJECTS, OBJECT_SWITCHES, chosenObjects, findPlaces, placeWithin, rounded, type LatitudeLongitude } from "../../lib/planet-area";
 import { usePlanetStore } from "../../stores/planet-store";
 import { AreaGlobe } from "./area-globe";
 import { NumberField } from "./number-field";
@@ -23,8 +27,8 @@ import { NumberField } from "./number-field";
 /** Width of a new area in metres. */
 const FIRST_WIDTH = 10_000;
 const NARROWEST = 100;
-/** The preview waits this long for the next change, in milliseconds. */
-const PREVIEW_DELAY = 150;
+/** The preview and the count of the objects wait this long for the next change, in milliseconds. */
+const CHANGE_DELAY = 150;
 
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(bytes < 1e9 ? 2 : 1)} GB`;
 
@@ -43,7 +47,7 @@ function AreaPreview({ body, area, radius, onPick }: { body: string; area: Plane
           setError(null);
         })
         .catch((err) => live && setError(String(err)));
-    }, PREVIEW_DELAY);
+    }, CHANGE_DELAY);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -78,6 +82,10 @@ function Cost({ cost, error }: { cost: PlanetAreaCost | null; error: string | nu
     ["Memory in Blender", `about ${gigabytes(cost.memory)}`],
     ["File on disk", `about ${gigabytes(cost.file)}`],
   ];
+  return <Rows rows={rows} />;
+}
+
+function Rows({ rows }: { rows: string[][] }) {
   return (
     <div className="flex flex-col gap-1 text-[11px]">
       {rows.map(([name, value]) => (
@@ -86,6 +94,55 @@ function Cost({ cost, error }: { cost: PlanetAreaCost | null; error: string | nu
           <span className="text-text-sub tabular-nums">{value}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function ObjectCount({ count, error }: { count: PlanetObjectCount | null; error: string | null }) {
+  if (error) return <p className="text-[11px] text-danger leading-relaxed break-words">{error}</p>;
+  if (!count) return <p className="text-[11px] text-text-dim">Counting the objects...</p>;
+  const rows = [...Object.entries(count.kinds), ["All objects", count.objects] as const].map(([name, number]) => [name, number.toLocaleString("en")]);
+  return <Rows rows={[...rows, ["Memory in Blender", `about ${gigabytes(count.memory)} more`]]} />;
+}
+
+interface ObjectSwitchesProps {
+  objects: PlanetObjects;
+  note: string;
+  onChange: (objects: PlanetObjects) => void;
+  /** The number of objects. */
+  children: React.ReactNode;
+}
+
+function ObjectSwitches({ objects, note, onChange, children }: ObjectSwitchesProps) {
+  const cover = objects.ground_cover_width;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs text-text-sub">Objects of the game</span>
+      {OBJECT_SWITCHES.map((kind) => (
+        <label key={kind} className="flex items-center gap-2 text-xs text-text-sub cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={objects[kind]}
+            onChange={(e) => onChange({ ...objects, [kind]: e.target.checked })}
+            className="accent-accent w-3.5 h-3.5 rounded shrink-0"
+          />
+          <span className="capitalize">{kind}</span>
+        </label>
+      ))}
+      <NumberField
+        label="Ground cover"
+        unit="km"
+        value={cover === null ? null : cover / 1000}
+        placeholder="whole area"
+        min={0}
+        max={Infinity}
+        onChange={(width) => onChange({ ...objects, ground_cover_width: width === null ? null : width * 1000 })}
+      />
+      {children}
+      <p className="text-[11px] text-text-dim leading-relaxed">
+        Ground cover is grass, small stones and saplings, in a square of this width in the middle of the area. 0 is none.
+      </p>
+      <p className="text-[11px] text-text-dim leading-relaxed whitespace-pre-line">{note}</p>
     </div>
   );
 }
@@ -100,6 +157,9 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
   const [focus, setFocus] = useState<LatitudeLongitude>(chosen ?? { latitude: 15, longitude: 0 });
   const [cost, setCost] = useState<PlanetAreaCost | null>(null);
   const [costError, setCostError] = useState<string | null>(null);
+  const [objects, setObjects] = useState<PlanetObjects>(chosen?.objects ?? NO_OBJECTS);
+  const [count, setCount] = useState<PlanetObjectCount | null>(null);
+  const [countError, setCountError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
@@ -136,9 +196,35 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
     };
   }, [body.id, info, area]);
 
+  // Also with all switches off: that call stops a count that still runs.
+  useEffect(() => {
+    if (!info || !area) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      planetAreaObjects(body.id, { ...area, objects })
+        .then((found) => live && setCount(found))
+        .catch((err) => live && setCountError(String(err)));
+    }, CHANGE_DELAY);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [body.id, info, area, objects]);
+
+  // The old count is not that of the new choice.
+  const forgetCount = () => {
+    setCount(null);
+    setCountError(null);
+  };
+  const changeObjects = (next: PlanetObjects) => {
+    forgetCount();
+    setObjects(next);
+  };
+
   const change = (part: Partial<PlanetArea>) => {
     // The old cost is not that of the new area.
     setCost(null);
+    forgetCount();
     setDraft((old) => ({ latitude: 0, longitude: 0, width: Math.min(FIRST_WIDTH, info?.widest ?? FIRST_WIDTH), detail: null, ...old, ...part }));
   };
   const goTo = (place: LatitudeLongitude) => {
@@ -148,7 +234,9 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
   };
 
   const places = info ? findPlaces(info.places, query) : [];
-  const usable = area !== null && cost !== null && cost.blocked === null;
+  const withObjects = chosenObjects(objects).length > 0;
+  const objectsFit = !withObjects || (count !== null && count.blocked === null);
+  const usable = area !== null && cost !== null && cost.blocked === null && objectsFit;
   // The slider goes in equal steps from one width to a multiple of it.
   const widest = info?.widest ?? FIRST_WIDTH;
   const sliderToWidth = (part: number) => Number((NARROWEST * (widest / NARROWEST) ** part).toPrecision(2));
@@ -219,6 +307,9 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
               </div>
               <AreaPreview body={body.id} area={area} radius={info.radius} onPick={change} />
               <Cost cost={cost} error={costError} />
+              <ObjectSwitches objects={objects} note={info.objects_note} onChange={changeObjects}>
+                {withObjects && <ObjectCount count={count} error={countError} />}
+              </ObjectSwitches>
             </>
           ) : (
             <p className="text-xs text-text-dim leading-relaxed">No area chosen: the whole body is exported. Click the globe or pick a place.</p>
@@ -226,6 +317,7 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
         </div>
 
         {cost?.blocked && <p className="px-4 py-2 border-t border-border text-[11px] text-warning leading-relaxed break-words">Too large: {cost.blocked}</p>}
+        {withObjects && count?.blocked && <p className="px-4 py-2 border-t border-border text-[11px] text-warning leading-relaxed break-words">Too many objects: {count.blocked}</p>}
         <div className="p-4 border-t border-border flex gap-2">
           <button
             onClick={() => {
@@ -239,7 +331,7 @@ export function AreaChooser({ body, onClose }: { body: PlanetBody; onClose: () =
           <button
             disabled={!usable}
             onClick={() => {
-              setArea(body.id, area);
+              setArea(body.id, area && { ...area, objects });
               onClose();
             }}
             className={`flex-1 py-2 rounded-md text-xs font-medium ${usable ? "bg-accent text-on-accent hover:brightness-110 cursor-pointer" : "bg-surface text-text-faint cursor-not-allowed"}`}

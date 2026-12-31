@@ -92,6 +92,9 @@ impl Binding for Probe<'_> {
     fn view_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
         self.inner.view_field(leaf, shift, width).filter(|_| !self.leaves.contains(leaf))
     }
+    fn number_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
+        self.inner.number_field(leaf, shift, width).filter(|input| !self.leaves.contains(leaf) && !self.leaves.contains(input))
+    }
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
         if self.leaves.contains(leaf) {
             return None;

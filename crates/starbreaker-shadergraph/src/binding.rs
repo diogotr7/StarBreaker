@@ -38,7 +38,7 @@ mod object;
 mod values;
 
 pub use engine_slots::{NO_TEXTURE, SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
-pub use object::{CoverRule, ObjectRule, ObjectValue};
+pub use object::{CoverRule, ObjectRule, ObjectValue, WordBits};
 
 use values::{Source, pack, source};
 
@@ -1070,6 +1070,9 @@ impl Table {
             if let Some(leaf) = rule.leaves.iter().find(|leaf| table.has_rule(leaf) || !object_leaves.insert(*leaf)) {
                 return Err(format!("{leaf}: a leaf of the value {name} of the object has no other rule"));
             }
+            if let Some(field) = rule.field.as_ref().filter(|field| !table.instance_words.contains_key(&field.word)) {
+                return Err(format!("{}: the word of the value {name} of the object is not in instance_words", field.word));
+            }
         }
         if let Some(cover) = &table.cover {
             if let Some(leaf) = cover.words.keys().find(|leaf| table.has_rule(leaf) || object_leaves.contains(leaf)) {
@@ -1889,6 +1892,11 @@ impl Binding for TableBinding<'_> {
 
     fn flag_input(&self, leaf: &str) -> bool {
         matches!(self.material.mesh.get(leaf), Some(MeshSource::Object(_)))
+    }
+
+    fn number_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
+        let input = object::field_leaf(leaf, shift, width);
+        matches!(self.material.mesh.get(&input), Some(MeshSource::Object(_))).then_some(input)
     }
 
     fn view_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {

@@ -3,6 +3,8 @@
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips when it is absent.
 
+use std::sync::atomic::AtomicBool;
+
 use starbreaker_3d::planet::{
     Area, Ground, ObjectChoice, Planet, Sky, all_planets, area_scene_path, export_planet, export_planet_area, export_star, find_place, find_planet, find_star,
     plan_area, plan_objects,
@@ -333,7 +335,7 @@ fn an_area_has_the_chosen_objects_and_their_models() {
     let planet = find_planet(&p4k, "stanton4").unwrap();
     let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, "36.21,-146.98").unwrap(), 300.0, Some(5.0)).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let plan = |choice| plan_objects(&p4k, &planet, &area, choice).unwrap();
+    let plan = |choice| plan_objects(&p4k, &planet, &area, choice, &AtomicBool::new(false)).unwrap();
     let bare = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
 
     let all = plan(ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: Some(100.0) });

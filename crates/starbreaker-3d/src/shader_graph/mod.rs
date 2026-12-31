@@ -186,6 +186,7 @@ pub struct MaterialVariant {
 struct EngineTexture {
     path: String,
     encoding: Encoding,
+    channels: [Channel; 4],
     /// Width and height of the texture (of one slice for a volume).
     size: [u32; 2],
     /// Depth of a volume texture.
@@ -193,9 +194,6 @@ struct EngineTexture {
     /// The image is the six faces of a cube map, each `size` pixels.
     cube: bool,
 }
-
-/// `DXGI_FORMAT_R8G8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
-const DXGI_R8G8_UNORM: u32 = 49;
 
 /// The output files of an export, shared by the worker threads.
 type Files<'a, 'b> = Mutex<&'a mut OutputFiles<'b>>;
@@ -858,19 +856,7 @@ impl Shared {
                 .ok_or(NoFormat::NotInGameData)?;
             let bytes = p4k.read(entry).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
-            let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
-            let size = (header.header.width, header.header.height);
-            let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
-                | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
-                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
-                || header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM);
-            let channels = match format {
-                Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm) => 1,
-                Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm) => 2,
-                _ if header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM) => 2,
-                _ => 4,
-            };
-            Ok(DdsInfo { unorm, channels, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
+            Ok(DdsInfo::of(&header))
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
@@ -984,14 +970,14 @@ impl Shared {
             let entry = p4k.entry_case_insensitive(&p4k_path).ok_or_else(missing)?;
             let bytes = p4k.read(entry).map_err(|e| format!("{path}: {e}"))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{path}: {e}"))?;
-            let encoding = if header.is_srgb() { Encoding::Srgb } else { Encoding::Linear };
+            let (encoding, channels) = DdsInfo::of(&header).read();
             if { header.header.depth } > 1 {
                 let atlas = volume_atlas(&bytes).map_err(|e| format!("{path}: {e}"))?;
                 let out = engine_output_path(path, true);
                 let image = png(atlas.width * atlas.depth, atlas.height, atlas.rgba)?;
                 let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
                 let size = [atlas.width, atlas.height];
-                return Ok(EngineTexture { path: out, encoding, size, depth: Some(atlas.depth), cube: false });
+                return Ok(EngineTexture { path: out, encoding, channels, size, depth: Some(atlas.depth), cube: false });
             }
             let reader = P4kSiblingReader { p4k, base_path: p4k_path };
             let dds = DdsFile::from_split(&bytes, &reader).map_err(|e| format!("{path}: {e}"))?;
@@ -1000,11 +986,11 @@ impl Shared {
                 let image = encode_cube(face, &rgb).ok_or_else(|| format!("{path}: its faces have no image"))?;
                 let out = replace_extension(&engine_output_path(path, false), ".exr");
                 let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
-                return Ok(EngineTexture { path: out, encoding: Encoding::Linear, size: [face, face], depth: None, cube: true });
+                return Ok(EngineTexture { path: out, encoding: Encoding::Linear, channels, size: [face, face], depth: None, cube: true });
             }
             let image = png(width, height, dds.decode_rgba(0).map_err(|e| format!("{path}: {e}"))?)?;
             let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), engine_output_path(path, false), image);
-            Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None, cube: false })
+            Ok(EngineTexture { path: out, encoding, channels, size: [width, height], depth: None, cube: false })
         };
         let result = export();
         engine.insert(path.to_owned(), result.clone());
@@ -1214,7 +1200,7 @@ impl Shared {
                 name: image.clone(),
                 class: if own { InputClass::Texture } else { InputClass::EngineTexture },
                 encoding: t.encoding,
-                channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha],
+                channels: t.channels,
                 // An engine texture is one image for all materials: half a
                 // pixel. The images of a material's own texture differ in size
                 // between materials: no margin (as `textures::resolve`).
