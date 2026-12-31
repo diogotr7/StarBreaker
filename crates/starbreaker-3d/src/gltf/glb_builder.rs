@@ -2839,6 +2839,9 @@ fn build_material(
         .filter(|_| matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_))))
         .and(mtl_sub)
         .and_then(|m| m.layers.first());
+    // The texture is the shade of a relief decal: black, with the darkening in alpha.
+    let is_relief_shade = matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_)))
+        && mtl_sub.is_some_and(crate::shader_graph::relief_decal::is_relief_multiply);
     let palette_channel_name = |channel: u8| -> Option<&'static str> {
         match channel {
             1 => Some("primary"),
@@ -2895,6 +2898,7 @@ fn build_material(
                 .filter(|t| *t != [1.0, 1.0, 1.0]);
             let has_texture = matches!(submaterial_texture_idx.get(sub.material_id as usize), Some(Some(_)));
             let color = match layered_base {
+                _ if is_relief_shade => [0.0; 3],
                 _ if has_texture && crate::stencil_decal::ignores_diffuse(m) => [1.0; 3],
                 // The texture holds the layers' own colours.
                 Some(layer) => crate::layer_paint::palette_colour(layer, palette),
@@ -2978,6 +2982,7 @@ fn build_material(
     let (roughness, metallic) = mtl_sub
         .map(|m| (layer_roughness.unwrap_or_else(|| m.roughness()), layered_base.map_or_else(|| material_metallic_factor(m), crate::layer_paint::metallic)))
         .unwrap_or((0.5, 0.0));
+    let (roughness, metallic) = if is_relief_shade { (1.0, 0.0) } else { (roughness, metallic) };
     let is_glass = mtl_sub.map(|m| m.is_glass()).unwrap_or(false);
 
     // Per-pixel roughness creates visible specular noise in glTF PBR, especially on
@@ -3017,6 +3022,7 @@ fn build_material(
         occlusion_texture_idx.map(|tex_idx| build_occlusion_texture(tex_idx, occlusion_transform));
 
     let mut emissive = mtl_sub
+        .filter(|_| !is_relief_shade)
         .map(|m| m.emissive_factor())
         .unwrap_or([0.0, 0.0, 0.0]);
     if emissive_texture.is_some() && emissive == [0.0, 0.0, 0.0] {

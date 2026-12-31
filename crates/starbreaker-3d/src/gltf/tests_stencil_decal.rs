@@ -67,7 +67,7 @@ fn srgb(linear: f32) -> u8 {
     (starbreaker_gfx::uimesh_look::linear_to_srgb(linear) * 255.0).round() as u8
 }
 
-fn document(game: &SyntheticArchive, materials: MtlFile, palette: Option<TintPalette>) -> serde_json::Value {
+pub(super) fn document(game: &SyntheticArchive, materials: MtlFile, palette: Option<TintPalette>) -> serde_json::Value {
     let textures = load(game, &materials, palette.as_ref());
     let glb = write_glb(
         GlbInput {

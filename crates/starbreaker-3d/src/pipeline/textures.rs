@@ -13,6 +13,8 @@ use starbreaker_p4k::MappedP4k;
 
 use crate::layer_paint;
 use crate::mtl;
+use crate::relief_shade;
+use crate::shader_graph::relief_decal::is_relief_multiply;
 use crate::stencil_decal;
 use crate::types::{MaterialTextures, TextureTransformInfo};
 
@@ -917,6 +919,14 @@ pub(crate) fn load_material_textures(
             push_fallback_tag(&mut fallback_tags, "stencil_fallback");
         }
 
+        // A relief decal only darkens the surface below: no colour, light or
+        // occlusion of its own.
+        let relief = is_relief_multiply(material);
+        if relief {
+            diffuse = direct_diffuse.as_deref().and_then(relief_shade::base_color_png);
+            push_fallback_tag(&mut fallback_tags, "relief_shade");
+        }
+
         if diffuse.is_none() {
             if let Some((placeholder_diffuse, _)) = screen_placeholder.as_ref() {
                 diffuse = Some(placeholder_diffuse.clone());
@@ -999,13 +1009,17 @@ pub(crate) fn load_material_textures(
             None
         };
 
-        let emissive = build_emissive_texture(
-            material,
-            diffuse.as_ref(),
-            screen_placeholder
-                .as_ref()
-                .map(|(_, emissive)| emissive.clone()),
-        );
+        let emissive = if relief {
+            None
+        } else {
+            build_emissive_texture(
+                material,
+                diffuse.as_ref(),
+                screen_placeholder
+                    .as_ref()
+                    .map(|(_, emissive)| emissive.clone()),
+            )
+        };
         if emissive.is_some() {
             push_fallback_tag(
                 &mut fallback_tags,
@@ -1017,8 +1031,10 @@ pub(crate) fn load_material_textures(
             );
         }
 
-        let occlusion =
-            build_occlusion_texture(p4k, material, mip, png_cache).map(|(bytes, source)| {
+        let occlusion = (!relief)
+            .then(|| build_occlusion_texture(p4k, material, mip, png_cache))
+            .flatten()
+            .map(|(bytes, source)| {
                 push_fallback_tag(
                     &mut fallback_tags,
                     if source == "height" {

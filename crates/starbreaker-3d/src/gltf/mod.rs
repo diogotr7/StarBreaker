@@ -345,6 +345,8 @@ mod tests_no_rotation;
 #[cfg(test)]
 mod tests_rig;
 #[cfg(test)]
+mod tests_relief_decal;
+#[cfg(test)]
 mod tests_stencil_decal;
 
 #[cfg(test)]
