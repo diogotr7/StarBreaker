@@ -14,6 +14,8 @@ use crate::planet::{BodyGround, Ground, ObjectRules, Planet, find_planet, plan_a
 const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1.tsv");
 /// Colours that the game baked for its far patches in two GPU frames. They have no layer of bare rock.
 const COLORS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_colour.tsv");
+/// Points that spawned rocks in two GPU frames, with the colour that the game gave each rock.
+const ROCK_TINTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_rock_tint.tsv");
 const RULE: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_rule.tsv");
 
 fn body() -> Option<(MappedP4k, Planet)> {
@@ -81,6 +83,22 @@ fn the_ground_of_nyx1_has_the_colours_of_the_game() {
         println!("{name}: {} colours, off by {found:.2?} of 255 for 50 and 90 %", off.len());
         assert!(off.len() >= count && found[0] < limits[0] && found[1] < limits[1], "{name}: {} {found:?}", off.len());
     }
+}
+
+#[test]
+fn the_rocks_on_nyx1_have_the_tint_of_the_game() {
+    let Some((p4k, planet)) = body() else { return };
+    let ground = GroundV5::load(&p4k, &planet).unwrap();
+    let off: Vec<i32> = rows(ROCK_TINTS).iter()
+        .map(|row| {
+            let tint = ground.rock_tint([row[0], row[1], row[2]], row[3]);
+            (0..3).map(|channel| (i32::from(tint[channel]) - row[4 + channel] as i32).abs()).max().unwrap()
+        })
+        .collect();
+    println!("{} rocks, {} with the same 24 bits", off.len(), off.iter().filter(|off| **off == 0).count());
+    assert_eq!(off.len(), 400);
+    // The graphics card and this program unpack the blocks of the images with other rounding. The tint of another rock is off by up to 15.
+    assert!(off.iter().all(|off| *off <= 1), "off by {:?} of 255", off.iter().max());
 }
 
 #[test]

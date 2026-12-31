@@ -5,8 +5,11 @@
 //! by the game puts an image of the ground on it, which an area does not have.
 //!
 //! The game bakes the ground without its bare rock ([`GroundV5::baked_color`]) and lays the rock over it when it draws the picture.
+//!
+//! The rocks that stand on the ground have a colour from the same two maps ([`GroundV5::rock_tint`]).
 
 use glam::{DVec2, DVec3};
+use starbreaker_gfx::uimesh_look::linear_to_srgb;
 
 use super::GroundV5;
 use super::relief::{Page, Shape, from_above, random};
@@ -122,6 +125,16 @@ impl GroundV5 {
             Rock::Shown { image, uv } => self.rock_color_of(up, shape, (image, uv), step),
             Rock::None | Rock::Covered => self.baked_color(up, shape, soil, normal, step),
         }
+    }
+
+    /// The colour of a rock that stands on the ground (`SampleGeologyTint`): sRGB in 8 bits a channel, as the game keeps it for
+    /// each rock. `direction` is that of the point that spawned it, and `random` the random number of that point, 0 to 1.
+    pub fn rock_tint(&self, direction: [f64; 3], random: f64) -> [u8; 3] {
+        let shape = self.shape(DVec3::from(direction).normalize(), 0.0);
+        let [soil, rock] = self.plain_colors(self.color_place(&shape), 0.0);
+        let set = &self.settings.rock_sets[self.rock_set(&shape)];
+        let share = part(f64::from(set.gradient_middle) + (random - 0.5) * f64::from(set.gradient_range));
+        mix(soil, rock, share).to_array().map(|channel| (linear_to_srgb(channel as f32) * 255.0 + 0.5) as u8)
     }
 
     /// The plain colours of the soil and of the rock at a place of the global maps.
