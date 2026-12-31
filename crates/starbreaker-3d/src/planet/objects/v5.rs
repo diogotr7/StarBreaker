@@ -157,7 +157,7 @@ impl ObjectRulesV5 {
         let types = read_dds(p4k, &settings.maps.types)?.decode_rgba(0).map_err(|error| planet_error(&settings.maps.types, error))?;
         let radius = f64::from(planet.radius);
         // The side of a square of the finest level.
-        let unit = cell_size(radius) / f64::from(1 << *DEPTHS.end());
+        let unit = cell_size(radius) / f64::from(1_u32 << *DEPTHS.end());
         Ok(Self {
             radius,
             has_objects: general.sphere.has_objects,

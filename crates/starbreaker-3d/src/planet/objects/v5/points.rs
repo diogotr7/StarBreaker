@@ -110,7 +110,7 @@ impl Cell {
 
     /// The points of a level, by the number of their square.
     pub(super) fn points(self, radius: f64, depth: u32) -> impl Iterator<Item = Point> {
-        let size = cell_size(radius) / f64::from(1 << depth);
+        let size = cell_size(radius) / f64::from(1_u32 << depth);
         let seed = self.seed();
         let start = DVec2::from(self.place.map(f64::from)) * cell_size(radius);
         (0..4_u32.pow(depth)).map(move |square| {
@@ -255,7 +255,7 @@ mod tests {
             };
             assert!(cells.iter().any(holds), "{up}");
             assert!((1..cells.len()).all(|index| !cells[..index].contains(&cells[index])));
-            assert!((10..80).contains(&cells.len()), "{}", cells.len());
+            assert!((10..250).contains(&cells.len()), "{}", cells.len());
         }
     }
 

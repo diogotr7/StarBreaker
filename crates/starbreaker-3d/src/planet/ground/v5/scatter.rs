@@ -11,7 +11,7 @@ use super::GroundV5;
 use super::rock::Rock;
 
 /// The numbers of the soils go from 0 to this, without it: the map has 4, counted from 1.
-pub(in crate::planet) const SOIL_NUMBERS: usize = 5;
+const SOIL_NUMBERS: usize = 5;
 
 /// The ground at the point of an object.
 #[derive(Debug, Clone, PartialEq)]
