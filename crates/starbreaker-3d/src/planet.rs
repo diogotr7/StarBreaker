@@ -123,9 +123,21 @@ pub struct Planet {
     #[serde(skip)]
     pub object_presets: ObjectPresets,
     pub atmosphere: Atmosphere,
+    /// `OceanRadius`: the level of the sea in metres from `radius`, also for a body with the sea off. At most 0.25 over it
+    /// in the game data, and down to 3000 under it.
+    pub ocean_offset: f32,
     pub ocean: Option<Ocean>,
     pub cloud_layer: Option<CloudLayer>,
     pub volume_clouds: Option<VolumeClouds>,
+}
+
+impl Planet {
+    /// The distance in metres from the centre to the ground of the air, which the heights of the air and of the clouds start
+    /// from. The game puts it at the level of the sea, also with the sea off: a GPU frame of `stanton2b` has a `ViewScale` of
+    /// 6360 km / 294 634 m (WOR-4743).
+    pub fn air_radius(&self) -> f64 {
+        f64::from(self.radius) + f64::from(self.ocean_offset)
+    }
 }
 
 /// Generation of the game's planet technology.
@@ -218,9 +230,6 @@ pub struct Ocean {
     /// P4k path of the ocean `.mtl`.
     pub material: String,
     pub frozen: bool,
-    /// `OceanRadius`. It is 0 or under 1 in every ocean that is on, so it is
-    /// taken as metres from the terrain radius, not as a radius.
-    pub radius_offset: f32,
 }
 
 /// The flat cloud shell.
@@ -337,11 +346,14 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
     let optional_image = |field: &str, authored: &str| {
         (!authored.is_empty()).then(|| image_path(p4k, file, field, authored)).transpose()
     };
+    let ocean_offset = ocean.geometry.radius;
+    if !(ocean_offset.is_finite() && sphere.radius + ocean_offset > 0.0) {
+        return Err(planet_error(file, format!("OceanRadius is {ocean_offset}")));
+    }
     let ocean = ocean.general.enabled.then(|| {
         Ok::<_, Error>(Ocean {
             material: material_path(p4k, file, "MaterialOceanPlanet", &ocean.geometry.material)?,
             frozen: ocean.general.frozen,
-            radius_offset: ocean.geometry.radius,
         })
     }).transpose()?;
     let cloud_layer = clouds.general.enabled.then(|| {
@@ -418,6 +430,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source) -> R
             shading: atmosphere.shading,
             night_sky: atmosphere.night_sky,
         },
+        ocean_offset,
         ocean,
         cloud_layer,
         volume_clouds,

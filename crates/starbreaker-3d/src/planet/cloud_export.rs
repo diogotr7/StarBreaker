@@ -50,7 +50,7 @@ impl<'a> CloudImages<'a> {
     pub(super) fn export(p4k: &MappedP4k, planet: &'a Planet, air: &Air, files: &mut OutputFiles) -> Result<Option<Self>, Error> {
         let Some(clouds) = &planet.volume_clouds else { return Ok(None) };
         let failed = |reason: String| planet_error(&planet.container, reason);
-        let rule = rule(p4k, clouds, planet.radius.into())?;
+        let rule = rule(p4k, clouds, planet.air_radius())?;
         let tint = clouds.tint_gradient.as_deref().map(|path| read_map(p4k, path, false)).transpose()?;
         let map = CloudMap::of(&rule, tint.as_ref()).map_err(failed)?;
         if map.seen_radius >= air.top {
@@ -59,6 +59,8 @@ impl<'a> CloudImages<'a> {
         let [scatter, extinction] = clouds.scattering.coefficients().map_err(failed)?;
         let air_images = AirImages::over_clouds(air, map.seen_radius).ok_or_else(|| failed("the air over the clouds could not be written as EXR".into()))?;
 
+        // From radii of the ground of the air to radii of the body.
+        let scale = planet.air_radius() / f64::from(planet.radius);
         let container = normalize_source_path(p4k, &planet.container);
         let mut write = |name: &str, image: Vec<u8>| insert_binary_file(files, replace_extension(&container, &format!(".{name}.exr")), image);
         let [width, height] = map.size.map(|size| size as u32);
@@ -72,10 +74,10 @@ impl<'a> CloudImages<'a> {
             tint: map.tints.as_deref().map(&image).transpose()?.map(|image| write("cloud_tint", image)),
             air: [("cloud_air_rayleigh", air_images.rayleigh), ("cloud_air_mie", air_images.mie), ("cloud_air_light", air_images.light)]
                 .map(|(name, image)| write(name, image)),
-            radius: map.radius,
-            seen_radius: map.seen_radius,
-            top: rule.layer[1] / GAME_RADIUS,
-            thickness: (rule.layer[1] - rule.layer[0]) / GAME_RADIUS,
+            radius: map.radius * scale,
+            seen_radius: map.seen_radius * scale,
+            top: rule.layer[1] / GAME_RADIUS * scale,
+            thickness: (rule.layer[1] - rule.layer[0]) / GAME_RADIUS * scale,
             scatter: scatter.to_array(),
             extinction: extinction.to_array(),
             forward_through: map.forward_through,
@@ -148,7 +150,7 @@ impl<'a> CloudImages<'a> {
     }
 }
 
-/// The rule with its images, for a map with the texels of the property map. `radius` is that of the body in metres.
+/// The rule with its images, for a map with the texels of the property map. `radius` is that of the ground of the air in metres.
 fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64) -> Result<CloudRule<'a>, Error> {
     let changed = |path: &Option<String>| path.as_deref().map(|path| read_map(p4k, path, true)).transpose();
     let property = read_map(p4k, &clouds.property_map, true)?;

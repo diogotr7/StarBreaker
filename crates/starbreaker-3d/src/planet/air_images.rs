@@ -20,9 +20,10 @@ pub(super) struct AirImages {
 }
 
 impl AirImages {
-    /// `None`: a file could not be written.
-    pub(super) fn of(air: &Air) -> Option<Self> {
-        Self::down_to(air, 1.0, |sun_height| [air.sun_light(sun_height), air.sky_light(sun_height)])
+    /// `ground`: the distance from the centre to the ground that you see, which has the light. `None`: a file could not be
+    /// written.
+    pub(super) fn of(air: &Air, ground: f64) -> Option<Self> {
+        Self::down_to(air, ground, |sun_height| [air.sun_through(ground, sun_height), air.sky_light(ground, sun_height)])
     }
 
     /// For clouds at the distance `radius` from the centre. The light image has [`Air::cloud_light`] in its two lower bands.

@@ -33,15 +33,15 @@ fn seen(air: &Air, nearest: f64, hits_ground: bool, sun_height: f64, to_sun: f64
 #[test]
 fn the_light_is_that_of_the_shaders() {
     let air = Air::new(&atmosphere(), RADIUS).unwrap();
-    assert_light(air.sun_light(1.0), [0.77994, 0.693, 0.50184], "sun 1");
-    assert_light(air.sun_light(0.2), [0.322, 0.18751, 0.04323], "sun 0.2");
-    assert_eq!(air.sun_light(-0.1), DVec3::ZERO);
+    assert_light(air.sun_through(1.0, 1.0), [0.77994, 0.693, 0.50184], "sun 1");
+    assert_light(air.sun_through(1.0, 0.2), [0.322, 0.18751, 0.04323], "sun 0.2");
+    assert_eq!(air.sun_through(1.0, -0.1), DVec3::ZERO);
 
-    assert_light(air.sky_light(1.0), [0.13996, 0.22185, 0.31448], "sky 1");
-    assert_light(air.sky_light(0.2), [0.060144, 0.086957, 0.089296], "sky 0.2");
-    assert_light(air.sky_light(-0.1), [0.0031096, 0.0043929, 0.0039017], "sky -0.1");
+    assert_light(air.sky_light(1.0, 1.0), [0.13996, 0.22185, 0.31448], "sky 1");
+    assert_light(air.sky_light(1.0, 0.2), [0.060144, 0.086957, 0.089296], "sky 0.2");
+    assert_light(air.sky_light(1.0, -0.1), [0.0031096, 0.0043929, 0.0039017], "sky -0.1");
     // Only the night light, with a part of its own factor.
-    assert_light(air.sky_light(-0.6), [0.0002072, 0.00060373, 0.0015664], "sky -0.6");
+    assert_light(air.sky_light(1.0, -0.6), [0.0002072, 0.00060373, 0.0015664], "sky -0.6");
 
     let eyes = [
         (0.3, true, 0.8, -0.9, [0.018014, 0.033153, 0.054521], [0.77071, 0.68094, 0.48556]),
@@ -72,7 +72,7 @@ fn the_air_does_not_change_with_the_unit_of_length() {
     };
     let [small, large] = [1.0, 8.0].map(of);
     assert!((small.top - large.top).abs() < 1e-12);
-    let [first, second] = [&small, &large].map(|air| [seen(air, 0.95, true, 0.3, 0.2), seen(air, 1.003, false, 0.1, 0.95), air.sky_light(0.5)]);
+    let [first, second] = [&small, &large].map(|air| [seen(air, 0.95, true, 0.3, 0.2), seen(air, 1.003, false, 0.1, 0.95), air.sky_light(1.0, 0.5)]);
     assert!(first.iter().zip(second).all(|(a, b)| a.abs_diff_eq(b, 1e-12)), "{first:?} {second:?}");
 }
 
@@ -83,8 +83,8 @@ fn a_layer_with_no_thickness_absorbs_nothing() {
     let empty = Air::new(&atmosphere, RADIUS).unwrap();
     atmosphere.absorption = Absorption { layer_height: 6.0, layer_thickness: 8.0, beta: [0.0; 3] };
     let clear = Air::new(&atmosphere, RADIUS).unwrap();
-    assert_eq!(empty.sun_light(0.7), clear.sun_light(0.7));
-    assert!(empty.sun_light(0.7).x > Air::new(&self::atmosphere(), RADIUS).unwrap().sun_light(0.7).x);
+    assert_eq!(empty.sun_through(1.0, 0.7), clear.sun_through(1.0, 0.7));
+    assert!(empty.sun_through(1.0, 0.7).x > Air::new(&self::atmosphere(), RADIUS).unwrap().sun_through(1.0, 0.7).x);
 }
 
 #[test]
@@ -92,6 +92,35 @@ fn a_height_of_zero_is_an_error() {
     let mut atmosphere = atmosphere();
     atmosphere.mie.height_scale = 0.0;
     assert_eq!(Air::new(&atmosphere, RADIUS).err().unwrap(), "Mie.HeightScale of the air is 0");
+}
+
+/// The air of `stanton2b` (`atmoParams` of its `.ale`). Its ground is at 294 634 m (`ViewScale` of a GPU frame, WOR-4743), and the
+/// ground that you see at 295 000 m. The numbers are those of the numpy copy for this ground.
+#[test]
+fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
+    let atmosphere = Atmosphere {
+        height: 5.0,
+        ground: GroundBounce { reflectance: 0.1, tint: [1.0; 3] },
+        rayleigh: Rayleigh { height_scale: 0.5, beta: [0.0006, 0.0007, 0.001] },
+        mie: Mie { height_scale: 0.5, beta: [0.014, 0.019, 0.025], g: 0.2, ramp_start: 8.0, ramp_distance: 30.0 },
+        absorption: Absorption { layer_height: 0.0, layer_thickness: 0.0, beta: [0.0; 3] },
+        shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
+        night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
+    };
+    let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
+    assert_light(air.sun_through(ground, 1.0), [0.91957, 0.89296, 0.86125], "sun 1");
+    assert_light(air.sun_through(ground, 0.3), [0.75959, 0.68988, 0.61275], "sun 0.3");
+    assert_light(air.sky_light(ground, 0.7), [0.048051, 0.063464, 0.081437], "sky 0.7");
+    assert_light(air.sky_light(ground, 0.2), [0.034631, 0.043702, 0.053039], "sky 0.2");
+    for (nearest, hits_ground, sun_height, to_sun, light, through) in [
+        (0.3, true, 0.8, -0.7, [0.0059419, 0.0081175, 0.010883], [0.91587, 0.88813, 0.8551]),
+        (0.99, true, 0.3, 0.2, [0.027258, 0.03424, 0.041356], [0.59062, 0.49119, 0.39141]),
+        (1.004, false, 0.2, 0.5, [0.057355, 0.067441, 0.075686], [0.36521, 0.25669, 0.16625]),
+    ] {
+        let Eye { rayleigh, mie } = air.eye(ground, nearest, hits_ground, sun_height, to_sun);
+        assert_light(rayleigh * rayleigh_phase(to_sun) + mie * mie_phase(air.mie_g, to_sun), light, &format!("light at {nearest}"));
+        assert_light(air.eye_through(ground, nearest, hits_ground), through, &format!("through at {nearest}"));
+    }
 }
 
 /// The air down to the clouds and the air below them make the whole.
@@ -113,7 +142,7 @@ fn a_floor_cuts_the_air_in_two() {
 fn a_cloud_has_the_sun_of_its_height() {
     let air = Air::new(&atmosphere(), RADIUS).unwrap();
     let [sun, even] = air.cloud_light(1.0, 0.5);
-    assert_light(sun, air.sun_light(0.5).to_array(), "at the ground");
+    assert_light(sun, air.sun_through(1.0, 0.5).to_array(), "at the ground");
     assert!(even.cmpgt(DVec3::ZERO).all());
     assert!(air.cloud_light(1.01, 0.5)[0].cmpgt(sun).all());
     // Over the ground the sun sets later.

@@ -216,7 +216,7 @@ impl ObjectRules {
         Ok(Self {
             radius: planet.radius.into(),
             has_objects: general.sphere.has_objects,
-            sea: planet.ocean.as_ref().map(|ocean| Sea { height: ocean.radius_offset, frozen: ocean.frozen }),
+            sea: planet.ocean.as_ref().map(|ocean| Sea { height: planet.ocean_offset, frozen: ocean.frozen }),
             sea_level: ocean.geometry.level,
             coast: Coast { lowest: general.coast_lowest, highest: general.coast_highest, blend: general.coast_blend },
             entries: entries(&planet.object_presets.table, &ground_kinds, guids.len(), kinds.len()).map_err(lacks)?,

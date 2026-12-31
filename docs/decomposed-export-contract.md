@@ -3579,6 +3579,7 @@ rest. All lengths are in metres.
 | `surface.sea.water` | A sea of water only. `shore_albedo` is the colour of the water where its depth is 0, `albedo` that of deep water, both linear. `full_depth` is the depth from which on it has the colour `albedo`. |
 | `surface.sea.snow_share` | A frozen sea only. `source`, the mask that the rule starts from, and `image`, the exported one. |
 | `surface.sea.ice`, `surface.sea.snow` | A frozen sea only. `albedo`, `specular` (reflectance) and `smoothness` of the two, linear. `ice.albedo_under_snow` is the albedo that the ice goes to where some snow lies on it. |
+| `air.ground_radius` | The radius that the heights of the air and of the clouds start from: `radius` + `OceanRadius` of the game data, also for a body with no sea. The ground that you see can be over it. |
 | `air.top_radius` | Radius of the top of the air. |
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
@@ -3586,7 +3587,7 @@ rest. All lengths are in metres.
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them with no drift, and `drift` is 0. |
 | `clouds.layer`, `clouds.tint` | The two images. `tint` is `null` for a body with no tint gradient. |
-| `clouds.bottom_height`, `clouds.top_height` | The heights of the layer over the ground, from the game data. |
+| `clouds.bottom_height`, `clouds.top_height` | The heights of the layer over `air.ground_radius`, from the game data. |
 | `clouds.radius`, `clouds.light_radius` | The distance from the centre at which the flat layer is, and the one that most of its light comes from. |
 | `clouds.cover` | The part of the body that the clouds hide, seen from straight above. |
 | `clouds.scatter`, `clouds.extinction` | For each kilometre of the game, red, green and blue. |
@@ -3707,8 +3708,9 @@ EEVEE.
   sky as emission.
 
 **The rule** is that of the game's `PlanetAtmospherics` shaders. `atmoParams` of the container has the heights and
-coefficients. The game makes each body a planet of 6360 km: the heights are scaled with the radius of the body, the
-coefficients per kilometre are not. So the air of a body stays the same when all its lengths change by one factor.
+coefficients. The game makes each body a planet of 6360 km: the heights start at `air.ground_radius` and are scaled
+with it, the coefficients per kilometre are not. So the air of a body stays the same when all its lengths change by one
+factor. The ground that you see stays at `radius`, and has the sun and the sky of its height in the air.
 Light that is scattered one time is summed along each line of sight. All further scatters are one number for each
 height and height of the sun, equal from all sides. `crates/starbreaker-3d/src/planet/air.rs` has all steps.
 

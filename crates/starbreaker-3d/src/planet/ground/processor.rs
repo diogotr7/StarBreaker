@@ -225,7 +225,7 @@ fn around(image: &Map<1>, at: [f32; 2]) -> [(f32, f32); 4] {
 
 /// The highest height of the ground that is under ice, over the radius of the body: the sea level.
 pub(super) fn ice(planet: &Planet) -> Option<f32> {
-    planet.ocean.as_ref().filter(|ocean| ocean.frozen).map(|ocean| ocean.radius_offset)
+    planet.ocean.as_ref().filter(|ocean| ocean.frozen).map(|_| planet.ocean_offset)
 }
 
 impl Footing {

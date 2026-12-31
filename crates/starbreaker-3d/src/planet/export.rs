@@ -71,13 +71,15 @@ fn export(p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>) 
     let level = sea.as_ref().map(|sea| sea.sea.level);
     let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
-    let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
-    let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
+    let air = Air::new(&planet.atmosphere, planet.air_radius()).map_err(|reason| planet_error(&planet.container, reason))?;
+    // The ground that you see, in radii of the ground of the air.
+    let ground = radius / planet.air_radius();
+    let air_images = AirImages::of(&air, ground).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
     let clouds = CloudImages::export(p4k, planet, &air, &mut files)?;
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
-    let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top, mie_g: air.mie_g };
+    let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
     // The scene of an area has the sun and the body in its own axes.
@@ -356,6 +358,7 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, image
         "axes": { "north": [0.0, 0.0, 1.0], "map_center": [-1.0, 0.0, 0.0], "map_right": [0.0, -1.0, 0.0] },
         "surface": surface,
         "air": {
+            "ground_radius": planet.air_radius(),
             "top_radius": air.top * f64::from(planet.radius),
             "mie_g": air.mie_g,
             "rayleigh": air.rayleigh,

@@ -25,7 +25,7 @@ use starbreaker_p4k::MappedP4k;
 use super::images::{colors, read_dds};
 use super::material::{authored_color, image_path};
 use super::sea_snow::SnowRule;
-use super::{Ocean, Planet, planet_error};
+use super::{Planet, planet_error};
 use crate::Error;
 use crate::mtl::SubMaterial;
 use crate::pipeline::{P4kSiblingReader, load_mtl_with_reason};
@@ -71,7 +71,7 @@ impl Sea {
             (false, WATER_SHADER) => SeaLook::Water(WaterSea::of(material).map_err(|reason| planet_error(path, reason))?),
             (frozen, shader) => return Err(planet_error(path, format!("a sea of {} with the shader {shader}", if frozen { "ice" } else { "water" }))),
         };
-        Ok(Some(Self { level: sea_level(planet, ocean), look }))
+        Ok(Some(Self { level: sea_level(planet), look }))
     }
 }
 
@@ -163,8 +163,8 @@ impl FrozenSea {
 }
 
 /// The value of the height map at the sea.
-fn sea_level(planet: &Planet, ocean: &Ocean) -> f64 {
-    f64::from(planet.height_negative_offset) + f64::from(ocean.radius_offset) / f64::from(planet.height_scale)
+fn sea_level(planet: &Planet) -> f64 {
+    f64::from(planet.height_negative_offset) + f64::from(planet.ocean_offset) / f64::from(planet.height_scale)
 }
 
 /// The numbers of the parameter `name` of the `.mtl`.

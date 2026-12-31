@@ -39,6 +39,14 @@ fn every_body_reads() {
     assert_eq!(ids(&planets, |planet| planet.tech == PlanetTech::V5), ["nyx1"]);
     assert_eq!(ids(&planets, |planet| planet.gas_giant), ["pyro5", "stanton2"]);
     assert_eq!(ids(&planets, |planet| planet.ocean.is_some()).len(), 13);
+    // The ground that you see is over the ground of the air, or as good as at it.
+    assert_eq!(ids(&planets, |planet| planet.ocean_offset > 0.0), ["pyro5d"]);
+    assert!(planets.iter().all(|planet| planet.ocean_offset <= 0.25));
+    // `ViewScale` of GPU frames of the game: 6360 km divided by the radius of the ground of the air (WOR-4743).
+    for (id, view_scale) in [("stanton2b", 21_586.103_5), ("stanton4", 6360.0)] {
+        let planet = planets.iter().find(|planet| planet.id == id).unwrap();
+        assert!((6360e6 / planet.air_radius() - view_scale).abs() < 1e-3, "{id}");
+    }
     assert_eq!(
         ids(&planets, |planet| planet.ocean.as_ref().is_some_and(|ocean| ocean.frozen)),
         ["pyro6", "stanton2c", "stanton4", "stanton4c"],
