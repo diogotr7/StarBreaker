@@ -3937,8 +3937,8 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
   a child starts with the number of its model.
 - The viewport shows the box of each model, the render shows the model. To see the models in the viewport, mute the node
   `Is Viewport`.
-- Such a scene has 32 see-through surfaces on one ray in Cycles (`transparent_max_bounces`): with the 8 of a new scene thick
-  grass is black. A scene with no placed object keeps 1024.
+- Such a scene has the see-through limit of every package, 1024 (`transparent_max_bounces` of Cycles). With a low limit, such
+  as the 32 of older packages, thick grass has black patches when the camera is low (WOR-4971).
 
 #### Simpler models far away
 
