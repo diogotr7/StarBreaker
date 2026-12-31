@@ -12,12 +12,12 @@ use zerocopy::IntoBytes;
 use super::tests::{Archive, SURFACE, ale, archive, body_json, zip};
 use super::*;
 
-fn guid(number: u8) -> CigGuid {
+pub(super) fn guid(number: u8) -> CigGuid {
     CigGuid::from_bytes([number; 16])
 }
 
 /// `StarMapObject` records: GUID number, record name, name key, `navIcon`.
-fn star_map(records: &[(u8, &str, &str, &str)]) -> Vec<u8> {
+pub(super) fn star_map(records: &[(u8, &str, &str, &str)]) -> Vec<u8> {
     let mut dcb = DcbBuilder::new();
     let file_name_offset = dcb.add_string1("star_map.xml");
     let name_offset = dcb.add_string2("StarMapObject");

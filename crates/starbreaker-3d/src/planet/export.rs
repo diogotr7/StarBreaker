@@ -12,11 +12,12 @@ use starbreaker_p4k::MappedP4k;
 
 use super::air::Air;
 use super::air_images::AirImages;
+use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
 use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
-use super::{ColorMip, Planet, planet_error};
+use super::{ColorMip, Planet, far_colors, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::DecomposedExport;
@@ -41,7 +42,7 @@ pub(super) fn package_file(id: &str, file: &str) -> String {
 /// It fails for a body whose system folder has no sky, no star or no placement of the body: the
 /// package has no made-up light.
 pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<DecomposedExport, Error> {
-    let sources = GroundSources::of(planet)?;
+    let sources = GroundSources::of(p4k, planet)?;
     let sky = Sky::of(p4k, db, planet)?;
     let mut files = OutputFiles::new();
     let images = sources.export(p4k, planet, &mut files)?;
@@ -49,6 +50,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
     let radius = f64::from(planet.radius);
     let air = Air::new(&planet.atmosphere, radius).map_err(|reason| planet_error(&planet.container, reason))?;
     let air_images = AirImages::of(&air).ok_or_else(|| planet_error(&planet.container, "the air could not be written as EXR"))?;
+    let clouds = CloudImages::export(p4k, planet, &air, &mut files)?;
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
@@ -69,6 +71,7 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
             sea: sea.as_ref().map(|sea| sea.nodes(planet)),
             reflectance: planet.surface.specular,
             air,
+            clouds: clouds.as_ref().map(|clouds| clouds.scene(&air)),
             sun: SunLamp {
                 place: place(sky.sun.direction * radius * LAMP_PLACE),
                 color: sky.sun.color,
@@ -86,7 +89,10 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
         sky_strength,
     };
     let blend = scene.write()?;
-    let record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
+    let mut record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
+    if let Some(clouds) = &clouds {
+        record["clouds"] = clouds.record(p4k, planet);
+    }
     insert_package(&mut files, &planet.id, "planet", blend, world, record);
     Ok(files.into_export())
 }
@@ -110,37 +116,38 @@ pub(super) fn insert_package(files: &mut OutputFiles, id: &str, kind: &str, blen
 /// What the far pass of the game reads for the colour of a body.
 #[derive(Debug, PartialEq)]
 pub(super) enum GroundSources<'a> {
-    /// The P4k path of the climate map, and two levels of the colour table.
-    Rock { climate: &'a str, levels: [&'a ColorMip; 2] },
+    /// The P4k path of the climate map, and two levels of the far colour table.
+    Rock { climate: &'a str, levels: [ColorMip; 2] },
     /// The P4k paths of the cloud map and of the tint gradient.
     Gas { clouds: &'a str, tint: &'a str },
 }
 
 impl<'a> GroundSources<'a> {
-    pub(super) fn of(planet: &'a Planet) -> Result<Self, Error> {
+    pub(super) fn of(p4k: &MappedP4k, planet: &'a Planet) -> Result<Self, Error> {
         let lacks = |reason| planet_error(&planet.container, reason);
         if planet.gas_giant {
             let clouds = planet.volume_clouds.as_ref().ok_or_else(|| lacks("a gas giant with no volCloudParams"))?;
             let tint = clouds.tint_gradient.as_deref().ok_or_else(|| lacks("a gas giant with no TintGradientMap"))?;
             return Ok(Self::Gas { clouds: &clouds.property_map, tint });
         }
-        match planet.near_colors.mips.as_slice() {
-            [first, second, ..] => Ok(Self::Rock { climate: &planet.surface.climate_map, levels: [first, second] }),
-            _ => Err(lacks("nearColorGlossLUT has no mip1")),
-        }
+        let mut mips = far_colors(p4k, planet)?.mips.into_iter();
+        let (Some(first), Some(second)) = (mips.next(), mips.next()) else {
+            return Err(lacks("nearColorGlossLUT has no mip1"));
+        };
+        Ok(Self::Rock { climate: &planet.surface.climate_map, levels: [first, second] })
     }
 
     /// Writes the images below `Data/`.
     fn export(&self, p4k: &MappedP4k, planet: &Planet, files: &mut OutputFiles) -> Result<GroundImages, Error> {
         let source = |path: &str| normalize_source_path(p4k, path);
         let image = |path: &str| replace_extension(&source(path), ".exr");
-        match *self {
+        match self {
             Self::Rock { climate, levels } => {
                 let map = insert_binary_file(files, image(climate), values_exr(p4k, climate)?);
                 let mut write_level = |mip: usize| {
                     let name = replace_extension(&source(&planet.container), &format!(".near_colors_mip{mip}.exr"));
-                    let texels = table_exr(levels[mip])
-                        .ok_or_else(|| planet_error(&planet.container, format!("mip {mip} of nearColorGlossLUT could not be written as EXR")))?;
+                    let texels = table_exr(&levels[mip])
+                        .ok_or_else(|| planet_error(&planet.container, format!("mip {mip} of the far colour table could not be written as EXR")))?;
                     Ok::<_, Error>(insert_binary_file(files, name, texels))
                 };
                 let tables = [write_level(0)?, write_level(1)?];

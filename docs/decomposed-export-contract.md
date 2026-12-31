@@ -3519,12 +3519,12 @@ It prints one JSON object on stdout and exits with 0 or 1:
 ## Planet packages
 
 `starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one body, a
-planet, a moon or a gas giant: the sphere, its surface as seen from space, its air, the light of its star and the sky
-of its system (WOR-4650, WOR-4664, WOR-4665, WOR-4666).
+planet, a moon or a gas giant: the sphere, its surface as seen from space, its air, its clouds, the light of its star and the sky
+of its system (WOR-4650, WOR-4664, WOR-4665, WOR-4666, WOR-4738).
 `<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
 and renders in Blender with no add-on. The add-on does not load these packages.
 
-It is not a model of the ground: there is no relief, and no clouds or city light yet. A sea of ice or water is there.
+It is not a model of the ground: there is no relief, and no city light yet. A sea of ice or water is there, and the clouds as one flat layer.
 
 ### Files
 
@@ -3534,13 +3534,16 @@ It is not a model of the ground: there is no relief, and no clouds or city light
 | `Packages/<body>/scene.json` | The numbers behind the scene, in metres. |
 | `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
 | `Data/<climate map>.exr` | Rock bodies. The climate map, 32-bit float, linear. Red and green are its two values. |
-| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the near colour table, 32-bit float, already linear. |
+| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the far colour table, 32-bit float, already linear. The name is from before WOR-4742, when they had the near table. |
 | `Data/<height map>.exr` | Bodies with a sea. The global height map, 32-bit float, linear, 0 to 1 in red. |
 | `Data/<container>.sea_snow.png` | Bodies with a frozen sea. How much of the ice is under snow, 8-bit grey, linear, 4096 × 2048, see [Sea](#sea). |
 | `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
 | `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
+| `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map, see [Clouds](#clouds). |
+| `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
+| `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
 | `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
 
 The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
@@ -3567,7 +3570,7 @@ rest. All lengths are in metres.
 | `surface.material`, `surface.shader` | The terrain material and its shader. |
 | `surface.specular`, `surface.smoothness` | Reflectance of that material (linear), and the smoothness of the far view, always 0. |
 | `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
-| `surface.near_colors` | Rock bodies only. The two table images, mip 0 first. |
+| `surface.near_colors` | Rock bodies only. The two images of the **far** colour table, mip 0 first. |
 | `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
 | `surface.sea` | Bodies with a sea only, see [Sea](#sea). |
 | `surface.sea.material`, `surface.sea.level` | The ocean material. The sea is where the height map is under `level`. |
@@ -3578,6 +3581,16 @@ rest. All lengths are in metres.
 | `air.top_radius` | Radius of the top of the air. |
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
+| `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
+| `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
+| `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them with no drift, and `drift` is 0. |
+| `clouds.layer`, `clouds.tint` | The two images. `tint` is `null` for a body with no tint gradient. |
+| `clouds.bottom_height`, `clouds.top_height` | The heights of the layer over the ground, from the game data. |
+| `clouds.radius`, `clouds.light_radius` | The distance from the centre at which the flat layer is, and the one that most of its light comes from. |
+| `clouds.cover` | The part of the body that the clouds hide, seen from straight above. |
+| `clouds.scatter`, `clouds.extinction` | For each kilometre of the game, red, green and blue. |
+| `clouds.octaves` | `game_data`, the number in the data, and `drawn`, the number that the package uses. |
+| `clouds.air` | The three images of the air over the clouds. |
 | `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
 | `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
@@ -3605,10 +3618,17 @@ rest. All lengths are in metres.
 The rule is that of the game's far view (shader `PlanetTerrain`), the same for tech 4 and 5:
 
 1. Read the climate map at (`u`, `v`), with linear filtering. The map repeats at its edges.
-2. Its red value is the column and its green value the row of the near colour table.
+2. Its red value is the column and its green value the row of the far colour table, see below.
 3. Read mip 0 and mip 1 of the table there, each with linear filtering, clamped at the edges. The mean of
    the two, in linear colour, is the albedo.
 4. The reflectance is `surface.specular`, the smoothness 0.
+
+The far colour table is not in the planet data: the game makes it, and so does the exporter (WOR-4742). It starts as
+the near table (`nearColorGlossLUT`). `objectPresetLUT` gives each entry an object preset, an `.opr` file. Where the
+`color` of that file has an alpha over 0, the entry is that colour: from far away the plants and rocks hide the ground.
+Each next mip is the mean of 4 texels, taken of the sRGB bytes. The game drops the fraction each time it makes a byte.
+All mips of microTech and Daymar are equal to the tables in GPU frames. Six bodies have such presets: `ellis3`, `pyro5c`,
+`pyro6`, `stanton1`, `stanton3b` and `stanton4`. The others keep the near table.
 
 A gas giant (`stanton2`, `pyro5`) has another rule in the same shader. In place of the steps 1 to 3:
 
@@ -3704,6 +3724,58 @@ sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact p
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
   too bright or too dark: it reads a smaller copy of the images there.
 
+### Clouds
+
+Eleven bodies with a package have clouds: `nyx1`, `pyro1` to `pyro5`, `stanton1`, `stanton1b`, `stanton2`, `stanton3` and `stanton4`. The game draws them as a volume
+(`PlanetVolumetricClouds` shaders, `volCloudParams` of the container). The package has them as one flat layer. No pattern is made up: all of it
+comes from the maps and the noise of the game.
+
+**Use**
+
+- The object `<body> Clouds` is a sphere around the air and a child of the body. **Its rotation around Z moves the clouds** over the ground. Their light and their shadow follow.
+- It is in the collection `<body> Clouds`. **The check box of that collection** takes the clouds out of the view and the render.
+- The air of a body with clouds is in the collection `<body> Air`, **which must stay above `<body> Clouds` in the outliner**. EEVEE draws objects with the same centre in that order,
+  and with the air last the clouds of a gas giant are gone.
+- Three empties, `<body> Clouds Sun X`, `Sun Y` and `Sun Z`, are its children and turn with the lamp. The material finds the way to the sun with them, as for the water.
+
+**Which state it shows.** In the game the clouds of `nyx1`, `pyro1`, `pyro3`, `pyro4`, `stanton1`, `stanton1b`, `stanton3` and `stanton4` change while it runs: the wind moves the
+property map, and a stencil map and a type map that stay at their place change it. The package shows the start: the maps of the game files with no drift.
+No sun and no weather come into it: the wind map is empty on each body. `ellis3`, `pyro2`, `pyro5` and `stanton2` have clouds that do not change.
+
+**The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
+
+1. The property map at (`u` + its own shift, `v`) gives a type, a place on the tint gradient and a cover. The type offset map is added to the type, and the stencil map is a factor on the cover.
+2. The type map has a column for each type and a row for each depth: density, shape, kind of noise and occlusion.
+3. The shape noise and the erosion noise cut into the density. They are read at the level that belongs to the size of a texel, where they are almost even.
+4. `clouds.exr` has in red the sum of the density × the length of the step (*D*), in green that of the absorption at thin places (`EdgeAlbedoControl`, *G*), and in blue the mean occlusion (*AO*).
+   Lengths are kilometres of the game, which makes each body a planet of 6360 km.
+
+**The light.** A `way` is the length of a line through the layer in thicknesses *h* (in radii of the layer): (2 + *h*) / (√(*m*² + 2*h* + *h*²) + *m*), where *m* is the cosine between the line and up.
+
+1. The depth to the viewer is *V* = (extinction × *D* + *G*) × way to the viewer, that to the sun *S* = mean extinction × *D* × way to the sun: one number for the three colours, as `BetaExShadow` of the game. The clouds let exp(−*V*) through.
+2. With mean(*x*) = (1 − exp(−*x*)) / *x*, each octave *i* gives cⁱ × (*b* × mean(*V* + aⁱ*S*) + (*f* − *b*) × mean(*V* + (aⁱ + 1) *S*)). *f* and *b* are the phases of Henyey and
+   Greenstein for `FwdEccentricity` and `BwdEccentricity` times eⁱ. a, c and e are `OctaveAttenuation`, `OctaveContribution` and `OctaveEccentricityAttenuation`.
+3. The light is scatter × *D* × way × (sum of the octaves × sun + *AO* × mean(*V*) × even light) × tint. The sun and the even light, which the air scatters many times, are those at `clouds.light_radius`,
+   and have the tint of the air (`InscatterTint`) as in the game.
+
+The shell is around the air, so its light has the air in front of the clouds in it. The images `cloud_air_*` are made and read as those of the [air](#air), with the
+ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are the sun and the even light there. The clouds give shadow: a ray to the sun is dimmed by exp(−*V*) in each colour.
+
+**Limits**
+
+- The camera must be outside the shell. From the inside it shows nothing.
+- **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. Where the game lets 2 to 10 % through, the package is 2 % darker in red
+  and 9 % brighter in blue. In the thickest clouds it is 8 to 17 % too bright.
+- **Crusader** next to a screenshot: the bands are at the same places, but the thick clouds are pale grey and those of the game blue-green, and the game has more small detail. The picture of the game has a grade
+  that is not known, so it does not say how much of that is the clouds. The numbers that the game uses are to be read from a frame (WOR-4761).
+- `BetaExShadow` is made by the game from the data, and how is not known. The package takes the mean of the three colours. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
+- The number of octaves is at most 3 (`clouds.octaves`). That number was found on a frame of microTech, whose data has 4.
+- `stanton2`, `pyro2`, `pyro5` and `ellis3` have no `Albedo` in their data. The package takes 0.9, the value in each file that has it, for each colour.
+- The even light is that of a body with no clouds. The table of the game has the clouds in it, so thick clouds are too dark here where they light each other.
+- The stencil and the type offset turn with the shell. In the game they stay at their place while the wind moves the property map.
+- Not in the package: relief and shadow of one cloud on another, `UseSunlightOctaveAttenuation` (`stanton3`), and the factors that the game has only for the shadow (`OpticalDepthControl` and `Strength`).
+- The strength and colour of the lamp are numbers in this material too (`Air Light` and `Cloud Light`).
+
 ### Sun, world and camera
 
 - The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The
@@ -3738,7 +3810,7 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
   The cause is not known.
 - Crusader: the mean colour of the disc is equal within 0.3 %. The pattern is up to 1.3 pixels off near the rim of a disc of 690 pixels,
   because the game's sphere has 2112 flat triangles and ours is rounder.
-- A gas giant has no volumetric clouds here. The game's near view of Crusader has them and the air, and they turn most of it from pink to blue-green.
+- The clouds of a gas giant are a layer of their own, see [Clouds](#clouds). They were not in this comparison.
   `pyro5` has the same rule but was not compared with a capture.
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
@@ -3768,7 +3840,7 @@ All values are linear. Each number has its method:
   exported height map, so this shows that the nodes follow the rule. It does not show the error of the colour from the depth, above. Without the
   water the ground of the sea was there, 30 times too bright in red and 80 times in blue. At the shore a pixel mixes water and bright land, so there the package depends on the exact shore.
 - The picture with air. Method: Blender render of the package against the colour buffer, same pixels. The mean difference is 0.035, 0.027 and 0.018 in red, green and blue, and
-  0.051, 0.033 and 0.022 without the water. The clouds of the game are in it: they shade 41 % of the lit sea in that frame, and the package has none.
+  0.051, 0.033 and 0.022 without the water. The clouds of the game are in it: they shade 41 % of the lit sea in that frame, and the package had none when this was measured.
 - The glint. **Not** compared with the game: the mirror point is not in the frame, and the glint is under 0.00001 there. Method: Blender render of a body that is all
   water, with no air, against the rule in numpy. The light of the whole glint is right within 3 % with the sun 0 to 100 degrees from the viewer, and 15 % too bright at 130 degrees. Its
   middle is up to 1.8 times brighter and its edge smaller: the game makes the lobe wider for the size of the sun, and in Blender the lamp has that size.
@@ -3791,7 +3863,7 @@ Not proven for a sea of water:
 
 The air, compared in WOR-4664 with the game's near view of microTech, same camera and same light:
 
-- The game's frame has clouds, which shade the ground and the air; the package has none. With the sun high (cosine above 0.8)
+- The game's frame has clouds, which shade the ground and the air; the package had none when this was measured. With the sun high (cosine above 0.8)
   the disc is 3 % too bright in red and green and 8 % in blue, with the differences of the surface above in it. With the sun
   lower (cosine 0.2 to 0.8) it is 10 to 27 % too bright, most in blue.
 - The rim on the sun side is up to 21 % too dark in red and up to 8 % too bright in blue, of which up to 9 % comes from an
@@ -3800,7 +3872,7 @@ The air, compared in WOR-4664 with the game's near view of microTech, same camer
 - The scale 6360 km / radius was read from the buffers of microTech and Hurston, and both have a radius of 1000 km. The rim of
   Crusader (7450 km) in a screenshot gets dark with the height as this scale says; a fixed factor of 6.36 is refuted there. Daymar was
   compared with a screenshot of unknown exposure, which cannot tell the scale.
-- Crusader's disc is too pale without its volumetric clouds.
+- Crusader's disc is too pale with its clouds switched off.
 - Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
   `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`),
   `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`) and `SunIntensityByAltitude` (`nyx1`).

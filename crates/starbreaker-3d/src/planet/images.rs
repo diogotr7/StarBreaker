@@ -1,6 +1,7 @@
 //! The images that the surface of a body reads, as linear float EXR files.
 //!
 //! [`values_exr`] keeps the two channels of a global map with no rounding to 8 bits, [`height_exr`] the 16 bits of a height map.
+//! [`read_map`] is for the maps that the exporter reads itself: those of the clouds.
 //! [`table_exr`] and [`color_exr`] make the colours of a table level, of the tint gradient of a gas
 //! giant and of the image of a star linear: the game does that before it filters a texture, and Cycles filters an 8-bit
 //! sRGB image first (WOR-4650).
@@ -8,6 +9,7 @@
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
+use super::clouds::Map;
 use super::{ColorMip, planet_error};
 use crate::Error;
 use crate::decomposed::rgb_to_exr;
@@ -17,25 +19,35 @@ use crate::pipeline::palette::srgb_to_linear;
 /// The global map at the P4k path `path`, a climate map or a cloud map: red and green are its two
 /// values, blue is 0.
 pub(super) fn values_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
+    let (values, [width, height]) = map_values(p4k, path)?;
+    let rgb: Vec<f32> = values.into_iter().flat_map(|[x, y]| [x, y, 0.0]).collect();
+    exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
+}
+
+/// The two values of each texel of the climate map or the cloud map at `path`, 0 to 1, and its width and height.
+pub(super) fn map_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<[f32; 2]>, [u32; 2]), Error> {
     let image = read_dds(p4k, path)?;
     if image.is_srgb() {
         return Err(planet_error(path, "the map is a colour image; its values must be linear"));
     }
     let values = image.decode_bc5_to_float_rg(0).map_err(|error| planet_error(path, error))?
         .ok_or_else(|| planet_error(path, "the map is not BC5 with two unsigned channels"))?;
-    let rgb: Vec<f32> = values.as_chunks::<2>().0.iter().flat_map(|[x, y]| [*x, *y, 0.0]).collect();
-    let (width, height) = image.dimensions(0);
-    exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the map could not be written as EXR"))
+    Ok((values.as_chunks::<2>().0.to_vec(), image.dimensions(0).into()))
 }
 
 /// The height map at the P4k path `path`, 0 to 1 in red, and its width and height.
 pub(super) fn height_exr(p4k: &MappedP4k, path: &str) -> Result<(Vec<u8>, [u32; 2]), Error> {
-    let image = read_dds(p4k, path)?;
-    let values = heights(&image).ok_or_else(|| planet_error(path, "the height map is not one channel of 16 bits"))?;
+    let (values, [width, height]) = height_values(p4k, path)?;
     let rgb: Vec<f32> = values.into_iter().flat_map(|height| [height, 0.0, 0.0]).collect();
-    let (width, height) = image.dimensions(0);
     let file = exr(width, height, &rgb).ok_or_else(|| planet_error(path, "the height map could not be written as EXR"))?;
     Ok((file, [width, height]))
+}
+
+/// The texels of the height map at `path`, 0 to 1, and its width and height.
+pub(super) fn height_values(p4k: &MappedP4k, path: &str) -> Result<(Vec<f32>, [u32; 2]), Error> {
+    let image = read_dds(p4k, path)?;
+    let values = heights(&image).ok_or_else(|| planet_error(path, "the height map is not one channel of 16 bits"))?;
+    Ok((values, image.dimensions(0).into()))
 }
 
 /// The heights of an image with one channel of 16 bits, 0 to 1.
@@ -54,6 +66,17 @@ pub(super) fn color_exr(p4k: &MappedP4k, path: &str) -> Result<Vec<u8>, Error> {
     let (width, height) = image.dimensions(0);
     exr(width, height, &colors(texels.as_chunks::<4>().0, image.is_srgb()))
         .ok_or_else(|| planet_error(path, "the image could not be written as EXR"))
+}
+
+/// The image at the P4k path `path` with linear values. The game `repeats` a global map.
+pub(super) fn read_map(p4k: &MappedP4k, path: &str, repeats: bool) -> Result<Map, Error> {
+    let image = read_dds(p4k, path)?;
+    let (width, height) = image.dimensions(0);
+    let texels = image.decode_rgba(0).map_err(|error| planet_error(path, error))?;
+    let texels = texels.as_chunks::<4>().0;
+    let colors = colors(texels, image.is_srgb());
+    let texels = colors.as_chunks::<3>().0.iter().zip(texels).map(|([red, green, blue], texel)| [*red, *green, *blue, f32::from(texel[3]) / 255.0]).collect();
+    Ok(Map { size: [width as usize, height as usize], texels, repeats })
 }
 
 pub(super) fn read_dds(p4k: &MappedP4k, path: &str) -> Result<DdsFile, Error> {

@@ -1,0 +1,219 @@
+//! The clouds of a planet, seen from outside its air: [`Library::cloud_tree`] is the material of a shell around the air.
+//!
+//! The clouds of the game are a volume. The exporter makes one flat layer of them (`starbreaker-3d`,
+//! `planet/cloud_map.rs` has the rule) and the nodes here put it on a sphere inside the shell: where the line of sight
+//! comes to that sphere they read how much cloud is there, and how it is lit.
+//!
+//! With `density` and `edge` from the image, the depths of the layer are
+//!
+//! * to the viewer: `(extinction * density + edge) * way`,
+//! * to the sun: `extinction * density * way to the sun`, with the mean of the three colours: the game has one number there,
+//!
+//! where a `way` is 1 straight up and grows to the horizon as it does in a shell with the thickness of the layer.
+//! The light is the sum over the layer of the rule of the game. With `mean(x) = (1 - exp(-x)) / x` that is
+//!
+//! `scatter * density * way * (sun * phases + even * occlusion * mean(viewer))`
+//!
+//! for each octave `phases` has `backward * mean(viewer + a sun) + (forward - backward) * mean(viewer + (a + 1) sun)`.
+//! `even` is the light that the air scatters many times.
+//!
+//! The shell is around the air, so its light has the air in front of the clouds in it: `air images` with the ground at
+//! the clouds ([`AirLayout`]). What is behind the clouds, the air too, is dimmed by them.
+//!
+//! The inner side of the shell shows nothing, but it takes the light from a shadow ray: so the clouds give shadow.
+//! The object can turn, and the clouds drift. For that reason the way to the sun comes from three empties, as in
+//! [`crate::planet_water`].
+
+use std::f64::consts::{E, PI};
+
+use starbreaker_blend::node_tree::{NodeTree, SocketRef};
+use starbreaker_blend::PtrAlloc;
+
+use crate::builder::{Builder, Operand};
+use crate::layout::arrange;
+use crate::library::Library;
+use crate::planet::LINEAR;
+use crate::planet_air::{AirLayout, AirSeen, AirShell, SightLine};
+use crate::surface::TextureFile;
+
+/// What the shell of the clouds reads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudShell<'a> {
+    /// The image of the layer by longitude and latitude, relative to the `.blend` file (`//...`): density and edge
+    /// absorption, both times the thickness, and occlusion.
+    pub layer: &'a str,
+    /// Colours of the clouds by longitude and latitude.
+    pub tint: Option<&'a str>,
+    /// The air in front of the clouds. Its ground is where most of their light comes from. The two lower bands of
+    /// its light image are the sun and the even light there.
+    pub air: AirShell<'a>,
+    /// The radius of the layer in units of the mesh, and its thickness in such radii.
+    pub radius: f64,
+    pub thickness: f64,
+    /// Per length of the image.
+    pub scatter: [f64; 3],
+    pub extinction: [f64; 3],
+    pub phases: CloudPhases,
+    /// An object in the centre of the shell with its +Z to the sun.
+    pub sun_shell: u64,
+    /// Three empties that turn as that object does, on +X, +Y and +Z of the shell, all at the same distance.
+    pub sun_axes: [u64; 3],
+}
+
+/// The light that a cloud scatters many times is a sum of octaves: the first is one scatter, and each other one is
+/// weaker, more even and less dimmed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudPhases {
+    /// How far the clouds scatter forward and backward, by the rule of Henyey and Greenstein.
+    pub forward: f64,
+    pub backward: f64,
+    /// 0 to 1: below 0.5 the forward part goes into the backward part, above it the other way round.
+    pub preferred: f64,
+    pub octaves: u32,
+    /// The factors from one octave to the next: of the depth to the sun, of the light, and of the two numbers above.
+    pub attenuation: f64,
+    pub contribution: f64,
+    pub eccentricity: f64,
+}
+
+impl Library {
+    /// The material of the shell. It is for a camera outside it.
+    pub fn cloud_tree(&mut self, ptrs: &mut PtrAlloc, shell: &CloudShell) -> NodeTree {
+        let mut tree = NodeTree::default();
+        let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
+        let sun = builder.way_to_sun(shell.sun_shell, shell.sun_axes);
+
+        let line = builder.sight_line(shell.air.ground_radius);
+        let place = builder.sight_place(&line, Some(sun), &AirLayout::new(shell.air.top));
+        let AirSeen { through: air_through, light: air_light } = self.air_seen(&mut builder, &shell.air, &place);
+        let [sunlight, even_light] = self.light_at(&mut builder, shell.air.light, place.sun_height, ["Sun On Clouds", "Even Light On Clouds"]);
+
+        let line = builder.sight_line(shell.radius);
+        let up = builder.crossing(&line);
+        let uv = builder.map_uv_of(up);
+        let layer = self.planet_image(&mut builder, &TextureFile::data(shell.layer.to_string()), uv, "Cloud Layer", "REPEAT");
+        let [density, edge, occlusion] = builder.split("ShaderNodeSeparateColor", layer);
+
+        let sun_height = builder.measure("DOT_PRODUCT", &[up.into(), sun.into()], "");
+        let sun_height = builder.number("MAXIMUM", &[sun_height.into(), 0.0.into()], "Sun Over Clouds");
+        let [way, sun_way] = [(line.down, "Way To Viewer"), (sun_height, "Way To Sun")].map(|(up, label)| builder.way_through(up, shell.thickness, label));
+        let straight = builder.scaled(shell.extinction.into(), density.into(), "");
+        let to_viewer = builder.vector("ADD", &[straight.into(), edge.into()], "");
+        let to_viewer = builder.scaled(to_viewer.into(), way.into(), "Depth To Viewer");
+        // One number for the three colours, as in the game (`BetaExShadow`).
+        let extinction = shell.extinction.iter().sum::<f64>() / 3.0;
+        let to_sun = builder.scaled([extinction; 3].into(), density.into(), "");
+        let to_sun = builder.scaled(to_sun.into(), sun_way.into(), "Depth To Sun");
+
+        let direct = builder.octaves(&shell.phases, place.to_sun, to_viewer, to_sun);
+        let direct = builder.vector("MULTIPLY", &[direct, sunlight.into()], "Sunlit Clouds");
+        let even = builder.mean_through(to_viewer);
+        let even = builder.scaled(even.into(), occlusion.into(), "");
+        let light = builder.vector("MULTIPLY_ADD", &[even.into(), even_light.into(), direct.into()], "");
+        let amount = builder.number("MULTIPLY", &[density.into(), way.into()], "");
+        let light = builder.scaled(light.into(), amount.into(), "");
+        let factor: [f64; 3] = std::array::from_fn(|channel| shell.scatter[channel] * shell.air.sun[channel]);
+        let mut light = builder.vector("MULTIPLY", &[light.into(), factor.into()], "Cloud Light");
+        if let Some(tint) = shell.tint {
+            let file = TextureFile { path: tint.to_string(), color_space: LINEAR };
+            let tint = self.planet_image(&mut builder, &file, uv, "Cloud Tint", "REPEAT");
+            light = builder.vector("MULTIPLY", &[light.into(), tint.into()], "Tinted Cloud Light");
+        }
+
+        let through = builder.lets_through(to_viewer, "Through Clouds");
+        let hides = builder.vector("SUBTRACT", &[[1.0; 3].into(), through.into()], "");
+        let air = builder.vector("MULTIPLY", &[hides.into(), air_light.into()], "");
+        let light = builder.vector("MULTIPLY_ADD", &[light.into(), air_through.into(), air.into()], "Light Of Clouds And Air");
+        let shown = builder.shown(&line);
+        let through = builder.mixed([1.0; 3].into(), through.into(), shown, "Seen Through Clouds");
+
+        let emission = builder.add("ShaderNodeEmission");
+        builder.link(light, (emission, 0));
+        builder.link(shown, (emission, 1));
+        let transparent = builder.add("ShaderNodeBsdfTransparent");
+        builder.link(through, (transparent, 0));
+        let sum = builder.add("ShaderNodeAddShader");
+        builder.link((emission, 0), (sum, 0));
+        builder.link((transparent, 0), (sum, 1));
+        self.surface_output(ptrs, &mut tree, (sum, 0), false, false);
+        arrange(&mut tree);
+        self.mark_used(&tree);
+        tree
+    }
+}
+
+impl Builder<'_> {
+    /// The place on the sphere of `line` that belongs to this side of the shell: the one near the viewer on the
+    /// outer side, the far one on the inner side.
+    fn crossing(&mut self, line: &SightLine) -> SocketRef {
+        let along = self.measure("DOT_PRODUCT", &[line.position.into(), line.sight.into()], "");
+        let side = self.number("SIGN", &[along.into()], "");
+        let way = self.number("MULTIPLY", &[side.into(), line.down.into()], "");
+        let way = self.scaled(line.sight.into(), way.into(), "");
+        self.vector("ADD", &[line.nearest_point.into(), way.into()], "Up At Clouds")
+    }
+
+    /// The length of a way through a shell, in thicknesses, where `up` is the cosine between the way and up.
+    fn way_through(&mut self, up: SocketRef, thickness: f64, label: &str) -> SocketRef {
+        let square = self.number("MULTIPLY_ADD", &[up.into(), up.into(), (thickness * (2.0 + thickness)).into()], "");
+        let root = self.number("SQRT", &[square.into()], "");
+        let sum = self.number("ADD", &[root.into(), up.into()], "");
+        self.number("DIVIDE", &[(2.0 + thickness).into(), sum.into()], label)
+    }
+
+    /// `exp(-depth)`.
+    fn lets_through(&mut self, depth: SocketRef, label: &str) -> SocketRef {
+        let minus = self.scaled(depth.into(), (-1.0).into(), "");
+        self.vector("POWER", &[[E; 3].into(), minus.into()], label)
+    }
+
+    /// `(1 - exp(-depth)) / depth`, the mean of what comes through from each depth. It is 0 for no cloud, whose light is 0.
+    fn mean_through(&mut self, depth: SocketRef) -> SocketRef {
+        let through = self.lets_through(depth, "");
+        let taken = self.vector("SUBTRACT", &[[1.0; 3].into(), through.into()], "");
+        self.vector("DIVIDE", &[taken.into(), depth.into()], "Mean Through")
+    }
+
+    fn octaves(&mut self, phases: &CloudPhases, sight_to_sun: SocketRef, to_viewer: SocketRef, to_sun: SocketRef) -> Operand {
+        // How much of one part goes into the other one.
+        let [into_backward, into_forward] = [1.0 - 2.0 * phases.preferred, 2.0 * phases.preferred - 1.0].map(|share| share.max(0.0));
+        let mut sum = Operand::from([0.0; 3]);
+        for octave in 0..phases.octaves as i32 {
+            let [attenuation, contribution, eccentricity] = [phases.attenuation, phases.contribution, phases.eccentricity].map(|factor| factor.powi(octave));
+            let [forward, backward] = [phases.forward, phases.backward].map(|g| self.henyey_greenstein(sight_to_sun, g * eccentricity, contribution));
+            let more = self.number("SUBTRACT", &[forward.into(), backward.into()], "");
+            let backward = self.number("MULTIPLY_ADD", &[more.into(), into_backward.into(), backward.into()], "");
+            let more = self.number("MULTIPLY", &[more.into(), (1.0 - into_forward - into_backward).into()], "");
+            let depth = self.vector("MULTIPLY_ADD", &[to_sun.into(), [attenuation; 3].into(), to_viewer.into()], "");
+            let deeper = self.vector("ADD", &[depth.into(), to_sun.into()], "");
+            for (depth, phase) in [(depth, backward), (deeper, more)] {
+                let mean = self.mean_through(depth);
+                let light = self.scaled(mean.into(), phase.into(), "");
+                sum = self.vector("ADD", &[sum, light.into()], "Octaves").into();
+            }
+        }
+        sum
+    }
+
+    /// The phase times `factor`.
+    fn henyey_greenstein(&mut self, cosine: SocketRef, g: f64, factor: f64) -> SocketRef {
+        let base = self.number("MULTIPLY_ADD", &[cosine.into(), (-2.0 * g).into(), (1.0 + g * g).into()], "");
+        let power = self.number("POWER", &[base.into(), (-1.5).into()], "");
+        self.number("MULTIPLY", &[power.into(), (factor * (1.0 - g * g) / (4.0 * PI)).into()], "Cloud Phase")
+    }
+
+    /// 1 where this side of the shell shows clouds, else 0.
+    fn shown(&mut self, line: &SightLine) -> SocketRef {
+        let hits = self.number("GREATER_THAN", &[1.0.into(), line.nearest.into()], "Hits Clouds");
+        let geometry = self.add("ShaderNodeNewGeometry");
+        let is_back = self.output(geometry, "Backfacing");
+        let path = self.add("ShaderNodeLightPath");
+        let is_shadow = self.output(path, "Is Shadow Ray");
+        let is_front = self.number("SUBTRACT", &[1.0.into(), is_back.into()], "");
+        let counts = self.number("MAXIMUM", &[is_front.into(), is_shadow.into()], "");
+        self.number("MULTIPLY", &[hits.into(), counts.into()], "Shows Clouds")
+    }
+}
+
+#[cfg(test)]
+mod tests;

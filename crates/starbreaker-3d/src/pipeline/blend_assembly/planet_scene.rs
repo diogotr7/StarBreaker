@@ -3,7 +3,8 @@
 //! It has the body (a smooth sphere around the origin), the camera and the sky of the star system as
 //! the world. A planet has its air too (a shell around it that turns with the sun) and one sun lamp, and a
 //! sea of water has three empties that turn with the sun;
-//! a star has neither, its surface gives light. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
+//! a star has neither, its surface gives light. The clouds of a planet are in a collection of their own (`planet_clouds.rs`),
+//! and so is the air under them. One Blender unit is [`METERS_PER_UNIT`] metres. The axes of the scene
 //! are those of the star system; the body object has the rotation of the body.
 
 use starbreaker_blend::dna::Record;
@@ -13,6 +14,7 @@ use starbreaker_nodes::{
     write_sphere, AirShell, Camera, Ground, GroundAir, Ice, Library, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
+use super::planet_clouds::{write_collection, CloudSun, PlanetClouds};
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
 use super::*;
@@ -44,6 +46,7 @@ pub(crate) struct PlanetBody<'a> {
     pub sea: Option<Sea<'a>>,
     pub reflectance: [f32; 3],
     pub air: PlanetAir<'a>,
+    pub clouds: Option<PlanetClouds<'a>>,
     pub sun: SunLamp,
 }
 
@@ -87,13 +90,16 @@ pub(crate) struct PlanetScene<'a> {
     pub sky_strength: f64,
 }
 
+/// The name of a collection and its objects.
+type Group = (String, Vec<u64>);
+
 /// Metres to Blender units.
-fn units(metres: f64) -> f32 {
+pub(super) fn units(metres: f64) -> f32 {
     (metres / METERS_PER_UNIT) as f32
 }
 
 /// An object at a place, with no parent.
-fn object<'a>(name: &'a str, shows: Shows<'a>, place: Place) -> SceneObject<'a> {
+pub(super) fn object<'a>(name: &'a str, shows: Shows<'a>, place: Place) -> SceneObject<'a> {
     SceneObject {
         name, shows, parent: 0, location: place.position.map(units), rotation: place.rotation.map(|angle| angle as f32),
         scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false, properties: Vec::new(),
@@ -110,9 +116,9 @@ impl PlanetScene<'_> {
         let turned = Place { rotation: self.body_rotation, ..Place::default() };
         let body = object(self.body, Shows::Mesh { ptr: mesh, slots: &[0] }, turned).write(&mut ptrs, &mut blocks);
         let mut objects = vec![body];
-        let mut library = Library::default();
+        let (mut library, mut groups) = (Library::default(), Vec::new());
         let tree = match self.surface {
-            BodySurface::Planet(planet) => self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut blocks)?,
+            BodySurface::Planet(planet) => self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut groups, &mut blocks)?,
             BodySurface::Star(star) => {
                 let path = star.image.map(|image| self.from_package(image.path));
                 let image = star.image.zip(path.as_deref()).map(|(image, path)| StarImage { path, ..image });
@@ -125,7 +131,7 @@ impl PlanetScene<'_> {
         let sky = Skybox::new(&mut ptrs, self.package, self.sky.to_owned(), self.sky_strength);
 
         let mut out = BLEND_MAGIC.to_vec();
-        self.write_scene(&mut out, &mut ptrs, &objects, camera, &sky)?;
+        self.write_scene(&mut out, &mut ptrs, &objects, &groups, camera, &sky)?;
         out.extend(blocks);
         material.write(&mut out, self.body, material_ptr)?;
         write_sphere(&mut ptrs, &mut out, mesh, self.body, units(self.radius), material_ptr);
@@ -141,10 +147,11 @@ impl PlanetScene<'_> {
         Ok(starbreaker_blend::compress_blend_bytes(&out))
     }
 
-    /// Adds the sun lamp, the air and what the sea needs to the `objects`, which have the body, and all their datablocks
-    /// to `blocks`. Gives the tree of the ground.
+    /// Adds the sun lamp, the air and what the sea needs to the `objects`, which have the body, and all their datablocks to
+    /// `blocks`. With clouds, the air and the clouds are two `groups`. Gives the tree of the ground.
     fn write_planet(
-        &self, planet: &PlanetBody, ptrs: &mut PtrAlloc, library: &mut Library, objects: &mut Vec<u64>, blocks: &mut Vec<u8>,
+        &self, planet: &PlanetBody, ptrs: &mut PtrAlloc, library: &mut Library, objects: &mut Vec<u64>, groups: &mut Vec<Group>,
+        blocks: &mut Vec<u8>,
     ) -> Result<NodeTree, Error> {
         let (air, sun) = (planet.air, planet.sun);
         let [light, air_mesh, air_material_ptr] = std::array::from_fn(|_| ptrs.alloc());
@@ -156,15 +163,13 @@ impl PlanetScene<'_> {
             ..object(&air_name, Shows::Mesh { ptr: air_mesh, slots: &[0] }, Place::default())
         }
         .write(ptrs, blocks);
-        objects.extend([lamp, shell]);
+        objects.push(lamp);
+        if planet.clouds.is_none() {
+            objects.push(shell);
+        }
         // The water finds the direction of the sun with these: see `starbreaker_nodes`, `planet_water.rs`.
         let sun_axes = match planet.sea {
-            Some(Sea { look: SeaLook::Water(_), .. }) => std::array::from_fn(|axis| {
-                let name = format!("{} Sun {}", self.body, ["X", "Y", "Z"][axis]);
-                let mut place = Place::default();
-                place.position[axis] = self.radius;
-                SceneObject { parent: objects[0], turns_with: lamp, ..object(&name, Shows::Axes, place) }.write(ptrs, blocks)
-            }),
+            Some(Sea { look: SeaLook::Water(_), .. }) => self.write_sun_axes(self.body, objects[0], lamp, ptrs, blocks),
             _ => [0; 3],
         };
         objects.extend(sun_axes.into_iter().filter(|axis| *axis != 0));
@@ -203,20 +208,42 @@ impl PlanetScene<'_> {
         material.hide_from_light_samples(ptrs);
         material.write(blocks, &air_name, air_material_ptr)?;
         write_sphere(ptrs, blocks, air_mesh, &air_name, units(self.radius * air.top), air_material_ptr);
+        if let Some(shell_of_clouds) = &planet.clouds {
+            let cloud_sun = CloudSun { body: objects[0], lamp, air_shell: shell, light: sunlight };
+            let clouds = self.write_clouds(shell_of_clouds, &cloud_sun, ptrs, library, blocks)?;
+            // EEVEE draws see-through objects with the same centre in the order of the scene: the air must come before the
+            // clouds that hide it. Blender takes the objects of child collections first, in the order of these.
+            groups.extend([(air_name, vec![shell]), (format!("{} Clouds", self.body), clouds)]);
+        }
         Sun { name: "Sun", color: sun.color.map(|channel| channel as f32), strength: sun.strength as f32, angle: sun.angle as f32 }
             .write(blocks, light);
         Ok(ground_tree)
     }
 
+    /// Three empties on the axes of the object `parent` that turn with the lamp.
+    pub(super) fn write_sun_axes(&self, name: &str, parent: u64, lamp: u64, ptrs: &mut PtrAlloc, blocks: &mut Vec<u8>) -> [u64; 3] {
+        std::array::from_fn(|axis| {
+            let name = format!("{name} Sun {}", ["X", "Y", "Z"][axis]);
+            let mut place = Place::default();
+            place.position[axis] = self.radius;
+            SceneObject { parent, turns_with: lamp, ..object(&name, Shows::Axes, place) }.write(ptrs, blocks)
+        })
+    }
+
     /// The path of an image as the package has it.
-    fn from_package(&self, path: &str) -> String {
+    pub(super) fn from_package(&self, path: &str) -> String {
         scene_library_blend_path(self.package, path)
     }
 
     /// The file head, the window with its 3D views, the scene and the world. The DATA blocks of the
     /// scene come directly after it: Blender forgets them at the next datablock. The body is the first of the `objects`.
-    fn write_scene(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, objects: &[u64], camera: u64, sky: &Skybox) -> Result<(), Error> {
+    /// Each of the `groups` gets a collection.
+    fn write_scene(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, objects: &[u64], groups: &[Group], camera: u64, sky: &Skybox) -> Result<(), Error> {
         let [scene, view_layer, tool_settings, curve_points, world, world_tree, base, collection, layer_collection] = std::array::from_fn(|_| ptrs.alloc());
+        // For each group its collection, the entry in the scene collection and the one in the view layer.
+        let [collections, children, layers]: [Vec<u64>; 3] = std::array::from_fn(|_| groups.iter().map(|_| ptrs.alloc()).collect());
+        let entries_of = |entries: &[u64]| -> Vec<(u64, u64)> { entries.iter().copied().zip(collections.iter().copied()).collect() };
+        let ends = |list: &[u64]| [list.first(), list.last()].map(|end| end.copied().unwrap_or(0));
         let cycles = allocate_cycles_scene_props(ptrs, &[TRANSPARENT_DEPTH]);
         let entries: Vec<(u64, u64)> = objects.iter().map(|object| (ptrs.alloc(), *object)).collect();
         write_block(out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &build_file_global(STARTUP_UI_SCREEN_PTR, scene, view_layer));
@@ -238,11 +265,25 @@ impl PlanetScene<'_> {
         write_block(out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings, 1, &build_tool_settings());
         write_block(out, b"DATA", SDNA_IDX_VIEW_LAYER, view_layer, 1, &build_view_layer("ViewLayer", base, layer_collection));
         write_block(out, b"DATA", SDNA_IDX_BASE, base, 1, &build_base(objects[0]));
-        write_block(out, b"DATA", SDNA_IDX_LAYER_COLLECTION, layer_collection, 1, &build_layer_collection(collection));
+        let [first_layer, last_layer] = ends(&layers);
+        write_block(out, b"DATA", SDNA_IDX_LAYER_COLLECTION, layer_collection, 1, &build_layer_collection_linked(collection, 0, 0, first_layer, last_layer));
+        for (index, (layer, of)) in entries_of(&layers).into_iter().enumerate() {
+            let beside = |index: Option<usize>| index.and_then(|index| layers.get(index)).copied().unwrap_or(0);
+            let data = build_layer_collection_linked(of, beside(index.checked_sub(1)), beside(Some(index + 1)), 0, 0);
+            write_block(out, b"DATA", SDNA_IDX_LAYER_COLLECTION, layer, 1, &data);
+        }
+        let [first_child, last_child] = ends(&children);
         let [first, .., last] = entries.as_slice() else { unreachable!("the scene has a body and a camera") };
-        write_block(out, b"DATA", SDNA_IDX_COLLECTION, collection, 1, &build_master_collection(first.0, last.0, 0, 0));
+        write_block(out, b"DATA", SDNA_IDX_COLLECTION, collection, 1, &build_master_collection(first.0, last.0, first_child, last_child));
         for (ptr, data) in linked_collection_object_data(&entries) {
             write_block(out, b"DATA", SDNA_IDX_COLLECTION_OBJECT, ptr, 1, &data);
+        }
+        // The entry of a child collection has the layout of that of an object.
+        for (ptr, data) in linked_collection_object_data(&entries_of(&children)) {
+            write_block(out, b"DATA", SDNA_IDX_COLLECTION_CHILD, ptr, 1, &data);
+        }
+        for (ptr, (name, objects)) in collections.iter().zip(groups) {
+            write_collection(ptrs, out, *ptr, name, objects);
         }
         sky.write(out, world, world_tree)
     }
@@ -259,7 +300,7 @@ mod tests {
     fn the_scene_has_the_body_its_sun_and_an_active_camera_in_kilometres() {
         let planet = PlanetBody {
             ground: Ground::Rock { climate: "Data/x/climate.exr", colors: ["Data/x/mip0.exr", "Data/x/mip1.exr"] }, sea: None, reflectance: [0.03, 0.04, 0.05],
-            air: PlanetAir { rayleigh: "Data/x/r.exr", mie: "Data/x/m.exr", light: "Data/x/l.exr", top: 1.02, mie_g: 0.5 },
+            air: PlanetAir { rayleigh: "Data/x/r.exr", mie: "Data/x/m.exr", light: "Data/x/l.exr", top: 1.02, mie_g: 0.5 }, clouds: None,
             sun: SunLamp {
                 place: Place { position: [600_000.0, 0.0, 0.0], rotation: [0.5, 0.0, 0.25] }, color: [1.0, 0.5, 0.25], strength: 4.5, angle: 0.07,
             },
@@ -333,6 +374,49 @@ mod tests {
             let copy = water.block(ptr_at(constraint.data, layout("bConstraint").offset("data"))).unwrap();
             assert_eq!(ptr_at(copy.data, layout("bRotateLikeConstraint").offset("tar")), objects[1].old_ptr);
         }
+
+        // The clouds have a collection of their own, and the air has one before it. Their shell is a child of the body and casts shadows, and it is around the air.
+        let tables = PlanetAir { rayleigh: "Data/x/cr.exr", mie: "Data/x/cm.exr", light: "Data/x/cl.exr", top: 1.01, mie_g: 0.5 };
+        let phases = starbreaker_nodes::CloudPhases {
+            forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7,
+        };
+        let clouds = PlanetClouds {
+            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005,
+            scatter: [0.9; 3], extinction: [1.0; 3], phases,
+        };
+        let surface = BodySurface::Planet(PlanetBody { clouds: Some(clouds), ..planet });
+        let cloudy = BlendFile::parse(&PlanetScene { surface, ..scene.clone() }.write().unwrap()).unwrap();
+        has_images(&cloudy, &[
+            "cl.exr", "climate.exr", "clouds.exr", "cm.exr", "cr.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "tint.exr",
+        ]);
+        let objects: Vec<_> = cloudy.ids(b"OB").collect();
+        let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
+        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "Camera"]);
+        let shell = objects[3];
+        assert_eq!(ptr_at(shell.data, layout("Object").offset("parent")), objects[0].old_ptr);
+        assert_eq!(hidden(shell.data) & HIDE_SHADOW, 0);
+        assert!(cloudy.list(shell.data, layout("Object").offset("constraints")).is_empty(), "its own rotation moves the clouds");
+        assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
+
+        let of = |data: &[u8]| -> Vec<u64> {
+            let entries = cloudy.list(data, layout("Collection").offset("gobject"));
+            entries.iter().map(|entry| ptr_at(entry.data, layout("CollectionObject").offset("ob"))).collect()
+        };
+        let at_index = |indices: &[usize]| indices.iter().map(|index| objects[*index].old_ptr).collect::<Vec<_>>();
+        let collections: Vec<_> = cloudy.ids(b"GR").collect();
+        assert_eq!(collections.iter().map(|collection| collection.id_name()).collect::<Vec<_>>(), ["moon1 Air", "moon1 Clouds"]);
+        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6])]);
+        let master = cloudy.block(ptr_at(cloudy.ids(b"SC").next().unwrap().data, at("master_collection"))).unwrap();
+        assert_eq!(of(master.data), at_index(&[0, 1, 7]));
+        // EEVEE draws the air first because its collection is the first one, in the scene and in the view layer.
+        let in_order: Vec<_> = collections.iter().map(|collection| collection.old_ptr).collect();
+        let children = cloudy.list(master.data, layout("Collection").offset("children"));
+        assert_eq!(children.iter().map(|child| ptr_at(child.data, layout("CollectionChild").offset("collection"))).collect::<Vec<_>>(), in_order);
+        let layer_field = |field: &str| layout("LayerCollection").offset(field);
+        let view_layer = cloudy.list(cloudy.ids(b"SC").next().unwrap().data, at("view_layers"))[0];
+        let top = cloudy.list(view_layer.data, layout("ViewLayer").offset("layer_collections"))[0];
+        let layers = cloudy.list(top.data, layer_field("layer_collections"));
+        assert_eq!(layers.iter().map(|layer| ptr_at(layer.data, layer_field("collection"))).collect::<Vec<_>>(), in_order);
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

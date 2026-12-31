@@ -139,7 +139,13 @@ impl Library {
 impl Builder<'_> {
     /// The place on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.
     fn map_uv(&mut self) -> SocketRef {
-        let [x, y, latitude] = self.sphere_place();
+        let up = self.up();
+        self.map_uv_of(up)
+    }
+
+    /// The same for the direction `up` from the centre.
+    pub(crate) fn map_uv_of(&mut self, up: SocketRef) -> SocketRef {
+        let [x, y, latitude] = self.sphere_place(up);
         let [minus_x, minus_y] = [(x, "-X"), (y, "-Y")].map(|(axis, label)| self.number("MULTIPLY", &[axis.into(), (-1.0).into()], label));
         let longitude = self.number("ARCTAN2", &[minus_y.into(), minus_x.into()], "Longitude");
         let u = self.number("MULTIPLY_ADD", &[longitude.into(), (1.0 / TAU).into(), 0.5.into()], "U");
@@ -147,11 +153,15 @@ impl Builder<'_> {
         self.combine(u, v, "Map UV")
     }
 
-    /// Where a point of a body is, seen from the centre: the x and y of its direction, and its latitude in radians.
-    pub(crate) fn sphere_place(&mut self) -> [SocketRef; 3] {
+    /// The direction from the centre of the body to the point.
+    pub(crate) fn up(&mut self) -> SocketRef {
         let coordinates = self.add("ShaderNodeTexCoord");
         let position = self.output(coordinates, "Object");
-        let up = self.vector("NORMALIZE", &[position.into()], "Up");
+        self.vector("NORMALIZE", &[position.into()], "Up")
+    }
+
+    /// Where the direction `up` from the centre goes: its x and y, and its latitude in radians.
+    pub(crate) fn sphere_place(&mut self, up: SocketRef) -> [SocketRef; 3] {
         let [x, y, z] = self.split("ShaderNodeSeparateXYZ", up);
         [x, y, self.number("ARCSINE", &[z.into()], "Latitude")]
     }

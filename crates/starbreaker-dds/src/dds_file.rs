@@ -469,7 +469,16 @@ impl DdsFile {
     /// The two channels of an unsigned BC5 mip as floats from 0 to 1, 2 per pixel, with no
     /// rounding to 8 bits. Returns `None` when the texture has another format.
     pub fn decode_bc5_to_float_rg(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
-        if !matches!(resolve_format(&self.header.pixel_format, self.dxt10_header.as_ref()), Ok(DxgiFormat::BC5Unorm)) {
+        self.decode_bc5_floats(mip_level, DxgiFormat::BC5Unorm)
+    }
+
+    /// The same for a signed BC5 mip, such as a normal map: floats from -1 to 1.
+    pub fn decode_signed_bc5_to_float_rg(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
+        self.decode_bc5_floats(mip_level, DxgiFormat::BC5Snorm)
+    }
+
+    fn decode_bc5_floats(&self, mip_level: usize, wanted: DxgiFormat) -> Result<Option<Vec<f32>>, DdsError> {
+        if !resolve_format(&self.header.pixel_format, self.dxt10_header.as_ref()).is_ok_and(|format| format == wanted) {
             return Ok(None);
         }
         let data = self.mip_data.get(mip_level).ok_or(DdsError::MipOutOfRange {
@@ -484,7 +493,7 @@ impl DdsFile {
                 data.len()
             )));
         }
-        Ok(Some(crate::decode::decode_bc5_to_float_rg(data, w, h, false)))
+        Ok(Some(crate::decode::decode_bc5_to_float_rg(data, w, h, wanted == DxgiFormat::BC5Snorm)))
     }
 
     /// Decode a BC6H gobo (projector texture) to float RGB preserving HDR values.

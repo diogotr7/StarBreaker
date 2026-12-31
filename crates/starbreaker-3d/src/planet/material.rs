@@ -16,6 +16,7 @@ use crate::pipeline::{datacore_path_to_p4k, load_mtl_with_reason, texture_p4k_pa
 /// Slots of the `PlanetTerrain` and `Planetterrainv5` shaders.
 const SPLAT_SLOT: &str = "TexSlot3";
 const CLIMATE_SLOT: &str = "TexSlot4";
+const OFFSET_SLOT: &str = "TexSlot6";
 const HEIGHT_SLOT: &str = "TexSlot8";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -30,6 +31,8 @@ pub struct SurfaceMaterial {
     pub splat_map: String,
     /// P4k path of the height map.
     pub height_map: String,
+    /// P4k path of the map that shifts the ground tiles. Only a body with the hemisphere mapping has none.
+    pub offset_map: Option<String>,
 }
 
 impl SurfaceMaterial {
@@ -40,18 +43,20 @@ impl SurfaceMaterial {
         let [material] = set.materials.as_slice() else {
             return Err(planet_error(&path, format!("expected one material, found {}", set.materials.len())));
         };
-        let map = |slot: &str| {
-            let texture = material.texture_slots.iter()
+        let optional_map = |slot: &str| {
+            material.texture_slots.iter()
                 .find(|texture| texture.slot.eq_ignore_ascii_case(slot) && !texture.is_virtual)
-                .ok_or_else(|| planet_error(&path, format!("no image in {slot}")))?;
-            image_path(p4k, &path, slot, &texture.path)
+                .map(|texture| image_path(p4k, &path, slot, &texture.path))
+                .transpose()
         };
+        let map = |slot: &str| optional_map(slot)?.ok_or_else(|| planet_error(&path, format!("no image in {slot}")));
         Ok(Self {
             shader: material.shader.clone(),
             specular: authored_color(material, "Specular").map_err(|reason| planet_error(&path, reason))?,
             climate_map: map(CLIMATE_SLOT)?,
             splat_map: map(SPLAT_SLOT)?,
             height_map: map(HEIGHT_SLOT)?,
+            offset_map: optional_map(OFFSET_SLOT)?,
             path,
         })
     }

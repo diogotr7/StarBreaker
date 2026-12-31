@@ -172,20 +172,9 @@ impl Library {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let layout = AirLayout::new(shell.top);
-        let place = builder.sight_place(shell, &layout);
-
-        let through = builder.in_band(place.sight, 0);
-        let through = self.air_image(&mut builder, shell.light, through, "Air Through");
-        let [rayleigh, mie] = [(shell.rayleigh, "Air Rayleigh", "Rayleigh Light"), (shell.mie, "Air Mie", "Mie Light")].map(|(path, label, mixed)| {
-            let [first, second] = place.addresses.map(|address| self.air_image(&mut builder, path, address, label));
-            let rest = builder.number("SUBTRACT", &[1.0.into(), place.between.into()], "");
-            let [first, second] = [(first, rest), (second, place.between)].map(|(light, part)| builder.scaled(light.into(), part.into(), ""));
-            builder.vector("ADD", &[first.into(), second.into()], mixed)
-        });
-        let [rayleigh_phase, mie_phase] = builder.phases(place.to_sun, shell.mie_g);
-        let [rayleigh, mie] = [(rayleigh, rayleigh_phase), (mie, mie_phase)].map(|(light, phase)| builder.scaled(light.into(), phase.into(), ""));
-        let light = builder.vector("ADD", &[rayleigh.into(), mie.into()], "");
-        let light = builder.vector("MULTIPLY", &[light.into(), shell.sun.into()], "Air Light");
+        let line = builder.sight_line(shell.ground_radius);
+        let place = builder.sight_place(&line, None, &layout);
+        let AirSeen { through, light } = self.air_seen(&mut builder, shell, &place);
 
         let emission = builder.add("ShaderNodeEmission");
         builder.link(light, (emission, 0));
@@ -201,6 +190,32 @@ impl Library {
         tree
     }
 
+    /// What the images say of a line of sight. The addresses of the sun do not count.
+    pub(crate) fn air_seen(&mut self, builder: &mut Builder, shell: &AirShell, place: &SightPlace) -> AirSeen {
+        let through = builder.in_band(place.sight, 0);
+        let through = self.air_image(builder, shell.light, through, "Air Through");
+        let [rayleigh, mie] = [(shell.rayleigh, "Air Rayleigh", "Rayleigh Light"), (shell.mie, "Air Mie", "Mie Light")].map(|(path, label, mixed)| {
+            let [first, second] = place.addresses.map(|address| self.air_image(builder, path, address, label));
+            let rest = builder.number("SUBTRACT", &[1.0.into(), place.between.into()], "");
+            let [first, second] = [(first, rest), (second, place.between)].map(|(light, part)| builder.scaled(light.into(), part.into(), ""));
+            builder.vector("ADD", &[first.into(), second.into()], mixed)
+        });
+        let [rayleigh_phase, mie_phase] = builder.phases(place.to_sun, shell.mie_g);
+        let [rayleigh, mie] = [(rayleigh, rayleigh_phase), (mie, mie_phase)].map(|(light, phase)| builder.scaled(light.into(), phase.into(), ""));
+        let light = builder.vector("ADD", &[rayleigh.into(), mie.into()], "");
+        AirSeen { through, light: builder.vector("MULTIPLY", &[light.into(), shell.sun.into()], "Air Light") }
+    }
+
+    /// The two lower bands of a light image, where the sun has this height.
+    pub(crate) fn light_at(&mut self, builder: &mut Builder, path: &str, sun_height: SocketRef, labels: [&str; 2]) -> [SocketRef; 2] {
+        let place = builder.sun_place(sun_height);
+        let place = builder.texel_center(place.into(), AirLayout::LIGHT_SIZE[0], AirLayout::LIGHT_SIZE[0], "Sun Height U");
+        [(1, labels[0]), (2, labels[1])].map(|(band, label)| {
+            let address = builder.in_band(place, band);
+            self.air_image(builder, path, address, label)
+        })
+    }
+
     /// The light on a ground of the colour `albedo`.
     pub(crate) fn air_on_ground(&mut self, builder: &mut Builder, air: &GroundAir, albedo: SocketRef) -> GroundLight {
         let coordinates = builder.add("ShaderNodeTexCoord");
@@ -208,12 +223,7 @@ impl Library {
         let position = builder.output(coordinates, "Object");
         let up = builder.vector("NORMALIZE", &[position.into()], "Up To Sun");
         let sun_height = builder.split("ShaderNodeSeparateXYZ", up)[2];
-        let place = builder.sun_place(sun_height);
-        let place = builder.texel_center(place.into(), AirLayout::LIGHT_SIZE[0], AirLayout::LIGHT_SIZE[0], "Sun Height U");
-        let [sun, sky] = [(1, "Sun Through Air"), (2, "Sky Light")].map(|(band, label)| {
-            let address = builder.in_band(place, band);
-            self.air_image(builder, air.light, address, label)
-        });
+        let [sun, sky] = self.light_at(builder, air.light, sun_height, ["Sun Through Air", "Sky Light"]);
         let sunlit = builder.vector("MULTIPLY", &[albedo.into(), sun.into()], "Sunlit Albedo");
         let sky = builder.vector("MULTIPLY", &[albedo.into(), sky.into()], "");
         let sky = builder.vector("MULTIPLY", &[sky.into(), air.sun.map(|light| light / PI).into()], "Sky On Ground");
@@ -231,22 +241,45 @@ impl Library {
     }
 }
 
+/// The air along a line of sight.
+pub(crate) struct AirSeen {
+    /// The part of the light from behind it that it lets through.
+    pub(crate) through: SocketRef,
+    pub(crate) light: SocketRef,
+}
+
+/// The line of sight through a point of the mesh, in radii of a sphere around the origin.
+pub(crate) struct SightLine {
+    /// The point.
+    pub(crate) position: SocketRef,
+    /// The direction from the viewer.
+    pub(crate) sight: SocketRef,
+    /// Where the line is nearest to the centre, and how near that is.
+    pub(crate) nearest_point: SocketRef,
+    pub(crate) nearest: SocketRef,
+    /// From there to the sphere, 0 for a line that passes it. So it is the cosine between the line and up at the sphere.
+    pub(crate) down: SocketRef,
+}
+
 /// Where the nodes read the images.
-struct SightPlace {
+pub(crate) struct SightPlace {
     /// The place along the lines of sight, from 0 to 1.
     sight: SocketRef,
+    /// The cosine between up and the way to the sun, at the ground.
+    pub(crate) sun_height: SocketRef,
     /// The two reads of the Rayleigh and the Mie image, for the even and the odd angles, and the part of the odd one.
     addresses: [SocketRef; 2],
     between: SocketRef,
     /// [`AirView::to_sun`].
-    to_sun: SocketRef,
+    pub(crate) to_sun: SocketRef,
 }
 
 impl Builder<'_> {
-    fn sight_place(&mut self, shell: &AirShell, layout: &AirLayout) -> SightPlace {
+    /// `radius` is that of the sphere, in units of the mesh.
+    pub(crate) fn sight_line(&mut self, radius: f64) -> SightLine {
         let coordinates = self.add("ShaderNodeTexCoord");
         let position = self.output(coordinates, "Object");
-        let position = self.scaled(position.into(), (1.0 / shell.ground_radius).into(), "Position");
+        let position = self.scaled(position.into(), (1.0 / radius).into(), "Position");
         let sight = self.sight();
 
         let along = self.measure("DOT_PRODUCT", &[position.into(), sight.into()], "");
@@ -257,11 +290,19 @@ impl Builder<'_> {
         let square = self.number("MULTIPLY", &[nearest.into(), nearest.into()], "");
         let square = self.number("SUBTRACT", &[1.0.into(), square.into()], "");
         let down = self.number("SQRT", &[square.into()], "Down");
+        SightLine { position, sight, nearest_point, nearest, down }
+    }
+
+    /// `line` is in ground radii. `sun`: the direction to the sun, or `None` where that is +Z.
+    pub(crate) fn sight_place(&mut self, line: &SightLine, sun: Option<SocketRef>, layout: &AirLayout) -> SightPlace {
+        let SightLine { sight, nearest_point, nearest, down, .. } = *line;
         let back = self.scaled(sight.into(), down.into(), "");
         let ground = self.vector("SUBTRACT", &[nearest_point.into(), back.into()], "");
         let ground = self.vector("NORMALIZE", &[ground.into()], "Up At Ground");
-        let sun_height = self.split("ShaderNodeSeparateXYZ", ground)[2];
-        let to_sun = self.split("ShaderNodeSeparateXYZ", sight)[2];
+        let [sun_height, to_sun] = [ground, sight].map(|direction| match sun {
+            Some(sun) => self.measure("DOT_PRODUCT", &[direction.into(), sun.into()], ""),
+            None => self.split("ShaderNodeSeparateXYZ", direction)[2],
+        });
 
         let sight = self.sight_row(nearest, down, layout);
         let (sides, between) = self.side_place(nearest, down, sun_height, to_sun);
@@ -271,7 +312,7 @@ impl Builder<'_> {
             let u = self.number("MULTIPLY_ADD", &[side.into(), (1.0 / SIDES as f64).into(), column.into()], "");
             self.combine(u, sight, "Air UV")
         });
-        SightPlace { sight, addresses, between, to_sun }
+        SightPlace { sight, sun_height, addresses, between, to_sun }
     }
 
     /// The direction from the viewer to the point, in the space of the object.
