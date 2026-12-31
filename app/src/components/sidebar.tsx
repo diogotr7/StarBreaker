@@ -1,4 +1,4 @@
-import { Archive, Database, Box, Boxes, Shield, Volume2, User, type LucideIcon } from "lucide-react";
+import { Archive, Database, Box, Boxes, Globe, Shield, Volume2, User, type LucideIcon } from "lucide-react";
 import { useAppStore, type AppMode } from "../stores/app-store";
 import { getAppVersion, type AppVersion } from "../lib/commands";
 import { useEffect, useState } from "react";
@@ -23,6 +23,7 @@ const modes: ModeButton[] = [
   { id: "export", label: "3D Export", icon: Box },
   { id: "armor", label: "Armor", icon: Shield },
   { id: "socpak-export", label: "Socpak Export", icon: Boxes },
+  { id: "planets", label: "Planets", icon: Globe },
   { id: "audio", label: "Audio", icon: Volume2 },
   { id: "character", label: "Character", icon: User },
 ];

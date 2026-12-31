@@ -120,6 +120,8 @@ fn a_body_that_no_system_file_places_is_under_its_directory() {
     let systems = tree(&game(&child("star", Some(1), ""), &planets), &dcb);
     let found: Vec<(&str, String)> = systems.iter().map(|system| (system.id.as_str(), text(&system.bodies))).collect();
     assert_eq!(found, [("A", "!a9|a9|- star|Big Red|star".to_owned()), ("B", "!b3|b3|-".to_owned())]);
+    let blocked: Vec<bool> = systems[0].bodies.iter().map(|body| body.export_block().is_some()).collect();
+    assert_eq!(blocked, [true, false], "only the star can be exported");
 }
 
 /// The GUID can name a record that is gone; the container is still a body.
@@ -143,6 +145,7 @@ fn a_broken_body_keeps_its_place_and_its_error() {
     let error = |body: &Body| body.planet.as_ref().unwrap().as_ref().unwrap_err().to_string();
     assert!(error(&systems[0].bodies[0]).contains("garbage.socpak"));
     assert!(error(&systems[0].bodies[1].children[0]).contains("atmoParams"));
+    assert_eq!(systems[0].bodies[1].children[0].export_block(), Some(error(&systems[0].bodies[1].children[0])));
 }
 
 #[test]

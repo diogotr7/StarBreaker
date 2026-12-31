@@ -9,6 +9,7 @@ mod character_file;
 mod commands;
 mod datacore_commands;
 mod error;
+mod planet_commands;
 mod socpak_category;
 mod state;
 mod ui_sink;
@@ -263,6 +264,8 @@ fn main() {
             commands::install_blender_addon,
             commands::uninstall_blender_addon,
             commands::reload_blender_addon,
+            planet_commands::planet_list,
+            planet_commands::planet_export,
             character_commands::dna_preview_glb,
             character_commands::dna_head_id_max,
             character_commands::dna_export_chf_to,

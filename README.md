@@ -376,7 +376,7 @@ starbreaker wwise extract ship_sounds.bnk -o ./audio --decode
 
 ## App
 
-A Tauri desktop app lives in `app/`. React + TypeScript frontend, Rust backend. Provides a GUI for browsing P4k contents and DataCore records, exporting ships and socpak interiors, building and exporting characters (load a `.chf`, see what it holds, edit the face, export it to Blender with an outfit, install the Blender add-on), and playing audio.
+A Tauri desktop app lives in `app/`. React + TypeScript frontend, Rust backend. Provides a GUI for browsing P4k contents and DataCore records, exporting ships and socpak interiors, exporting suns, planets and moons, building and exporting characters (load a `.chf`, see what it holds, edit the face, export it to Blender with an outfit, install the Blender add-on), and playing audio.
 
 ## Building
 

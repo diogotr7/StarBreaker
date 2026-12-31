@@ -126,8 +126,8 @@ fn add_rows(bodies: &[Body], depth: usize, rows: &mut Vec<Row>, errors: &mut Vec
             }
             None => {}
         }
-        if !body.placed && row[8].is_empty() {
-            row[8] = "cannot be exported: no system file places it, so it has no sun".to_owned();
+        if row[8].is_empty() && let Some(reason) = body.export_block() {
+            row[8] = format!("cannot be exported: {reason}");
         }
         rows.push(row);
         add_rows(&body.children, depth + 1, rows, errors);
