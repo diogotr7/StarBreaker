@@ -93,6 +93,8 @@ pub(crate) struct AreaScene<'a> {
     pub colors: AreaColors<'a>,
     /// For a camera near the ground. The path of its image is relative to the export root.
     pub air: AirInside<'a>,
+    /// The season that the plants have in the colour of the ground far away, 0 to 1 over a year. The scene starts with it.
+    pub season: f64,
     pub sun_disc: SunDisc<'a>,
 }
 
@@ -338,12 +340,15 @@ impl PlanetScene<'_> {
             self.body, view_layer, collection, tool_settings, curve_points, cycles.root_ptr, world, "CYCLES",
         );
         let [width, height] = self.picture;
+        let season = self.area.map(|area| (SceneValue::Season.property().to_string(), IdPropValue::Double(area.season)));
+        let properties = allocate_idprop_blocks(ptrs, season.into_iter().collect());
         let mut record = Record::from_bytes("Scene", data);
         if let Some(tree) = compositor {
             let switches = record.whole_number("r.scemode") | RENDER_COMPOSITED;
             record.ptr("compositing_node_group", tree).text("view_settings.view_transform", "Standard").number("r.scemode", switches as f64);
         }
         record
+            .ptr("id.properties", properties.as_ref().map_or(0, |properties| properties.root_ptr))
             .ptr("camera", camera)
             .number("r.xsch", width.into())
             .number("r.ysch", height.into())
@@ -352,6 +357,9 @@ impl PlanetScene<'_> {
         write_scene(out, ptrs, scene, record.into_bytes());
         write_block(out, b"DATA", 0, curve_points, 3, &build_motion_blur_shutter_curve_points());
         write_cycles_scene_props(out, &cycles);
+        if let Some(properties) = &properties {
+            write_idprop_blocks(out, properties);
+        }
         write_block(out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings, 1, &build_tool_settings());
         write_block(out, b"DATA", SDNA_IDX_VIEW_LAYER, view_layer, 1, &build_view_layer("ViewLayer", base, layer_collection));
         write_block(out, b"DATA", SDNA_IDX_BASE, base, 1, &build_base(objects[0]));
@@ -387,7 +395,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use crate::pipeline::blend_assembly::planet_clouds::PlanetCloudVolume;
-    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, SunStep, TextureAtlas, Water};
+    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CloudSunMap, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, SunStep, TextureAtlas, Water};
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -494,8 +502,9 @@ mod tests {
                 ground: 6360.0, layer: [6370.0, 6420.0], shift: 0.0, noise_ratio: 0.4, improved_shaping: true, shape_control: 1.0, erosion: 0.5, detail: by_shape, lean_turns: 0.0,
                 lean: by_shape, occlusion_strength: 5.0, occlusion_local: 0.5,
             },
-            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, fog: None, sun: [4.5; 3] },
+            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, fog: None, sun_disc: 0.0, glow: None, sun: [4.5; 3] },
             edge: CloudEdgeRule { amplitude: 0.5, density_ramp: 1.0, density_falloff: 1.0, depth_falloff: 0.1, occlusion: 0.5 },
+            sun_map: CloudSunMap { weight: 10.0, deepest: 9.0, to_ground: true, near: None },
             local_length: 1.0,
         };
         let clouds = PlanetClouds {
@@ -607,25 +616,34 @@ mod tests {
         let (ground, rest) = (one_face(0.5), one_face(-295.0));
         let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
         let air = AirInside {
-            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, fog: None, sun: [4.5; 3],
+            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, fog: None, sun_disc: 0.0, glow: None, sun: [4.5; 3],
         };
         let noise = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };
         let sun_disc = SunDisc { surface: StarSurface { color: [1.0, 0.5, 0.25], strength: 18.0, image: Some(noise) }, rotation: [0.1, 0.2, 0.3] };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None, cells: None }, air, sun_disc };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None, cells: None }, air, sun_disc, season: 0.25 };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
+        // The plants of the area start in the season that they have in the colour of the ground. A whole body has none.
+        let season = |file: &BlendFile| {
+            let properties = file.block(ptr_at(file.ids(b"SC").next().unwrap().data, layout("Scene").offset("id.properties")))?;
+            let [value] = file.list(properties.data, layout("IDProperty").offset("data.group"))[..] else { panic!("one value") };
+            assert_eq!(cstr(value.data, layout("IDProperty").offset("name"), 64), "starbreaker_season");
+            Some(f64::from_le_bytes(value.data[layout("IDProperty").offset("data.val")..][..8].try_into().unwrap()))
+        };
+        assert_eq!([&on_ground, &file].map(season), [Some(0.25), None]);
         // The faces of the area and the disc of the sun are no lamps for Cycles.
         assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 2);
         has_images(&on_ground, &["air_sky.exr", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "noise.exr", "r.exr", "sky.world.exr"]);
         // The air in front of the sky and of the ground has the shadow of the clouds, if a camera in the air sees them.
         let under_clouds = BlendFile::parse(&PlanetScene { area: Some(area), surface, ..scene.clone() }.write().unwrap()).unwrap();
         // The air has the switch a second time, for the rays that bring the light from all around.
-        let in_air = ["moon1", "moon1 Air", "moon1 Air", "moon1 Area"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
+        // The flat clouds have it too: they let rays to the sun through where the air shades them (WOR-5082).
+        let in_air = ["moon1", "moon1 Air", "moon1 Air", "moon1 Area", "moon1 Clouds"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
         assert_eq!(switches(&under_clouds), in_air.into_iter().chain(of_clouds).collect::<Vec<_>>());
         // One map has the low fog for the ground, the sky and the clouds.
         let mist = FogPart { length: 0.001, doublings: 10.0, scatter: [1.0; 3], extinction: [1.0; 3] };
         let fog = GroundFog {
-            map: "Data/x/fog.exr", bottom: 0.001, height: 0.001, rayleigh: Some(mist), mie: Some(mist), mie_g: 0.5, loss: None, dims_sun: true, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3],
+            map: "Data/x/fog.exr", bottom: 0.001, height: 0.001, rayleigh: Some(mist), mie: Some(mist), mie_g: 0.5, loss: None, dims_sun: true, sky_tint: None, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3],
         };
         let air_with_fog = AirInside { fog: Some(fog), ..air };
         let BodySurface::Planet(mut planet) = surface else { panic!("a planet") };

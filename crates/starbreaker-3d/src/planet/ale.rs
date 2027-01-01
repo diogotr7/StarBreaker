@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use starbreaker_chunks::{ChunkFile, known_types::crch};
 
-use super::{Absorption, CloudScattering, CloudShape, CloudsInAir, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading, SunByAltitude};
+use super::{Absorption, CloudScattering, CloudShape, CloudsInAir, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading, SunByAltitude, SunHalo, SunMap};
 
 /// One level of a colour table: rows of RGB and gloss.
 pub(super) type Level = Vec<Vec<[u8; 4]>>;
@@ -145,8 +145,13 @@ pub(super) struct Atmosphere {
     pub radiometry: Radiometry,
     #[serde(rename = "UnifiedRaymarching")]
     pub raymarching: Raymarching,
+    /// Most files do not have it.
+    #[serde(rename = "ExtendedLightPass", default)]
+    pub extended_light_pass: Option<Enabled>,
     #[serde(rename = "SunIntensityByAltitude")]
     pub sun_by_altitude: SunSwitch,
+    #[serde(rename = "SunDisc")]
+    pub sun_halo: SunHalo,
 }
 
 /// `Surface Intensity` is not here: the light of the game does not depend on it (WOR-5001).
@@ -226,9 +231,9 @@ pub(super) fn volume_clouds(part: serde_json::Value) -> Result<Option<VolumeClou
 }
 
 #[derive(Deserialize)]
-struct Enabled {
+pub(super) struct Enabled {
     #[serde(rename = "Enabled")]
-    enabled: bool,
+    pub enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +250,8 @@ pub(super) struct VolumeClouds {
     pub textures: VolumeTextures,
     #[serde(rename = "AtmosphereLuts")]
     pub in_air: CloudsInAir,
+    #[serde(rename = "Shadows")]
+    pub sun_map: SunMap,
 }
 
 #[derive(Deserialize)]

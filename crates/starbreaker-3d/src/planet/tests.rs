@@ -110,11 +110,12 @@ pub(super) fn body_json() -> Value {
                 "Rayleigh": { "HeightScale": 3.5, "Beta": [0.1, 0.2, 0.3] },
                 "Mie": { "HeightScale": 1.0, "Beta": [0.4, 0.5, 0.6], "G": 0.7, "RampStart": 0.0, "RampDistance": 100.0 },
                 "Absorption": { "LayerHeight": 1.0, "LayerThickness": 12.0, "Beta": [0.7, 0.8, 0.9] },
-                "Shading": { "SkyIrradianceBoost": 2.0, "NightSkyIrradianceBoost": 3.0, "InscatterTint": [0.5, 0.6, 0.7] },
+                "Shading": { "SkyIrradianceBoost": 2.0, "NightSkyIrradianceBoost": 3.0, "InscatterTint": [0.5, 0.6, 0.7], "SunAngularRadius": 0.25 },
                 "NightSky": { "Brightness": 0.01, "Tint": [0.2, 0.3, 0.4] },
                 "Radiometry": { "UseSolarIrradiance": true },
                 "UnifiedRaymarching": { "UseNewMultiscatterLut": true },
                 "SunIntensityByAltitude": { "Enabled": true, "Intensity": 30.0, "Surface Intensity": 5000.0, "HighAltitude": 80.0, "LowAltitude": 3.0 },
+                "SunDisc": { "IntensityScale": 0.02, "G": 0.97, "HeightScale": 1.25 },
             },
             "cloudParams": {
                 "General": { "Enabled": false, "LayerHeight": 4.0, "Tint": [1.0, 0.5, 0.25] },
@@ -211,14 +212,23 @@ fn a_body_keeps_its_values_and_source_paths() {
     assert_eq!(planet.atmosphere.rayleigh.beta, [0.1, 0.2, 0.3]);
     assert_eq!(planet.atmosphere.absorption.layer_thickness, 12.0);
     assert_eq!(planet.atmosphere.ground, GroundBounce { reflectance: 0.1, tint: [1.0, 0.9, 0.8] });
-    assert_eq!(planet.atmosphere.shading, Shading { sky_boost: 2.0, night_sky_boost: 3.0, inscatter_tint: [0.5, 0.6, 0.7] });
+    assert_eq!(planet.atmosphere.shading, Shading { sky_boost: 2.0, night_sky_boost: 3.0, inscatter_tint: [0.5, 0.6, 0.7], sun_radius: 0.25 });
     assert_eq!(planet.atmosphere.night_sky, NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.4] });
     assert!(planet.atmosphere.solar_irradiance);
-    assert!(planet.atmosphere.new_multiscatter);
+    assert!(planet.atmosphere.new_multiscatter && !planet.atmosphere.extended_light_pass);
     assert_eq!(planet.atmosphere.sun_by_altitude, Some(SunByAltitude { intensity: 30.0, high: 80.0, low: 3.0 }));
+    assert_eq!(planet.atmosphere.sun_halo, SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 });
     let mut off = body_json();
     off["data"]["atmoParams"]["SunIntensityByAltitude"]["Enabled"] = false.into();
     assert_eq!(read(&off).unwrap().atmosphere.sun_by_altitude, None);
+    // Most files do not have this one, and one has it and it is off.
+    for enabled in [true, false] {
+        off["data"]["atmoParams"]["ExtendedLightPass"] = json!({ "Enabled": enabled, "CoverageGain": 1.0 });
+        let atmosphere = read(&off).unwrap().atmosphere;
+        assert_eq!(atmosphere.extended_light_pass, enabled);
+        // `InscatterTint` of the file.
+        assert_eq!(atmosphere.sky_tint_under_fog(), enabled.then(|| [0.5_f32, 0.6, 0.7].map(f64::from)));
+    }
 }
 
 #[test]
@@ -254,6 +264,10 @@ pub(super) fn volume_clouds() -> Value {
             "StencilMap": "textures/moon/h.dds", "TypeOffsetMap": "",
             "ShapeNoiseMap": "textures/moon/s.tif", "ShapeNoiseMin": -0.5, "ShapeNoiseMax": 1.5, "ErosionNoiseMap": "textures/moon/h.dds",
             "MipBias": { "ShapeNoise": -1.0, "ErosionNoise": -2.0 },
+        },
+        "Shadows": {
+            "OpticalDensityWeight": 8.0, "FullShadowTransmittanceThreshold": 0.001,
+            "LocalShadows": { "Enabled": true, "NumSteps": 3, "TotalDistance": 0.5, "Nonlinearity": 2.0 },
         },
         "AtmosphereLuts": {
             "MinCloudHeightScale": 0.5, "MaxCloudHeightScale": 1.5, "BetaScale": 0.5, "Albedo": 0.7, "Coverage": 0.8, "DensityMean": 0.3,
@@ -293,6 +307,7 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     assert_eq!(clouds.wind, CloudWind { speed: 90.0, noise_ratio: 0.25 });
     assert_eq!(clouds.shape.lean, CloudLean { max_offset: 4.0, scale: -2.0, bias: 0.75 });
     assert_eq!((clouds.stencil.as_deref(), clouds.type_offset), (Some(r"Data\Textures\Moon\h.dds"), None));
+    assert_eq!(clouds.sun_map, SunMap { weight: 8.0, darkest: 0.001, near: SunMapNear { enabled: true, steps: 3, length: 0.5, growth: 2.0 } });
     assert_eq!(clouds.shape_noise, CloudNoise { path: r"Data\Textures\Moon\s.dds".into(), range: [-0.5, 1.5], level_bias: -1.0 });
     assert_eq!((clouds.erosion_noise.range, clouds.erosion_noise.level_bias), ([0.0, 1.0], -2.0));
 

@@ -59,11 +59,13 @@ pub(super) fn package_file(id: &str, file: &str) -> String {
 /// It fails for a body whose system folder has no sky, no star or no placement of the body: the
 /// package has no made-up light.
 pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<DecomposedExport, Error> {
-    export(p4k, db, planet, None, None)
+    export(p4k, db, planet, None, 0.0, None)
 }
 
 /// The files of the package of a body with the real height of `area`. It is a package of its own, beside that of the
 /// body.
+///
+/// `season`, 0 to 1 over a year, is that in the middle of the area: of the scene and of the plants in the colour of the ground far away.
 ///
 /// `objects` are the rocks, trees and plants of the area, with the export root: the models share its index of shader graphs with
 /// the packages that are there. `None`: the area has only its ground.
@@ -71,13 +73,13 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
 /// It fails too for a body whose ground is not known ([`super::Ground`]), for an area with too many points, and for too many
 /// objects or those of another area.
 pub fn export_planet_area(
-    p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, objects: Option<(&ObjectPlan, &Path)>,
+    p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, season: f64, objects: Option<(&ObjectPlan, &Path)>,
 ) -> Result<DecomposedExport, Error> {
-    export(p4k, db, planet, Some(area), objects)
+    export(p4k, db, planet, Some(area), season, objects)
 }
 
 fn export(
-    p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>, objects: Option<(&ObjectPlan, &Path)>,
+    p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>, season: f64, objects: Option<(&ObjectPlan, &Path)>,
 ) -> Result<DecomposedExport, Error> {
     let sources = GroundSources::of(p4k, planet)?;
     let sky = Sky::of(p4k, db, planet)?;
@@ -86,7 +88,7 @@ fn export(
     let sea = SeaImages::export(p4k, planet, &mut files)?;
     let radius = f64::from(planet.radius);
     let level = sea.as_ref().map(|sea| sea.sea.level);
-    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level, &mut files)?))).transpose()?;
+    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, season, level, &mut files)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
     // The scene of an area has the sun and the body in its own axes.
     let (shot, body, sun_direction) = match &area {
@@ -120,15 +122,22 @@ fn export(
     let ground_radius = units(planet.air_radius()).into();
     // Only a camera in the air sees the low fog, and it starts there in an area.
     let fog = area.as_ref().zip(planet.ground_fog.as_ref()).map(|((_, area), fog)| {
-        let nodes = fog.nodes(planet.air_radius(), planet.volume_clouds.is_some(), area.body_axes()).map_err(|reason| planet_error(&planet.container, reason))?;
+        let sky_tint = planet.atmosphere.sky_tint_under_fog();
+        let nodes = fog.nodes(planet.air_radius(), planet.volume_clouds.is_some(), sky_tint, area.body_axes()).map_err(|reason| planet_error(&planet.container, reason))?;
         let Some(nodes) = nodes else { return Ok(None) };
         let source = normalize_source_path(p4k, &fog.textures.map);
         let image = insert_binary_file(&mut files, replace_extension(&source, ".exr"), values_exr(p4k, &fog.textures.map)?);
         Ok::<_, Error>(Some((source, image, nodes)))
     }).transpose()?.flatten();
+    // Only the sky of an area has the glow.
+    let glow = area.as_ref().map(|_| {
+        let disc = sky.sun.angular_diameter / 2.0;
+        air.sun_glow(&planet.atmosphere.sun_halo, planet.air_radius(), disc, sunlight).map_err(|reason| planet_error(&planet.container, reason))
+    }).transpose()?.flatten();
     // Only the surfaces of an area read the second image.
     let inside = light_inside.as_deref().map(|light| AirInside {
         fog: fog.as_ref().map(|(_, map, fog)| GroundFog { map, ..*fog }),
+        glow,
         ..air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight)
     });
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
@@ -179,7 +188,7 @@ fn export(
         body_rotation: body.rotation,
         area: area.as_ref().zip(inside).zip(star.as_ref()).map(|(((_, area), air), (star, image, turn))| AreaScene {
             body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, colors: area.colors(), air,
-            sun_disc: SunDisc { surface: star.nodes(image.as_deref()), rotation: *turn },
+            sun_disc: SunDisc { surface: star.nodes(image.as_deref()), rotation: *turn }, season: area.season,
         }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),
@@ -223,9 +232,12 @@ fn export(
             record["air"][name] = json!(image);
         }
     }
+    if let Some(glow) = &glow {
+        record["air"]["sun_glow"] = json!({ "intensity": glow.amount, "g": glow.g, "height_scale": glow.scale * planet.air_radius() });
+    }
     if let Some((source, image, fog)) = &fog {
         let [bottom, height] = [fog.bottom, fog.height].map(|length| length * planet.air_radius());
-        record["air"]["ground_fog"] = json!({ "source": source, "image": image, "lowest_top": bottom, "highest_top": bottom + height, "dims_sun": fog.dims_sun });
+        record["air"]["ground_fog"] = json!({ "source": source, "image": image, "lowest_top": bottom, "highest_top": bottom + height, "dims_sun": fog.dims_sun, "dims_sky": fog.sky_tint.is_some() });
     }
     if let Some((objects, _)) = &objects {
         record["objects"] = objects.record();

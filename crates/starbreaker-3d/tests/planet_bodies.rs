@@ -47,6 +47,11 @@ fn every_body_reads() {
         ids(&planets, |planet| planet.atmosphere.new_multiscatter),
         ["nyx1", "pyro1", "pyro2", "pyro3", "pyro4", "pyro5e", "stanton1", "stanton1b", "stanton3", "stanton4"],
     );
+    // The soft edge of the day on a surface (WOR-5082).
+    let sun_radius = |wanted: f32| ids(&planets, |planet| planet.atmosphere.shading.sun_radius == wanted);
+    assert_eq!(sun_radius(1.0), ["ellis3", "pyro3", "stanton2a", "stanton3b", "stanton4"]);
+    assert_eq!([sun_radius(0.15), sun_radius(0.1)], [["stanton1b"], ["pyro2"]]);
+    assert_eq!(sun_radius(0.05).len(), planets.len() - 7);
     // The ground that you see is over the ground of the air, or as good as at it.
     assert_eq!(ids(&planets, |planet| planet.ocean_offset > 0.0), ["pyro5d"]);
     assert!(planets.iter().all(|planet| planet.ocean_offset <= 0.25));
@@ -55,6 +60,20 @@ fn every_body_reads() {
         let planet = planets.iter().find(|planet| planet.id == id).unwrap();
         assert!((6360e6 / planet.air_radius() - view_scale).abs() < 1e-3, "{id}");
     }
+    // The glow around the sun: the first number of `SunDiscPhaseConstants` in GPU frames, with the height of the camera in the game's
+    // planet of 6360 km (WOR-4743, WOR-4761, WOR-4968, WOR-4973, WOR-5036).
+    for (id, height, constant) in [
+        ("stanton4", 0.876, 4.301_029_91e-5), ("stanton4", 3.171, 3.229_619_69e-5), ("stanton4", 11.127, 1.196_801_26e-5), ("stanton4", 31.809, 9.059_652_94e-7),
+        ("stanton2b", 41.007, 2.828_296_6e-6), ("nyx1", 11.080, 3.341_102_91e-6),
+    ] {
+        let planet = planets.iter().find(|planet| planet.id == id).unwrap();
+        let halo = &planet.atmosphere.sun_halo;
+        let [amount, g, scale] = [halo.intensity, halo.g, halo.height_scale].map(f64::from);
+        let phase = 3.0 / (8.0 * std::f64::consts::PI) * (1.0 - g * g) / (2.0 + g * g);
+        let found = amount * (-height / (scale * 6360e3 / planet.air_radius())).exp() * phase;
+        assert!((found / constant - 1.0).abs() < 1e-3, "{id} at {height}: {found}, in the game {constant}, {halo:?}");
+    }
+    assert!(planets.iter().all(|planet| planet.atmosphere.sun_halo.intensity > 0.0));
     assert_eq!(
         ids(&planets, |planet| planet.ocean.as_ref().is_some_and(|ocean| ocean.frozen)),
         ["pyro6", "stanton2c", "stanton4", "stanton4c"],
@@ -66,6 +85,7 @@ fn every_body_reads() {
     assert_eq!(clouds(|clouds| clouds.moves()), clouds(|clouds| clouds.dynamic), "the wind moves the clouds that change");
     let in_fog = ["nyx1", "pyro1", "pyro3", "pyro4", "pyro5a", "pyro5b", "pyro5d", "pyro5e", "pyro5f", "pyro6", "stanton1", "stanton1b", "stanton2b", "stanton3", "stanton4"];
     assert_eq!(ids(&planets, |planet| planet.ground_fog.is_some()), in_fog);
+    assert_eq!(ids(&planets, |planet| planet.atmosphere.extended_light_pass), ["nyx1"]);
     assert_eq!(ids(&planets, |planet| planet.ground_fog.as_ref().is_some_and(|fog| fog.dissipation.scale != 0.0)), ["nyx1"]);
     for planet in &planets {
         // The far pass of a gas giant reads both images.

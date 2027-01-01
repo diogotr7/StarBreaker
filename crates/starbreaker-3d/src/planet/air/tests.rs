@@ -6,7 +6,7 @@ use starbreaker_nodes::AirInsideLayout;
 use super::*;
 use crate::planet::air_images::image_of_sky;
 use crate::planet::images::tests::read;
-use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading, ale, tests::volume_clouds};
+use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading, SunHalo, ale, tests::volume_clouds};
 
 fn atmosphere() -> Atmosphere {
     Atmosphere {
@@ -15,11 +15,13 @@ fn atmosphere() -> Atmosphere {
         rayleigh: Rayleigh { height_scale: 4.0, beta: [0.004, 0.009, 0.02] },
         mie: Mie { height_scale: 1.5, beta: [0.005, 0.004, 0.003], g: 0.6, ramp_start: 100.0, ramp_distance: 2000.0 },
         absorption: Absorption { layer_height: 6.0, layer_thickness: 8.0, beta: [0.002, 0.001, 0.0005] },
-        shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8] },
+        shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8], sun_radius: 0.0 },
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
         solar_irradiance: false,
         new_multiscatter: true,
+        extended_light_pass: false,
         sun_by_altitude: None,
+        sun_halo: SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 },
     }
 }
 
@@ -111,11 +113,13 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         rayleigh: Rayleigh { height_scale: 0.5, beta: [0.0006, 0.0007, 0.001] },
         mie: Mie { height_scale: 0.5, beta: [0.014, 0.019, 0.025], g: 0.2, ramp_start: 8.0, ramp_distance: 30.0 },
         absorption: Absorption { layer_height: 0.0, layer_thickness: 0.0, beta: [0.0; 3] },
-        shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
+        shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3], sun_radius: 0.0 },
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
         solar_irradiance: false,
         new_multiscatter: true,
+        extended_light_pass: false,
         sun_by_altitude: None,
+        sun_halo: SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 },
     };
     let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
     assert_light(air.sun_through(ground, 1.0), [0.91957, 0.89296, 0.86125], "sun 1");
@@ -158,6 +162,24 @@ fn a_cloud_has_the_sun_of_its_height() {
     // Over the ground the sun sets later.
     assert_eq!(air.cloud_light(1.0, -0.05)[0], DVec3::ZERO);
     assert!(air.cloud_light(1.01, -0.05)[0].x > 0.0);
+}
+
+/// The horizon covers a part of a wide sun on a surface only (WOR-5082). At `SunAngularRadius` 1 and the ground the part is the smooth step of 0.5 + sine / 2.
+#[test]
+fn a_wide_sun_is_weaker_on_a_surface_only() {
+    let [hard, narrow, wide] = [0.0, 0.05, 1.0].map(|sun_radius| {
+        let mut atmosphere = atmosphere();
+        atmosphere.shading.sun_radius = sun_radius;
+        Air::new(&atmosphere, RADIUS).unwrap()
+    });
+    for (sun_height, part) in [(0.1, 0.57475), (0.5, 0.84375), (0.8, 0.972), (1.0, 1.0)] {
+        let sun = hard.sun_light(1.0, sun_height);
+        assert_eq!(hard.sun_on_surface(1.0, sun_height), sun);
+        assert!(narrow.sun_on_surface(1.0, sun_height).abs_diff_eq(sun, 1e-12));
+        assert!(wide.sun_on_surface(1.0, sun_height).abs_diff_eq(sun * part, 1e-7), "{sun_height}");
+        assert_eq!(wide.sun_light(1.0, sun_height), sun);
+        assert_eq!(wide.sky_light(1.0, sun_height), hard.sky_light(1.0, sun_height));
+    }
 }
 
 /// The clouds of `planet::tests` in the made-up air. The numbers are those of a copy of the shader with 8192 rays (WOR-4803). They are
@@ -291,4 +313,18 @@ fn the_image_of_the_sky_has_the_light_of_each_height() {
     let [ground, high] = [63, 30].map(|line| light([110, line]));
     assert_eq!(ground.0, 1.0);
     assert!(high.0 > 1.01 && high.1.cmplt(ground.1).all(), "{ground:?} {high:?}");
+}
+
+/// The height is scaled with the body, and the tint is that of the air. A body can have no glow.
+#[test]
+fn the_glow_of_the_sun_is_that_of_the_data() {
+    let air = Air::new(&atmosphere(), RADIUS).unwrap();
+    let halo = SunHalo { intensity: 0.5, g: 0.75, height_scale: 2.0 };
+    let glow = |halo: &SunHalo| air.sun_glow(halo, RADIUS, 0.016, DVec3::splat(3.0));
+    let wanted = SunGlow { amount: 0.5, scale: 0.0025, g: 0.75, disc: 0.016, sun: [3.0; 3], tint: air.tint.into() };
+    assert_eq!(glow(&halo), Ok(Some(wanted)));
+    assert_eq!(glow(&SunHalo { intensity: 0.0, ..halo }), Ok(None));
+    for broken in [SunHalo { height_scale: 0.0, ..halo }, SunHalo { g: 1.0, ..halo }, SunHalo { intensity: -1.0, ..halo }] {
+        assert!(glow(&broken).unwrap_err().contains("SunDisc"));
+    }
 }

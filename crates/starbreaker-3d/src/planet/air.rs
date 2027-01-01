@@ -19,7 +19,7 @@
 //!   and `part` is how much of a light that is 1 everywhere the air scatters to that point.
 //! - On a body with `UseNewMultiscatterLut` off, `many` and the light of the sky on the ground come from the older rule of the game, which adds
 //!   the light order by order (`orders`, [`Air::add_orders`]).
-//! - The ground has the light of the sun through the air and the light of the sky.
+//! - The ground has the light of the sun through the air and the light of the sky. That sun has a soft edge of the day ([`Air::sun_on_surface`]), the one in the air does not.
 //! - Some bodies have a second table of `many`, with clouds in the air (`clouded`, [`Air::under`]). The light that the air
 //!   sends to a viewer or to a cloud comes from that one. The light of the sky on the ground does not (WOR-4803).
 //!
@@ -31,9 +31,9 @@ use std::f64::consts::PI;
 
 use glam::DVec3;
 use rayon::prelude::*;
-use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside};
+use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside, SunGlow};
 
-use super::{Atmosphere, VolumeClouds};
+use super::{Atmosphere, SunHalo, VolumeClouds};
 use clouded::CloudedLayer;
 use orders::Sent;
 
@@ -77,6 +77,8 @@ pub(super) struct Air {
     /// By day and by night.
     sky_boost: [f64; 2],
     tint: DVec3,
+    /// `SunAngularRadius`.
+    pub sun_disc: f64,
     /// The sum of the three densities up to the top, by length of the way and height.
     depths: Table,
     /// `None` while it is made.
@@ -174,6 +176,7 @@ impl Air {
             night: rgb(atmosphere.night_sky.tint) * f64::from(atmosphere.night_sky.brightness),
             sky_boost: [atmosphere.shading.sky_boost, atmosphere.shading.night_sky_boost].map(f64::from),
             tint: rgb(atmosphere.shading.inscatter_tint),
+            sun_disc: atmosphere.shading.sun_radius.into(),
             depths: Table { size: [0, 0], values: Vec::new() },
             many: None,
             clouded: None,
@@ -242,8 +245,23 @@ impl Air {
                 height: absorption.height, half_thickness: absorption.half_thickness, extinction: absorption.absorb.into(),
             }),
             fog: None,
+            sun_disc: self.sun_disc,
+            glow: None,
             sun: (self.tint * sun).into(),
         }
+    }
+
+    /// The glow around the disc of the sun for a camera inside the air: the game scales its height as those of the air. `disc` is the angle
+    /// between the centre of the disc and its edge, `sun` the light of the lamp and `radius` that of [`Air::new`].
+    pub(super) fn sun_glow(&self, halo: &SunHalo, radius: f64, disc: f64, sun: DVec3) -> Result<Option<SunGlow>, String> {
+        let [amount, g, scale] = [halo.intensity, halo.g, halo.height_scale].map(f64::from);
+        if amount == 0.0 {
+            return Ok(None);
+        }
+        if !(amount.is_finite() && amount > 0.0 && scale.is_finite() && scale > 0.0 && g.abs() < 1.0) {
+            return Err(format!("SunDisc of the air is {halo:?}"));
+        }
+        Ok(Some(SunGlow { amount, scale: scale * 1000.0 / radius, g, disc, sun: sun.into(), tint: self.tint.into() }))
     }
 
     /// The light at a point of the air that each part of it scatters.
@@ -381,6 +399,18 @@ impl Air {
     /// The sunlight at a point, 0 behind the ground.
     pub(super) fn sun_light(&self, radius: f64, sun_height: f64) -> DVec3 {
         self.sun_color * self.sun_through(radius, sun_height)
+    }
+
+    /// The sunlight on a surface at a point: `LightPassPS` of the game takes the part of a disc that the horizon does not cover (`ComputeSunDiscFraction`).
+    /// With `SunAngularRadius` 1 that is 0.5 at the horizon and 0.86 at 30 degrees. Seven GPU frames have it (WOR-5082, the contract has the numbers).
+    pub(super) fn sun_on_surface(&self, radius: f64, sun_height: f64) -> DVec3 {
+        let light = self.sun_light(radius, sun_height);
+        if self.sun_disc == 0.0 {
+            return light;
+        }
+        let edge = (1.0 / radius).min(1.0);
+        let place = ((sun_height + side_of(edge)) / (2.0 * edge * self.sun_disc) + 0.5).clamp(0.0, 1.0);
+        light * (place * place * (3.0 - 2.0 * place))
     }
 
     /// The part of the sun that comes to a point, 0 behind the ground.

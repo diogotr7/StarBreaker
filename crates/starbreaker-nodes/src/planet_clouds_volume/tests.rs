@@ -8,6 +8,7 @@ use crate::planet_air_inside::tests::{picture, sum, AIR_INSIDE, RADIUS};
 use crate::planet_air_shadow::tests::change;
 use crate::planet_clouds_camera::{CLOUD_CAMERA, CLOUD_DOME, DOME_RADIUS};
 use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
+use crate::planet_clouds_sun::NearSteps;
 use crate::planet_clouds_way::CloudMesh;
 
 /// The colour of the extinction is strong, so a mix-up of the channels shows.
@@ -26,6 +27,7 @@ pub(crate) fn volume() -> CloudVolume<'static> {
     CloudVolume {
         density, air: AIR_INSIDE, tint: None, scatter: SCATTER, extinction: EXTINCTION,
         edge: CloudEdgeRule { amplitude: 0.0, density_ramp: 1.0, density_falloff: 12.0, depth_falloff: 0.05, occlusion: 0.5 },
+        sun_map: CloudSunMap { weight: 10.0, deepest: 11.5, to_ground: false, near: Some(NearSteps { count: 4, length: 7.0, growth: 3.0 }) },
         local_length: 2.0, phases: PHASES, light_tint: [1.0, 0.5, 0.9], sun_color: [1.0, 1.25, 0.5], sun: SUN, sun_shell: AIR.shell, sun_axes: AIR.sun_axes,
         controls: CloudControls { object: 0xD1, volume: "clouds_3d", space: "clouds_3d_space", time: Some(("cloud_time", 0.25)) },
     }

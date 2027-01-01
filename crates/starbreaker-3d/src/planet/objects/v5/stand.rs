@@ -7,6 +7,7 @@ use super::super::cells::on_face;
 use super::choice::{Picked, Seat};
 use super::points::{Cell, chance};
 use super::rows::{Figure, RockRow};
+use super::site::Site;
 use super::{ObjectRulesV5, ScatteredObject};
 use crate::planet::{GroundV5, SoilLook};
 
@@ -95,7 +96,7 @@ impl ObjectRulesV5 {
             rotation: rotation.as_quat(),
             size: mix(figure.scale, size) as f32,
             health: health.map(|health| health.clamp(0.0, 1.0) as f32),
-            season: self.season(seat) as f32,
+            season: self.season(seat.site) as f32,
             ground_height: seat.site.ground.height as f32,
             number: place.number as f32,
             look: SoilLook { ground: with_gloss(soil), bedrock: with_gloss(bedrock), cover: self.surfaces.look(group, soil) },
@@ -110,8 +111,7 @@ impl ObjectRulesV5 {
     }
 
     /// `CalculateSeasonOffset`.
-    fn season(&self, seat: &Seat) -> f64 {
-        let site = seat.site;
+    pub(super) fn season(&self, site: &Site) -> f64 {
         let [low, high] = SEASON_HEIGHTS;
         let height = ((site.ground.height - low) / (high - low)).clamp(0.0, 1.0);
         let from_equator = site.up.z.abs().min(1.0).asin() * std::f64::consts::FRAC_2_PI;

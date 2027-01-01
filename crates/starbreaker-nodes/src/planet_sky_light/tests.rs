@@ -8,13 +8,13 @@ use starbreaker_blend::PtrAlloc;
 use crate::planet_air::side_of;
 use crate::planet::tests::{assert_near, Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{light_at, picture, AIR_INSIDE, RADIUS};
-use crate::{has_setting, AirInsideLayout, AirShell, Ground, GroundAir, Library, LightInside, PlanetSurface, Sea, SeaLook, Water};
+use crate::{has_setting, AirInside, AirInsideLayout, AirShell, Ground, GroundAir, Library, LightInside, PlanetSurface, Sea, SeaLook, Water};
 
 const SUN: [f64; 3] = [PI, 2.0 * PI, 3.0 * PI];
 const TOP: f64 = RADIUS * AIR_INSIDE.top;
 
 /// The surface of the output that Cycles or EEVEE draws. Blender takes the output for the engine before the one for all.
-fn drawn(tree: &NodeTree, in_cycles: bool) -> SocketRef {
+pub(crate) fn drawn(tree: &NodeTree, in_cycles: bool) -> SocketRef {
     let outputs: Vec<usize> = (0..tree.nodes().len()).filter(|node| tree.node_ref(*node).idname() == "ShaderNodeOutputMaterial").collect();
     let of = |target: &str| outputs.iter().find(|node| has_setting(tree.node_ref(**node), "target", target)).copied();
     let output = of("CYCLES").filter(|_| in_cycles).or_else(|| of("ALL"));
@@ -22,7 +22,7 @@ fn drawn(tree: &NodeTree, in_cycles: bool) -> SocketRef {
 }
 
 /// The light of the shader, and what it lets through.
-fn shaded(reader: &Reader, (node, _): SocketRef) -> [[f64; 3]; 2] {
+pub(crate) fn shaded(reader: &Reader, (node, _): SocketRef) -> [[f64; 3]; 2] {
     let shader = |input: usize| shaded(reader, reader.tree.source((node, input)).unwrap());
     let both = |a: [[f64; 3]; 2], b: [[f64; 3]; 2], [first, second]: [f64; 2]| -> [[f64; 3]; 2] {
         std::array::from_fn(|part| std::array::from_fn(|channel| a[part][channel] * first + b[part][channel] * second))
@@ -50,7 +50,7 @@ fn sky_at(radius: f64, sun_height: f64) -> [f64; 3] {
 }
 
 /// The image with it.
-fn sky_picture() -> Picture {
+pub(crate) fn sky_picture() -> Picture {
     let size @ [columns, lines] = AirInsideLayout::SKY_SIZE;
     let texel = |index: usize| {
         let (radius, sun_height) = AirInsideLayout::new(AIR_INSIDE.top).sky_place([index % columns, index / columns]);
@@ -76,9 +76,13 @@ enum Ray {
 
 /// What a ray gets that starts at `from` and leaves the air at `to`, in units of the scene. The sun is at +Z.
 fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3]; 2] {
+    leaves_air(&AIR_INSIDE, from, to, ray, in_cycles)
+}
+
+fn leaves_air(air: &AirInside, from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3]; 2] {
     let mut library = Library::default();
     let shell = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: RADIUS, top: AIR_INSIDE.top, mie_g: 0.5, sun: SUN };
-    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE), None);
+    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(air), None);
     let way: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
     let length = way.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
     let (inside, sky) = (picture(), sky_picture());
@@ -109,6 +113,28 @@ fn a_ray_from_a_place_in_the_air_gets_the_sky_and_the_sun_of_that_place() {
             assert_light(sky, [red, 2.0 * green, 3.0 * blue]);
             assert_near(through, [1.0; 3]);
             assert_light(leaves(place, to, Ray::Shadow, true)[1], light_at(LightInside::Mie, radius, sun_height));
+        }
+    }
+}
+
+/// The horizon covers a part of a wide sun for a surface, and the sky keeps its light (WOR-5082). The numbers are those of `ComputeSunDiscFraction`.
+#[test]
+fn a_wide_sun_is_weaker_on_a_surface() {
+    for (radius, sun_height) in places() {
+        let place = [side_of(sun_height), 0.0, sun_height].map(|axis| axis * radius * RADIUS);
+        let to = [0.6 * TOP, 0.0, 0.8 * TOP];
+        for disc in [1.0, 0.05] {
+            let air = AirInside { sun_disc: disc, ..AIR_INSIDE };
+            let (covers, horizon) = (1.0 / radius, -side_of(1.0 / radius));
+            let part = ((sun_height - horizon + covers * disc) / (2.0 * covers * disc)).clamp(0.0, 1.0);
+            let part = part * part * (3.0 - 2.0 * part);
+            assert!(disc < 1.0 || sun_height > 0.99 || part < 0.999, "{sun_height} {part}");
+            // 1 / radius has 32 bits in the nodes, so at the ground the horizon is exact to 3.5e-4, and the edge of the sun turns that into 1.5 / (2 disc) of it.
+            let got = leaves_air(&air, place, to, Ray::Shadow, true)[1];
+            for (got, full) in got.iter().zip(light_at(LightInside::Mie, radius, sun_height)) {
+                assert!((got - full * part).abs() < 1e-4 + full * 3.5e-4 * 0.75 / disc, "{disc}: {got}, not {}", full * part);
+            }
+            assert_eq!(leaves_air(&air, place, to, Ray::Bounce, true), leaves(place, to, Ray::Bounce, true));
         }
     }
 }

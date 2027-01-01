@@ -11,6 +11,8 @@
 //!
 //! All places and directions are in the axes of the clouds here, which are those of their object: [`Library::shade_of`] brings the line of sight into them.
 //! The materials of the sky, the ground and the clouds have the shadow. Placed objects do not: the air in front of them is short.
+//!
+//! The same way to the sun gives the shadow of the clouds on all surfaces in the air: [`Library::sun_under_clouds`].
 
 use std::f64::consts::PI;
 
@@ -87,14 +89,14 @@ impl<'a> Shade<'a> {
     }
 }
 
-/// What the steps of the air keep for the shadow, in the order of the sockets: the sunlight that all steps scatter, as one number, and for the picked step its
-/// way from the camera, the sunlight that it scatters to the camera, and the same without the phases.
+/// What the steps of the air keep for the shadow, in the order of the sockets: the sunlight that all steps scatter, as one number, and for the picked step the
+/// way from the camera to a place in it, the sunlight that it scatters to the camera, and the same without the phases.
 pub(crate) const PICKED: [&str; 4] = ["Sunlight Sum", "Picked Way", "Picked Sunlight", "Picked Even Sunlight"];
 const PICKED_VECTORS: [&str; 2] = ["Picked Sunlight", "Picked Even Sunlight"];
 /// The inputs of a step of the air that only the shadow needs, before [`PICKED`].
 pub(crate) const PICK_INPUTS: [&str; 2] = ["Noise Seed", "Step"];
 
-/// The output of a step of the air after [`PICKED`]: where the next step starts.
+/// The last output of a step of the air on a body with clouds or low fog: where the next step starts.
 pub(crate) const START_AFTER: &str = "Start After";
 
 /// The inputs or outputs of a group with these names of [`PICKED`] and [`PICK_INPUTS`].
@@ -103,21 +105,21 @@ pub(crate) fn picked_sockets(names: &[&'static str]) -> Vec<(&'static str, Socke
     names.iter().map(|name| (*name, if is_vector(name) { SocketValue::Vector([0.0; 3]) } else { SocketValue::Float(0.0) })).collect()
 }
 
-/// A step of the air: its way from the camera, its sunlight, and that without the phases.
+/// A step of the air: the way from the camera to its start, its length, its sunlight, and that without the phases.
 pub(crate) struct SunlitStep {
-    pub(crate) way: SocketRef,
+    pub(crate) start: SocketRef,
+    pub(crate) length: SocketRef,
     pub(crate) direct: SocketRef,
     pub(crate) even: SocketRef,
 }
 
 impl Library {
-    /// The clouds for a tree with a line of sight: the direction `sight` changes a little from one render sample to the next.
-    fn shade_of<'a>(&self, builder: &mut Builder, clouds: &'a CloudShade<'a>, sight: SocketRef) -> Shade<'a> {
+    /// The clouds for a tree with a line of sight: the direction `sight` changes a little from one render sample to the next. `is_on` is 1 if the clouds are on.
+    fn shade_of<'a>(&self, builder: &mut Builder, clouds: &'a CloudShade<'a>, sight: SocketRef, is_on: SocketRef) -> Shade<'a> {
         let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
         let [random, _] = builder.cloud_random(seed, VIEW_NOISE.into());
         let turn = clouds.controls.time.map(|(time, rate)| builder.control(&clouds.controls, time, Some(rate), "Turn Of Clouds"));
-        let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume").into();
-        Shade { density: &clouds.density, extinction: clouds.extinction, is_on, view: builder.cloud_view(&clouds.density, turn, random) }
+        Shade { density: &clouds.density, extinction: clouds.extinction, is_on: is_on.into(), view: builder.cloud_view(&clouds.density, turn, random) }
     }
 
     /// The air in front of a point, as [`Self::air_in_front`], with the shadow of the `clouds` in it. The point and the sight are in the axes of the shell of the air,
@@ -127,8 +129,35 @@ impl Library {
     ) -> AirSeen {
         let [position, sight] = [(position, "Position In Clouds"), (sight, "Sight In Clouds")].map(|(vector, label)| builder.from_shell(vector, axes, label));
         let sun = builder.way_to_sun(clouds.sun_shell, clouds.sun_axes);
-        let shade = self.shade_of(builder, clouds, sight);
+        let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume");
+        let shade = self.shade_of(builder, clouds, sight, is_on);
         self.air_in_front(builder, air, position, sight, sun.into(), Some(&shade))
+    }
+
+    /// The part of the sun that the clouds let through to `start`, a place in the axes of the shell of the air, in whose material this is. `ground_radius` is that of the
+    /// ground of the air in the unit of the mesh. The ray to the lamp has another direction in each render sample, and the steps move with it.
+    pub(crate) fn sun_under_clouds(&mut self, builder: &mut Builder, clouds: &CloudShade, is_on: SocketRef, start: SocketRef, ground_radius: f64) -> SocketRef {
+        let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
+        let place = builder.from_shell(start, axes, "Start In Clouds");
+        let place = builder.scaled(place.into(), (clouds.density.ground / ground_radius).into(), "");
+        let sun = builder.way_to_sun(clouds.sun_shell, clouds.sun_axes);
+        let geometry = builder.add("ShaderNodeNewGeometry");
+        let back = builder.output(geometry, "Incoming");
+        let shade = self.shade_of(builder, clouds, back, is_on);
+        let depth = self.depth_to_sun(builder, &shade, [place, sun, back]);
+        let depth = builder.number("MINIMUM", &[depth.into(), DEEPEST.into()], "");
+        let depth = builder.number("MULTIPLY", &[depth.into(), (-1.0).into()], "");
+        builder.number("EXPONENT", &[depth.into()], "Sun Through Clouds")
+    }
+
+    /// The depth of the clouds from `place` to the sun, both in the axes of the clouds and in kilometres of the game. `sight` is another direction in each render sample.
+    fn depth_to_sun(&mut self, builder: &mut Builder, shade: &Shade, [place, to_sun, sight]: [SocketRef; 3]) -> SocketRef {
+        let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
+        let [jitter, _] = builder.cloud_random(seed, WALK_NOISE.into());
+        let group = self.over_air_group(builder.ptrs, shade.density);
+        let inputs = [place, to_sun, jitter].map(Operand::from).into_iter().chain(shade.view.operands());
+        let depth = (self.group_with(builder, group, "Clouds To Sun", inputs), 0);
+        builder.number("MULTIPLY", &[depth.into(), extinction_to_sun(shade.extinction).into()], "")
     }
 
     /// What the light of the air changes by the clouds, on top of its low fog. `camera` is in radii of the ground of the air.
@@ -142,8 +171,6 @@ impl Library {
         let height = builder.measure("DOT_PRODUCT", &[place.into(), to_sun.into()], "");
         let sun_height = builder.clamped("DIVIDE", &[height.into(), radius.into()], "Sun Over Horizon");
 
-        let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
-        let [jitter, _] = builder.cloud_random(seed, WALK_NOISE.into());
         // The fog has taken its part of the light in the steps already.
         let fog = air.fog.filter(|fog| fog.dims_sun).map(|fog| {
             let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
@@ -153,10 +180,7 @@ impl Library {
             builder.fog_to_sun(&fog, &here, sun_height)
         });
         let place = builder.scaled(place.into(), shade.density.ground.into(), "Picked Place In Clouds");
-        let group = self.over_air_group(builder.ptrs, shade.density);
-        let inputs = [place, to_sun, jitter].map(Operand::from).into_iter().chain(shade.view.operands());
-        let depth = (self.group_with(builder, group, "Clouds To Sun", inputs), 0);
-        let depth = builder.number("MULTIPLY", &[depth.into(), extinction_to_sun(shade.extinction).into()], "");
+        let depth = self.depth_to_sun(builder, shade, [place, to_sun, sight]);
         let depth = builder.number("MULTIPLY", &[depth.into(), shade.is_on], "");
         let both = fog.map_or(depth, |fog| builder.number("ADD", &[depth.into(), fog.into()], "With Fog"));
         let depth = builder.number("MINIMUM", &[both.into(), DEEPEST.into()], "Depth To Sun");
@@ -235,19 +259,25 @@ impl Builder<'_> {
         let [random, _] = self.cloud_random(seed, other.into());
         let pick = self.number("MULTIPLY", &[random.into(), sum.into()], "");
         let takes = self.number("LESS_THAN", &[pick.into(), size.into()], "Takes This Step");
-        let way = self.between(way, own.way, takes, "Picked Way After");
+        // A step is taken where `random * sum < size`, so `random * sum / size` is then any number from 0 to 1, each as often: the place in the step. With only its middle the
+        // places jump where the length of a step does, in low fog, and the sky has hard edges (WOR-5108).
+        let part = self.clamped("DIVIDE", &[pick.into(), size.into()], "Part Of Step");
+        let own_way = self.number("MULTIPLY_ADD", &[part.into(), own.length.into(), own.start.into()], "Way In Step");
+        let way = self.between(way, own_way, takes, "Picked Way After");
         let [direct, even] = [(direct, own.direct), (even, own.even)].map(|(old, new)| self.mixed(old.into(), new.into(), takes, ""));
         [sum, way, direct, even]
     }
 
-    /// In the group of a step of the air: the `start` of the next step, which waits for all that this step gives on. It adds nothing. Without it
-    /// Cycles leaves the picks of all steps to the end and holds the numbers of each: 219 for the ground of an area of microTech, and it has room for 255. With too many
-    /// it draws the material as nothing, and only the log says so. With it the peak is 95 (WOR-5026, `--log cycles --log-level trace`).
-    pub(crate) fn start_after(&mut self, [light, through]: [SocketRef; 2], [sum, way, direct, even]: [SocketRef; PICKED.len()], start: SocketRef) -> SocketRef {
-        let seen = self.measure("DOT_PRODUCT", &[light.into(), through.into()], "");
-        let picked = self.measure("DOT_PRODUCT", &[direct.into(), even.into()], "");
-        let picked = self.number("MULTIPLY_ADD", &[sum.into(), way.into(), picked.into()], "");
-        let all = self.number("ADD", &[seen.into(), picked.into()], "");
+    /// In the group of a step of the air: the `start` of the next step, which waits for all that this step gives on: the light, what comes through and, with clouds, what it picks. It adds nothing. Without it
+    /// Cycles leaves the picks of all steps to the end and holds the numbers of each: more than the 255 that it has room for, for the ground of an area of microTech and for its clouds. Then
+    /// it draws the material as nothing, and only the log says so. With it the peak is 113 (WOR-5100, `--log cycles --log-level trace`).
+    pub(crate) fn start_after(&mut self, [light, through]: [SocketRef; 2], picked: Option<[SocketRef; PICKED.len()]>, start: SocketRef) -> SocketRef {
+        let mut all = self.measure("DOT_PRODUCT", &[light.into(), through.into()], "");
+        if let Some([sum, way, direct, even]) = picked {
+            let picked = self.measure("DOT_PRODUCT", &[direct.into(), even.into()], "");
+            let picked = self.number("MULTIPLY_ADD", &[sum.into(), way.into(), picked.into()], "");
+            all = self.number("ADD", &[all.into(), picked.into()], "");
+        }
         self.number("MULTIPLY_ADD", &[all.into(), 0.0.into(), start.into()], START_AFTER)
     }
 

@@ -164,7 +164,7 @@ fn export_body(
         let planet = find_planet(p4k, id)?;
         let (area, _) = choice.plan(p4k, &planet)?;
         let plan = (!choice.objects.is_empty()).then(|| plan_objects(p4k, &planet, &area, choice.objects, cancel)).transpose()?;
-        export_planet_area(p4k, db, &planet, &area, plan.as_ref().map(|plan| (plan, output_root)))?
+        export_planet_area(p4k, db, &planet, &area, 0.0, plan.as_ref().map(|plan| (plan, output_root)))?
     } else if let Some(star) = find_star(p4k, db, id)? {
         export_star(p4k, &star)?
     } else {

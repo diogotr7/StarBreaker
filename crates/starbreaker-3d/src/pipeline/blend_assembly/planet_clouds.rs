@@ -15,7 +15,7 @@ use starbreaker_blend::{IdPropValue, NodesModifier, PtrAlloc};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeGroup;
 use starbreaker_nodes::{
-    cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShade, CloudShell, CloudVolume,
+    cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShade, CloudShell, CloudSunMap, CloudVolume,
     GroundFog, Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
@@ -67,15 +67,16 @@ pub(crate) struct PlanetCloudVolume<'a> {
     /// The air around them. Its ground radius is in Blender units.
     pub air: AirInside<'a>,
     pub edge: CloudEdgeRule,
+    pub sun_map: CloudSunMap,
     pub local_length: f64,
 }
 
 impl<'a> PlanetClouds<'a> {
     /// The volume without its paths in the package, its light and its objects.
     fn as_volume(&self) -> CloudVolume<'a> {
-        let PlanetCloudVolume { density, air, edge, local_length } = self.volume;
+        let PlanetCloudVolume { density, air, edge, sun_map, local_length } = self.volume;
         CloudVolume {
-            density, air, edge, local_length, tint: None, scatter: self.scatter, extinction: self.extinction, phases: self.phases,
+            density, air, edge, sun_map, local_length, tint: None, scatter: self.scatter, extinction: self.extinction, phases: self.phases,
             light_tint: self.light_tint, sun_color: self.sun_color, sun: [0.0; 3], sun_shell: 0, sun_axes: [0; 3], controls: CloudControls { object: 0, volume: CLOUD_VOLUME, space: CLOUD_VOLUME_SPACE, time: None },
         }
     }
@@ -174,6 +175,7 @@ impl PlanetScene<'_> {
             sun_shell: sun.air_shell,
             sun_axes,
             controls,
+            air_gives_shadow: self.area.is_some(),
         });
         let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
         material.hide_from_light_samples(ptrs);

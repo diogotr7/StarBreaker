@@ -79,7 +79,7 @@ mod tree_tests;
 
 pub(crate) use detail::Detail;
 use detail::shadow_texel;
-pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
+pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, SunMap, SunMapNear, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors, middle_colors};
@@ -188,8 +188,31 @@ pub struct Atmosphere {
     /// The light that this air scatters many times is made by the newer rule of the game, with the clouds of the body in it where it has
     /// some. Else the older rule adds it order by order.
     pub new_multiscatter: bool,
+    /// `ExtendedLightPass`: the low fog changes the light of the sky on the ground. `starbreaker-nodes`, `planet_air_fog_sky.rs`, has the rule.
+    pub extended_light_pass: bool,
     /// `None`: the sun near the ground is the light of the star.
     pub sun_by_altitude: Option<SunByAltitude>,
+    pub sun_halo: SunHalo,
+}
+
+/// `SunDisc`: the glow that the sky has around the sun, for a camera in the air. It is not the disc itself. `starbreaker_nodes::SunGlow`
+/// has the rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SunHalo {
+    #[serde(rename(deserialize = "IntensityScale"))]
+    pub intensity: f32,
+    #[serde(rename(deserialize = "G"))]
+    pub g: f32,
+    /// How fast it gets weaker with the height of the camera.
+    #[serde(rename(deserialize = "HeightScale"))]
+    pub height_scale: f32,
+}
+
+impl Atmosphere {
+    /// The tint of the light that the low fog scatters down, or `None` where the fog leaves the light of the sky as it is.
+    pub(crate) fn sky_tint_under_fog(&self) -> Option<[f64; 3]> {
+        self.extended_light_pass.then(|| self.shading.inscatter_tint.map(f64::from))
+    }
 }
 
 /// `SunIntensityByAltitude`: the sun of this body gets brighter on the way down. `sun` has the rule. Heights are in kilometres.
@@ -224,6 +247,9 @@ pub struct Shading {
     pub night_sky_boost: f32,
     #[serde(rename(deserialize = "InscatterTint"))]
     pub inscatter_tint: [f32; 3],
+    /// How far the horizon covers the sun, for the light on surfaces only. It is not the size of the sun that you see: 1 on `stanton4`, 0.05 on most bodies.
+    #[serde(rename(deserialize = "SunAngularRadius"))]
+    pub sun_radius: f32,
 }
 
 /// A second light in the air, from the side opposite to the sun.
@@ -411,7 +437,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
     }).transpose()?;
     let volume_clouds = ale::volume_clouds(volume_clouds).map_err(|error| planet_error(file, format!("volCloudParams: {error}")))?
         .map(|clouds| {
-            let ale::VolumeClouds { general, scattering, shape, animation, textures, in_air } = clouds;
+            let ale::VolumeClouds { general, scattering, shape, animation, textures, in_air, sun_map } = clouds;
             // The game adds these two only where it changes the property map.
             let changed = |field: &str, authored: &str| if animation.dynamic { optional_image(field, authored) } else { Ok(None) };
             Ok::<_, Error>(VolumeClouds {
@@ -436,6 +462,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
                 scattering,
                 shape,
                 in_air,
+                sun_map,
                 wind: CloudWind { speed: animation.wind_speed, noise_ratio: animation.noise_ratio },
             })
         })
@@ -486,7 +513,9 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             night_sky: atmosphere.night_sky,
             solar_irradiance: atmosphere.radiometry.solar_irradiance,
             new_multiscatter: atmosphere.raymarching.new_multiscatter,
+            extended_light_pass: atmosphere.extended_light_pass.is_some_and(|pass| pass.enabled),
             sun_by_altitude: atmosphere.sun_by_altitude.enabled.then_some(atmosphere.sun_by_altitude.rule),
+            sun_halo: atmosphere.sun_halo,
         },
         ocean_offset,
         ocean,

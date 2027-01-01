@@ -23,9 +23,10 @@ use starbreaker_nodes::{
 use starbreaker_p4k::MappedP4k;
 
 use super::air::Air;
-use super::ground::{Area, AreaCells, AreaMesh, AreaTextures, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
+use super::ground::{Area, AreaCells, AreaMesh, AreaTextures, BodyGround, COVER_FADE, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
 use super::ground_view::GroundView;
 use super::light_meter::Surroundings;
+use super::objects::season_of_latitude;
 use super::shot::{Shot, facing};
 use super::sun::Sky;
 use super::export::package_file;
@@ -59,6 +60,8 @@ pub(super) struct AreaGround<'a> {
     day_turn: f64,
     /// The metres from the camera between which the middle colour table comes in.
     middle_fade: [f64; 2],
+    /// The same for the colour far away.
+    far_fade: [f64; 2],
     /// The ground textures and the paths of their three images in the export.
     textures: Option<(Textures, [String; 3])>,
     /// From the axes of the scene to those of the star system.
@@ -70,6 +73,8 @@ pub(super) struct AreaGround<'a> {
     pub mesh: MeshData,
     /// The smooth rest of the body, in its own axes and around its centre.
     pub rest: MeshData,
+    /// The season in the middle of the area, 0 to 1 over a year: that of the plants in the colour of the ground far away.
+    pub season: f64,
 }
 
 /// The ground textures of a body of either tech.
@@ -105,12 +110,13 @@ pub(super) fn area_package(planet: &Planet, area: &Area) -> String {
 
 impl<'a> AreaGround<'a> {
     /// `sea_level` is in the values of the height map. It fails for a body whose ground is not known and for an area over
-    /// the limit. It writes the images of the textures to `files`.
-    pub(super) fn of(p4k: &MappedP4k, planet: &Planet, sky: &Sky, area: &'a Area, sea_level: Option<f64>, files: &mut OutputFiles) -> Result<Self, Error> {
+    /// the limit. It writes the images of the textures to `files`. `season` is that in the middle of the area.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn of(p4k: &MappedP4k, planet: &Planet, sky: &Sky, area: &'a Area, season: f64, sea_level: Option<f64>, files: &mut OutputFiles) -> Result<Self, Error> {
         if let Some(reason) = area.blocked() {
             return Err(planet_error(&planet.container, reason));
         }
-        let view = GroundView::load(p4k, planet)?;
+        let view = GroundView::load(p4k, planet, season - season_of_latitude(area.centre().into()))?;
         let ground = &view.ground;
         let (scale, offset) = (f64::from(planet.height_scale), f64::from(planet.height_negative_offset));
         let surface = Surface { ground, radius: planet.radius.into(), sea: sea_level.map(|level| (level - offset) * scale) };
@@ -121,6 +127,7 @@ impl<'a> AreaGround<'a> {
         let mesh = AreaMesh::of(area);
         let points = mesh.collect(|point| {
             let (height, colors) = ground.point(point.up, point.step);
+            let uncovered = colors.uncovered;
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
             let soil = in_steps(colors.soil);
             // The last two are for the ground textures of the tech of the body.
@@ -130,13 +137,16 @@ impl<'a> AreaGround<'a> {
                 [red, green, blue, to_byte(point.relief as f32)]
             });
             colors[5][3] = to_byte(last_alpha);
+            if on_cells {
+                colors[1][3] = to_byte(uncovered);
+            }
             (place.to_array().map(units), colors, (height / scale + offset) as f32, soil)
         });
         let soils: Vec<_> = points.iter().map(|(.., soil)| *soil).collect();
         let textures = match ground {
             // The points of the square come first.
             BodyGround::V4(_) => AreaTextures::of(p4k, planet, &soils[..(area.side() as usize).pow(2)])?.map(Textures::ByClimate),
-            BodyGround::V5(ground) => Some(Textures::OnCells(AreaCells::of(p4k, ground, area)?)),
+            BodyGround::V5(body) => Some(Textures::OnCells(AreaCells::of(p4k, &body.0, area)?)),
         };
         let textures = textures.map(|textures| {
             let package = area_package(planet, area);
@@ -180,6 +190,7 @@ impl<'a> AreaGround<'a> {
             height: origin.length() - surface.radius,
             day_turn: day_turn.rem_euclid(360.0),
             middle_fade: planet.surface.middle_colors_fade(),
+            far_fade: if on_cells { COVER_FADE } else { TEXTURE_FADE },
             textures,
             to_system,
             sun: to_system.inverse() * sky.sun.direction,
@@ -187,6 +198,7 @@ impl<'a> AreaGround<'a> {
             shot,
             mesh: with(vertices, mesh.faces, layers),
             rest: with(rest, mesh.rest_faces, Vec::new()),
+            season,
         })
     }
 
@@ -224,7 +236,7 @@ impl<'a> AreaGround<'a> {
         let units = |fade: [f64; 2]| fade.map(|metres| metres / METERS_PER_UNIT);
         let origin = self.frame.origin / METERS_PER_UNIT;
         AreaColors {
-            fades: GroundFades { middle: units(self.middle_fade), far: units(TEXTURE_FADE) },
+            fades: GroundFades { middle: units(self.middle_fade), far: units(self.far_fade) },
             textures: match &self.textures {
                 Some((Textures::ByClimate(textures), images)) => Some(textures.nodes(images.each_ref().map(String::as_str), origin.to_array())),
                 _ => None,
@@ -265,6 +277,7 @@ impl<'a> AreaGround<'a> {
             "full_relief_to": FULL_RELIEF.to_degrees(),
             "relief_ends_at": NO_RELIEF.to_degrees(),
             "day_turn": self.day_turn,
+            "season": self.season,
             "sun_direction": self.sun.to_array(),
             "layers": self.mesh.layers.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
             "colors": {
@@ -272,7 +285,7 @@ impl<'a> AreaGround<'a> {
                 "middle": GROUND_COLOR_MIDDLE,
                 "far": GROUND_COLOR,
                 "close_to_middle": self.middle_fade,
-                "to_far": TEXTURE_FADE,
+                "to_far": self.far_fade,
             },
         });
         if let Some((textures, images)) = &self.textures {
@@ -338,7 +351,7 @@ mod tests {
             let planet = find_planet(&p4k, id).unwrap();
             let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 4000.0, Some(50.0)).unwrap();
             let sky = Sky::of(&p4k, &db, &planet).unwrap();
-            let scene = AreaGround::of(&p4k, &planet, &sky, &area, None, &mut OutputFiles::new()).unwrap();
+            let scene = AreaGround::of(&p4k, &planet, &sky, &area, 0.0, None, &mut OutputFiles::new()).unwrap();
             let air = Air::new(&planet.atmosphere, planet.air_radius()).unwrap();
 
             let [latitude, longitude] = area.place().map(f64::to_radians);
@@ -350,7 +363,7 @@ mod tests {
             // The sun is east of the area by the hour of the package.
             let hour = (sun.y.atan2(sun.x) - longitude).to_degrees().rem_euclid(360.0);
             assert!((hour - MORNING).abs() < 1e-6, "{id}: {hour}");
-            let view = GroundView::load(&p4k, &planet).unwrap();
+            let view = GroundView::load(&p4k, &planet, 0.0).unwrap();
             let camera = up * view.surface(up, area.step()) + on_body(scene.shot.position);
             let to_camera = on_body(scene.shot.position).normalize();
             let wanted: DVec3 = Surroundings::of(&view, camera).light(&air, planet.air_radius(), to_camera, sun).into_iter().sum();

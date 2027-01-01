@@ -12,7 +12,9 @@
 //! From close by the game puts an image of the ground on each small cell: `cells` says which one, `area_cells` puts them into the
 //! package of an area, and the material shows them.
 //!
-//! What is not in the rule: rivers, ground that was shaped by hand, and plants and stones that colour the ground from far away.
+//! The plants and the rocks that colour the ground from far away are not in `color`: [`GroundV5::point`] lays them over it, with [`FarCover`].
+//!
+//! What is not in the rule: rivers and ground that was shaped by hand.
 
 mod area_cells;
 mod cells;
@@ -36,7 +38,7 @@ pub(in crate::planet) use area_cells::AreaCells;
 pub(in crate::planet) use scatter::{GroundImage, ScatterSite};
 pub use settings::GroundV5Settings;
 
-use self::color::Under;
+use self::color::SNOW;
 use self::relief::{CellKey, Corner, Shape, from_above};
 use self::rock::Rock;
 use self::settings::MIDDLE_LAYERS;
@@ -47,10 +49,14 @@ use super::processor::height_part;
 use super::{Area, GroundColors, mean_color, splat_cells};
 use crate::Error;
 use crate::planet::images::{colors, height_values, map_values, read_dds};
+use crate::planet::objects::{FarCover, Painted};
 use crate::planet::{Planet, planet_error};
 
 /// The numbers of the types map go in steps of this many of its 256 values.
 const TYPE_STEP: u8 = 64;
+/// Metres from the camera between which the plants and the rocks come into the colour of the ground. The program sets it for all bodies of planet tech v5
+/// (`fDistantDrawDistClose`, with the constants of the shader `PlanetTerrainPixelShader_V5`).
+pub(in crate::planet) const COVER_FADE: [f64; 2] = [160.0, 200.0];
 /// Cells of the middle grid that are kept. Points next to each other are in the same few cells.
 const KEPT_CELLS: usize = 4096;
 
@@ -227,22 +233,17 @@ impl GroundV5 {
         area.collect(|up| self.at(up, area.step()).height as f32)
     }
 
-    /// The mean colour of the ground around a point, for points that are `step` metres apart.
-    pub(super) fn mean_color(&self, up: DVec3, step: f64) -> [f32; 3] {
-        let [color] = mean_color(&self.mapping, self.tile_texels(), up, step, |up, step| [self.color_at(up, &self.at(up, step), step)]);
-        color
-    }
-
-    /// [`Self::height`] and the mean colours of the ground around the point. For a fine step both are of the same point.
-    pub(super) fn point(&self, up: DVec3, step: f64) -> (f64, GroundColors) {
+    /// [`Self::height`] and the mean colours of the ground around the point, for points that are `step` metres apart. For a fine step both are of the same
+    /// point. `cover` is that of the same body.
+    pub(in crate::planet) fn point(&self, cover: &FarCover, up: DVec3, step: f64) -> (f64, GroundColors) {
         let point = self.at(up, step);
         let fine = step <= self.mapping.texel(up, self.tile_texels());
-        let [far, bare, stone, rock, [rock_shows, ..]] = if fine {
-            self.near_colors(up, &point, step)
+        let [far, close, bare, stone, rock, [rock_shows, uncovered, _]] = if fine {
+            self.all_colors(cover, up, &point, step)
         } else {
-            mean_color(&self.mapping, self.tile_texels(), up, step, |up, step| self.near_colors(up, &self.at(up, step), step))
+            mean_color(&self.mapping, self.tile_texels(), up, step, |up, step| self.all_colors(cover, up, &self.at(up, step), step))
         };
-        (point.height, GroundColors { close: far, middle: far, far, bare, stone, rock, rock_shows, ..GroundColors::default() })
+        (point.height, GroundColors { close, middle: close, far, bare, stone, rock, rock_shows, uncovered, ..GroundColors::default() })
     }
 
     fn tile_texels(&self) -> usize {
@@ -261,18 +262,27 @@ impl GroundV5 {
         self.color_of(up, &point.shape, &point.soil, point.normal, point.rock, step).to_array().map(|channel| channel as f32)
     }
 
-    /// The colour that one sees from far away, those under the images of the ground: the bare ground, loose rock and the layer of bare rock. The last one is also
-    /// the colour of the cells with rock around the layer, with the image of the top there. The first number after them is 1 where the layer shows.
-    fn near_colors(&self, up: DVec3, point: &Point, step: f64) -> [[f32; 3]; 5] {
+    /// The colour that one sees from far away, with the plants, the same without them, and those under the images of the ground: the bare ground, loose rock and the
+    /// layer of bare rock. The last one is also the colour of the cells with rock around the layer, with the image of the top there. The first number after them
+    /// is 1 where the layer shows, and the second one the part of the ground that the plants leave.
+    fn all_colors(&self, cover: &FarCover, up: DVec3, point: &Point, step: f64) -> [[f32; 3]; 6] {
         let cell = self.cell_number(up);
-        let Under { bare, stone, .. } = self.under_images(up, &point.shape, &point.soil, point.normal, cell, step);
+        let under = self.under_images(up, &point.shape, &point.soil, point.normal, cell, step);
         let (shows, place) = match point.rock {
             Rock::Shown { image, uv } => (1.0, (image, uv)),
             Rock::None | Rock::Covered => (0.0, (1, (from_above(up) * self.units() * f64::from(self.settings.projection.scale)).to_array())),
         };
         let rock = self.rock_color_of(up, &point.shape, place, step);
-        let far = if shows == 1.0 { rock } else { self.baked_color(up, &point.shape, &point.soil, point.normal, cell, step) };
-        [far, bare, stone, rock, DVec3::new(shows, 0.0, 0.0)].map(|color| color.to_array().map(|channel| channel as f32))
+        let bare_ground = |color| (color, Painted { color: DVec3::ZERO, rest: 1.0 });
+        let (close, painted) = if shows == 1.0 {
+            bare_ground(rock)
+        } else if self.has_snow(&point.shape, &point.soil, cell, step) {
+            bare_ground(DVec3::splat(SNOW))
+        } else {
+            (under.baked(), cover.paint(self, up, self.site_of(up, point), under.stone, step))
+        };
+        let far = painted.color + close * painted.rest;
+        [far, close, under.bare, under.stone, rock, DVec3::new(shows, painted.rest, 0.0)].map(|color| color.to_array().map(|channel| channel as f32))
     }
 }
 

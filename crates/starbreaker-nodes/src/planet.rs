@@ -45,7 +45,8 @@ pub(crate) const LINEAR: &str = "Linear Rec.709";
 /// The layer of an area with the colour of its ground far from the camera. The alpha is the part of all three colours, over the
 /// colour from space.
 pub const GROUND_COLOR: &str = "Ground Colour";
-/// The same close to the camera, and between the two: see [`GroundFades`]. Their alpha is not read.
+/// The same close to the camera, and between the two: see [`GroundFades`]. The alpha of the close one is read only for a tech v5 body, whose far colour has the plants
+/// and the rocks in it: the part of the ground between them.
 pub const GROUND_COLOR_CLOSE: &str = "Ground Colour Close";
 pub const GROUND_COLOR_MIDDLE: &str = "Ground Colour Middle";
 /// The layer of an area with the height of its ground, also under the sea, in the values of the height map.
@@ -254,9 +255,11 @@ impl Library {
             let way = builder.number("MAXIMUM", &[way.into(), 0.0.into()], "");
             builder.number("MINIMUM", &[way.into(), 1.0.into()], label)
         });
+        let uncovered = builder.output(close, "Alpha");
         let [close, middle, far_color] = [close, middle, far].map(|node| builder.output(node, "Color"));
         let near = builder.mixed(close.into(), middle.into(), to_middle, "Colour With Ground Texture");
-        let mut color = builder.mixed(near.into(), far_color.into(), to_far, "Colour At Distance");
+        // The images of a tech v5 body lie under what its far colour has more.
+        let mut color = if cells.is_some() { near } else { builder.mixed(near.into(), far_color.into(), to_far, "Colour At Distance") };
         let part = builder.output(far, "Alpha");
         let mut finish = None;
         if let Some(textures) = textures {
@@ -280,7 +283,9 @@ impl Library {
             let rock_shows = builder.output(rock, "Alpha");
             let [bare, stone, rock] = [bare, stone, rock].map(|node| builder.output(node, "Color"));
             let textured;
-            (color, textured) = self.celled_ground(builder, cells, &UnderCells { plain: color, bare, stone, rock, rock_shows, distance });
+            let ground;
+            (ground, textured) = self.celled_ground(builder, cells, &UnderCells { plain: near, bare, stone, rock, rock_shows, distance });
+            color = builder.covered_far_away(ground, close, far_color, uncovered, to_far);
             finish = Some(textured);
         }
         (color, part, finish)
@@ -323,6 +328,19 @@ impl Builder<'_> {
         let node = self.labelled("ShaderNodeVertexColor", layer);
         self.set(node, "layer_name", Setting::Text(layer));
         node
+    }
+
+    /// The `ground` with the plants and the rocks over it that the game paints on it far away. They are the `far` colour without the part of the `bare` ground in
+    /// it, which is what they leave `uncovered`.
+    fn covered_far_away(&mut self, ground: SocketRef, bare: SocketRef, far: SocketRef, uncovered: SocketRef, to_far: SocketRef) -> SocketRef {
+        let between = self.scaled(bare.into(), uncovered.into(), "");
+        let painted = self.vector("SUBTRACT", &[far.into(), between.into()], "Plants And Rocks");
+        let painted = self.scaled(painted.into(), to_far.into(), "");
+        let covered = self.number("SUBTRACT", &[1.0.into(), uncovered.into()], "");
+        let covered = self.number("MULTIPLY", &[covered.into(), to_far.into()], "Covered Part");
+        let left = self.number("SUBTRACT", &[1.0.into(), covered.into()], "");
+        let ground = self.scaled(ground.into(), left.into(), "");
+        self.vector("ADD", &[ground.into(), painted.into()], "Ground With Plants And Rocks")
     }
 
     /// The place of the direction `up` on a global map: `u = 0.5 + atan2(-y, -x) / 2 pi`, `v = 0.5 + asin(z) / pi`.

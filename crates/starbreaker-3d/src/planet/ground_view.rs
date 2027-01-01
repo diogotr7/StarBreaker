@@ -39,13 +39,13 @@ pub struct GroundView {
 }
 
 impl GroundView {
-    /// It fails for a body whose ground is not known ([`Planet::ground_block`]).
-    pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
+    /// It fails for a body whose ground is not known ([`Planet::ground_block`]). `season` is that of [`BodyGround::load`].
+    pub fn load(p4k: &MappedP4k, planet: &Planet, season: f64) -> Result<Self, Error> {
         let sea = Sea::load(p4k, planet)?.map(|sea| {
             let height = (sea.level - f64::from(planet.height_negative_offset)) * f64::from(planet.height_scale);
             (sea, height)
         });
-        Ok(Self { ground: BodyGround::load(p4k, planet)?, radius: planet.radius.into(), highest: highest_ground(planet)?, sea })
+        Ok(Self { ground: BodyGround::load(p4k, planet, season)?, radius: planet.radius.into(), highest: highest_ground(planet)?, sea })
     }
 
     /// The whole body: the longitude goes from -180 on the left to 180 on the right, the latitude from 90 at the top to

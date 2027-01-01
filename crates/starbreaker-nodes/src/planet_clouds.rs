@@ -22,7 +22,8 @@
 //! the clouds ([`AirLayout`]). What is behind the clouds, the air too, is dimmed by them.
 //!
 //! The inner side of the shell shows nothing, but it takes the light from a shadow ray: so the clouds give shadow.
-//! Such a ray goes to the sun, so its depth is that to the sun with the way of the ray.
+//! Such a ray goes to the sun, so its depth is that to the sun with the way of the ray. In the package of an area, in Cycles and with the clouds on, the
+//! volume does that for rays that start in the air ([`crate::planet_sky_light`]), and this layer lets them through.
 //! The object can turn, and the clouds drift. For that reason the way to the sun comes from three empties, as in
 //! [`crate::planet_water`].
 //!
@@ -71,6 +72,8 @@ pub struct CloudShell<'a> {
     pub sun_axes: [u64; 3],
     /// What the user can change.
     pub controls: CloudControls<'a>,
+    /// The shell of the air shades what is in the air, as it does in the package of an area.
+    pub air_gives_shadow: bool,
 }
 
 /// The light that a cloud scatters many times is a sum of octaves: the first is one scatter, and each other one is
@@ -169,6 +172,12 @@ impl Library {
         // Only a camera outside the air sees the outer side of this shell.
         let is_volume = builder.control(&shell.controls, shell.controls.space, None, "Clouds As Volume");
         let hidden = builder.number("MULTIPLY", &[sees.into(), is_volume.into()], "Volume Shows Instead");
+        let hidden = if shell.air_gives_shadow {
+            let passes = builder.passes_to_sun(shell, &line, path);
+            builder.number("MAXIMUM", &[hidden.into(), passes.into()], "Lets Ray Through")
+        } else {
+            hidden
+        };
         let clear = (builder.clear(""), 0);
         let in_cycles = builder.mix_shader(hidden, (sum, 0), clear, "Flat Clouds");
         self.cycles_output(&mut builder, in_cycles);
@@ -188,6 +197,19 @@ impl Builder<'_> {
         let way = self.number("MULTIPLY", &[side.into(), line.down.into()], "");
         let way = self.scaled(line.sight.into(), way.into(), "");
         self.vector("ADD", &[line.nearest_point.into(), way.into()], "Up At Clouds")
+    }
+
+    /// 1 for a ray to a lamp from a place in the air, while the clouds are on: the shell of the air has dimmed it by them.
+    fn passes_to_sun(&mut self, shell: &CloudShell, line: &SightLine, path: usize) -> SocketRef {
+        let [is_shadow, length] = ["Is Shadow Ray", "Ray Length"].map(|name| self.output(path, name));
+        let length = self.number("MULTIPLY", &[length.into(), (1.0 / shell.radius).into()], "");
+        let back = self.scaled(line.sight.into(), length.into(), "");
+        let start = self.vector("SUBTRACT", &[line.position.into(), back.into()], "Start Of Ray");
+        let radius = self.measure("LENGTH", &[start.into()], "");
+        let in_air = self.number("GREATER_THAN", &[(shell.air.top * shell.air.ground_radius / shell.radius).into(), radius.into()], "Starts In Air");
+        let is_on = self.control(&shell.controls, shell.controls.volume, None, "Clouds As Volume");
+        let passes = self.number("MULTIPLY", &[in_air.into(), is_shadow.into()], "");
+        self.number("MULTIPLY", &[passes.into(), is_on.into()], "Shaded By Air")
     }
 
     /// The length of a way through a shell, in thicknesses, where `up` is the cosine between the way and up.

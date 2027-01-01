@@ -10,6 +10,7 @@ use super::super::mapping::{longitude_latitude_uv, pole_axes};
 use super::super::tile_value;
 use super::GroundV5;
 use super::relief::{Shape, from_above};
+use super::scatter::BEACH_SOIL;
 
 /// From this value of the mask down the ground is rock, and from the second one down its images have their full strength.
 pub(super) const ROCK_MASK: f64 = 0.5;
@@ -81,7 +82,7 @@ impl GroundV5 {
         let (mut size, mut number) = (size, shape.base.kinds.soil);
         if sphere.beach_additive > 0.0 && shape.beach > 0.0 && shape.base.kinds.beach > 0.0 {
             size += ((size + pebbles(shape.beach)).clamp(0.0, 1.0) - size) * shape.beach.clamp(0.0, 1.0);
-            number = 0;
+            number = BEACH_SOIL;
         }
         let tile = tile / TILE_SOIL + 0.5;
         let [most, least] = self.settings.exposed_soil.map(f64::from);
