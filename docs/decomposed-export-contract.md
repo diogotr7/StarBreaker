@@ -3594,7 +3594,7 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
 | `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
-| `Data/<container>.air_inside.exr` | The package of an area only. The light at each height of the air, for a camera inside it, 32-bit float, linear, see [Air](#air). |
+| `Data/<container>.air_inside.exr` | The package of an area, and that of a body with clouds. The light at each height of the air, for a camera inside it and for the clouds as a volume, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map, see [Clouds](#clouds). |
 | `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
 | `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
@@ -3639,7 +3639,7 @@ rest. All lengths are in metres.
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
 | `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
-| `air.inside` | The package of an area only: the image for a camera inside the air. |
+| `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
@@ -3843,7 +3843,8 @@ and the light that is scattered many times. A column is a height of the sun over
 ### Clouds
 
 Eleven bodies with a package have clouds: `nyx1`, `pyro1` to `pyro5`, `stanton1`, `stanton1b`, `stanton2`, `stanton3` and `stanton4`. The game draws them as a volume
-(`PlanetVolumetricClouds` shaders, `volCloudParams` of the container). The package has them as one flat layer. No pattern is made up: all of it
+(`PlanetVolumetricClouds` shaders, `volCloudParams` of the container). The package has them as a volume for the camera in Cycles, see [Clouds as a volume](#clouds-as-a-volume),
+and as one flat layer for all else, which the rest of this section is about. No pattern is made up: all of it
 comes from the maps and the noise of the game.
 
 **Use**
@@ -3867,7 +3868,10 @@ No sun and no weather come into it: the wind map is empty on each body. `ellis3`
 `GlobalPropertyMapUOffset`: the 6 is in no shader and in no setting of the clouds. It is measured in 5 GPU frames of microTech and Hurston, up to 574 seconds. Only Hurston has a shift in its file, 0.3.
 A fixed wind also leans both noises. It does not depend on the time, see [Clouds as a volume](#clouds-as-a-volume), step 4.
 
-In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Nothing in the file reads it yet.
+In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Drivers in the materials of the clouds read it: give it keyframes, and the clouds move.
+The volume follows the two steps above. The flat layer, and so the shadow, turns as a whole, which is only close.
+
+**Fast setting.** The custom property `clouds_3d` of `<body> Clouds` is 1. **Set it to 0 and the camera sees the flat layer again**, which renders much faster but shows nothing to a camera inside the air.
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
 
@@ -3894,7 +3898,7 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
 
 **Limits**
 
-- The camera must be outside the shell. From the inside it shows nothing.
+- The camera must be outside the shell of the flat layer. From the inside it shows nothing. The volume works from each place.
 - **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. The light of the package against that of the game, red, green and blue:
   in the thickest clouds (the game lets less than 2 % through) 1.14, 1.12, 1.06; at 2 to 10 % 1.01, 1.03, 1.05; at 10 to 30 % 1.05, 1.02, 1.02. Nothing in the rule is fitted to that frame.
   In the thickest clouds the flat layer is the cause: the same rule in a volume, with the even light of air with no clouds, gave 0.96, 0.97 and 1.03 for the light of the clouds.
@@ -3957,6 +3961,23 @@ The level of a noise for a length *l* between two pixels, in kilometres of the g
 
 `lean.turns` = −`MaxOffset` / (2π × (`air.ground_radius` + `clouds.top_height`)). The game binds this turn in GPU frames of microTech (−10 / 1012 radians), Hurston (−5 / 1015) and Crusader (−35 / 7618), which has no wind.
 It was not seen for a wind under 0, which only ArcCorp has.
+
+**In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_volume.rs` and `planet_clouds_density.rs`). `<body> Clouds` has three children. Each is a sphere whose material goes through a piece of the line of sight, and only camera rays
+in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
+
+| Object | For a camera | It shows |
+|---|---|---|
+| `<body> Clouds Floor` | in the air | the clouds in front of a sphere at the bottom of the layer |
+| `<body> Clouds Ceiling` | in the air | the clouds in front of a sphere at the top of the layer that the floor does not have |
+| `<body> Clouds Space` | outside the air | all clouds of the line |
+
+- There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. **Cycles has no room for more steps**: the render then ends at once, and only the log says so.
+- Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.
+- The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
+  The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.
+- A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
+  in Blender's settings: it reads the sharpest level, which needs more samples.
+- Clouds do not cover a mountain or a ship that is inside the layer: a line that ends in the layer meets none of the three spheres in front of that end.
 
 ### Placed objects
 

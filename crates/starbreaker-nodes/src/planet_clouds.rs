@@ -25,6 +25,9 @@
 //! Such a ray goes to the sun, so its depth is that to the sun with the way of the ray.
 //! The object can turn, and the clouds drift. For that reason the way to the sun comes from three empties, as in
 //! [`crate::planet_water`].
+//!
+//! In Cycles the camera sees the volume ([`crate::planet_clouds_volume`]) in place of this layer, if the user has not turned that off. The cloud time turns
+//! the whole layer. The stencil and the type offset do not turn in the game, so the layer is only about right at other times than 0.
 
 use std::f64::consts::{E, PI};
 
@@ -36,6 +39,7 @@ use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet::LINEAR;
 use crate::planet_air::{AirLayout, AirSeen, AirShell, SightLine};
+use crate::planet_clouds_volume::CloudControls;
 use crate::surface::TextureFile;
 
 /// What the shell of the clouds reads.
@@ -65,6 +69,8 @@ pub struct CloudShell<'a> {
     pub sun_shell: u64,
     /// Three empties that turn as that object does, on +X, +Y and +Z of the shell, all at the same distance.
     pub sun_axes: [u64; 3],
+    /// What the user can change.
+    pub controls: CloudControls<'a>,
 }
 
 /// The light that a cloud scatters many times is a sum of octaves: the first is one scatter, and each other one is
@@ -106,7 +112,11 @@ impl Library {
 
         let line = builder.sight_line(shell.radius);
         let up = builder.crossing(&line);
-        let uv = builder.map_uv_of(up);
+        let mut uv = builder.map_uv_of(up);
+        if let Some((time, rate)) = shell.controls.time {
+            let turn = builder.control(&shell.controls, time, Some(rate), "Turn Of Clouds");
+            uv = builder.moved_map(uv, turn);
+        }
         let layer = self.planet_image(&mut builder, &TextureFile::data(shell.layer.to_string()), uv, "Cloud Layer", "REPEAT");
         let [density, edge, occlusion] = builder.split("ShaderNodeSeparateColor", layer);
 
@@ -119,7 +129,9 @@ impl Library {
         let straight = builder.scaled([extinction_to_sun(shell.extinction); 3].into(), density.into(), "");
         let [to_sun, on_ray] = [(sun_way, "Depth To Sun"), (way, "Depth On Ray To Sun")].map(|(way, label)| builder.scaled(straight.into(), way.into(), label));
 
-        let direct = builder.octaves(&shell.phases, place.to_sun, to_viewer, to_sun, sunlight);
+        let direct = builder.octaves(&shell.phases, place.to_sun, &mut |builder, attenuation| {
+            builder.sun_in_clouds(&shell.phases, attenuation, to_viewer, to_sun, sunlight)
+        });
         let direct = builder.vector("MULTIPLY", &[direct, shell.sun_color.into()], "Sunlight In Clouds");
         let even = builder.mean_through(to_viewer);
         let even = builder.scaled(even.into(), occlusion.into(), "");
@@ -153,6 +165,12 @@ impl Library {
         let sum = builder.add("ShaderNodeAddShader");
         builder.link((emission, 0), (sum, 0));
         builder.link((transparent, 0), (sum, 1));
+        let is_camera = builder.output(path, "Is Camera Ray");
+        let is_volume = builder.control(&shell.controls, shell.controls.volume, None, "Clouds As Volume");
+        let hidden = builder.number("MULTIPLY", &[is_camera.into(), is_volume.into()], "Volume Shows Instead");
+        let clear = (builder.clear(""), 0);
+        let in_cycles = builder.mix_shader(hidden, (sum, 0), clear, "Flat Clouds");
+        self.cycles_output(&mut builder, in_cycles);
         self.surface_output(ptrs, &mut tree, (sum, 0), false, false);
         arrange(&mut tree);
         self.mark_used(&tree);
@@ -192,7 +210,9 @@ impl Builder<'_> {
         self.vector("DIVIDE", &[taken.into(), depth.into()], "Mean Through")
     }
 
-    fn octaves(&mut self, phases: &CloudPhases, sight_to_sun: SocketRef, to_viewer: SocketRef, to_sun: SocketRef, sunlight: SocketRef) -> Operand {
+    /// The sunlight of all octaves. `sun` gives that of an octave without its phases, by its factor on the depth to the sun: for the
+    /// backward part, and for what the forward part has on top.
+    pub(crate) fn octaves(&mut self, phases: &CloudPhases, sight_to_sun: SocketRef, sun: &mut dyn FnMut(&mut Self, f64) -> [SocketRef; 2]) -> Operand {
         // How much of one part goes into the other one.
         let [into_backward, into_forward] = [1.0 - 2.0 * phases.preferred, 2.0 * phases.preferred - 1.0].map(|share| share.max(0.0));
         let mut sum = Operand::from([0.0; 3]);
@@ -206,7 +226,7 @@ impl Builder<'_> {
             // With the attenuation 1 all octaves have the same light.
             let lit = match last {
                 Some((of, lit)) if of == attenuation => lit,
-                _ => self.sun_in_clouds(phases, attenuation, to_viewer, to_sun, sunlight),
+                _ => sun(self, attenuation),
             };
             last = Some((attenuation, lit));
             for (light, phase) in lit.into_iter().zip([backward, more]) {
@@ -221,13 +241,20 @@ impl Builder<'_> {
     fn sun_in_clouds(&mut self, phases: &CloudPhases, attenuation: f64, to_viewer: SocketRef, to_sun: SocketRef, sunlight: SocketRef) -> [SocketRef; 2] {
         let depth = self.vector("MULTIPLY_ADD", &[to_sun.into(), [attenuation; 3].into(), to_viewer.into()], "");
         let deeper = self.vector("ADD", &[depth.into(), to_sun.into()], "");
-        let ways = if phases.air_octaves { [attenuation, attenuation + 1.0] } else { [1.0; 2] };
-        let [backward, forward] = [(depth, ways[0]), (deeper, ways[1])].map(|(depth, ways)| {
+        let [backward, forward] = [(depth, attenuation), (deeper, attenuation + 1.0)].map(|(depth, depths)| {
             let mean = self.mean_through(depth);
-            let sun = if ways == 1.0 { sunlight } else { self.vector("POWER", &[sunlight.into(), [ways; 3].into()], "Sun Through Air Of Octave") };
+            let sun = self.sun_of_octave(phases, depths, sunlight);
             self.vector("MULTIPLY", &[mean.into(), sun.into()], "")
         });
         [backward, self.vector("MULTIPLY", &[forward.into(), phases.forward_through.into()], "Forward Through Near Cloud")]
+    }
+
+    /// What the air lets through from the sun, for a part that has the depth of the cloud to the sun `depths` times.
+    pub(crate) fn sun_of_octave(&mut self, phases: &CloudPhases, depths: f64, sunlight: SocketRef) -> SocketRef {
+        if !phases.air_octaves || depths == 1.0 {
+            return sunlight;
+        }
+        self.vector("POWER", &[sunlight.into(), [depths; 3].into()], "Sun Through Air Of Octave")
     }
 
     /// The phase times `factor`.

@@ -97,8 +97,8 @@ fn export(
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
-    // Only the camera of an area can be inside the air.
-    let light_inside = area.as_ref().map(|_| {
+    // The camera of an area can be inside the air, and the clouds are in it.
+    let light_inside = (area.is_some() || clouds.is_some()).then(|| {
         let image = image_inside(&air).ok_or_else(no_air)?;
         Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, ".air_inside.exr"), image))
     }).transpose()?;
@@ -133,7 +133,7 @@ fn export(
             sea: sea.as_ref().map(|sea| sea.nodes(planet)),
             reflectance: planet.surface.specular,
             air,
-            clouds: clouds.as_ref().map(|clouds| clouds.scene(&air)),
+            clouds: clouds.as_ref().zip(inside).map(|(clouds, inside)| clouds.scene(&air, inside)),
             sun: SunLamp {
                 place: place(sun_direction * radius * LAMP_PLACE),
                 color: sky.sun.color,
@@ -159,7 +159,9 @@ fn export(
     }
     if let Some((_, area)) = &area {
         record["area"] = area.record(&area_object(&planet.id));
-        record["air"]["inside"] = light_inside.as_deref().into();
+    }
+    if let Some(image) = &light_inside {
+        record["air"]["inside"] = image.as_str().into();
     }
     if let Some((objects, _)) = &objects {
         record["objects"] = objects.record();

@@ -189,7 +189,12 @@ impl<'a> Reader<'a> {
                     name => panic!("{name}"),
                 }
             }
-            "ShaderNodeTexWhiteNoise" => self.instance.iter().find(|(name, _)| *name == data.label).unwrap_or_else(|| panic!("no random numbers")).1,
+            "ShaderNodeTexWhiteNoise" => match self.instance.iter().find(|(name, _)| *name == data.label) {
+                Some((_, value)) => *value,
+                // The value of this node is the first channel of its colour.
+                None if data.outputs().nth(output).unwrap().name == "Value" => [white_noise(a(), b()[0])[0]; 3],
+                None => white_noise(a(), b()[0]),
+            },
             "ShaderNodeTangent" => MESH_AXES[0],
             "ShaderNodeNormalMap" => MESH_AXES[1],
             "NodeGroupInput" => self.group_inputs[output],
@@ -233,7 +238,7 @@ impl<'a> Reader<'a> {
             "ShaderNodeMath" => {
                 // One operand: the second socket is there, and Blender does not read it.
                 let (a, b) = (a()[0], b()[0]);
-                [match () {
+                let result = match () {
                     () if is("MULTIPLY") => a * b,
                     () if is("SUBTRACT") => a - b,
                     () if is("MULTIPLY_ADD") => a * b + c()[0],
@@ -255,8 +260,13 @@ impl<'a> Reader<'a> {
                     () if is("LESS_THAN") => f64::from(a < b),
                     () if is("MODULO") => if b == 0.0 { 0.0 } else { a % b },
                     () if is("GREATER_THAN") => f64::from(a > b),
+                    () if is("FRACT") => a - a.floor(),
+                    () if is("COSINE") => a.cos(),
+                    () if is("SINE") => a.sin(),
                     () => panic!("node {}", data.name()),
-                }; 3]
+                };
+                // `use_clamp`.
+                [if data.custom2 == 0 { result } else { result.clamp(0.0, 1.0) }; 3]
             }
             "ShaderNodeSeparateXYZ" | "ShaderNodeSeparateColor" => [a()[output]; 3],
             "ShaderNodeCombineXYZ" => [a()[0], b()[0], c()[0]],
@@ -266,7 +276,8 @@ impl<'a> Reader<'a> {
                 assert!(filters || has_setting(data, "interpolation", "Closest"));
                 let repeats = has_setting(data, "extension", "REPEAT");
                 assert!(repeats || has_setting(data, "extension", "EXTEND"));
-                let (_, picture) = self.pictures.iter().find(|(label, _)| *label == data.label).unwrap();
+                let name = if data.outputs().nth(output).unwrap().name == "Alpha" { format!("{} Alpha", data.label) } else { data.label.to_string() };
+                let (_, picture) = self.pictures.iter().find(|(label, _)| *label == name).unwrap_or_else(|| panic!("no picture for {name}"));
                 let [u, v, _] = a();
                 if filters { picture.sample([u, v], repeats) } else { picture.texel([u, v]) }
             }
@@ -277,6 +288,16 @@ impl<'a> Reader<'a> {
 
 /// The tangent, Blender's bitangent and the normal of the mesh at the point.
 const MESH_AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// Three numbers from 0 to 1 that look random, the same ones for the same place.
+fn white_noise(at: [f64; 3], w: f64) -> [f64; 3] {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    std::array::from_fn(|channel| {
+        let mut hasher = DefaultHasher::new();
+        (at.map(f64::to_bits), w.to_bits(), channel).hash(&mut hasher);
+        hasher.finish() as f64 / u64::MAX as f64
+    })
+}
 
 fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
     std::array::from_fn(|axis| value(a[axis], b[axis]))

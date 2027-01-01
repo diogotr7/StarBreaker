@@ -9,12 +9,12 @@
 //! - what the clouds as a volume need ([`VolumeImages`]).
 
 use serde_json::{Value as Json, json};
-use starbreaker_nodes::CloudPhases;
+use starbreaker_nodes::{AirInside, CloudPhases};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::{Air, GAME_RADIUS};
 use super::air_images::AirImages;
-use super::cloud_images::VolumeImages;
+use super::cloud_images::{VolumeImages, edge_rule};
 use super::cloud_map::{CloudMap, texel_length};
 use super::cloud_volume::Volume;
 use super::clouds::{CloudRule, Map, VolumeClouds};
@@ -22,7 +22,7 @@ use super::images::read_map;
 use super::{Planet, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, normalize_source_path, replace_extension, rgb_to_exr};
-use crate::pipeline::blend_assembly::{PlanetAir, PlanetClouds};
+use crate::pipeline::blend_assembly::{PlanetAir, PlanetCloudVolume, PlanetClouds};
 
 /// The clouds of a body and their exported images, as export paths.
 pub(super) struct CloudImages<'a> {
@@ -48,6 +48,10 @@ pub(super) struct CloudImages<'a> {
     /// The part of the body that they hide.
     cover: f64,
     volume: VolumeImages,
+    /// The turns of the clouds in a second, if the wind moves them.
+    turns_per_second: Option<f64>,
+    /// `LocalAsymmetryEstimateUnitLength` in kilometres of the game.
+    local_length: f64,
 }
 
 impl<'a> CloudImages<'a> {
@@ -91,10 +95,13 @@ impl<'a> CloudImages<'a> {
             sun_color: air.sun_color.to_array(),
             cover: map.cover(extinction.element_sum() / 3.0),
             volume,
+            turns_per_second: clouds.moves().then(|| clouds.turns_per_second(planet.air_radius())),
+            local_length: rule.local_length,
         }))
     }
 
-    pub(super) fn scene(&self, air: &PlanetAir) -> PlanetClouds<'_> {
+    /// `inside` is the air of the body around them.
+    pub(super) fn scene<'s>(&'s self, air: &PlanetAir, inside: AirInside<'s>) -> PlanetClouds<'s> {
         let [rayleigh, mie, light] = &self.air;
         let scattering = &self.clouds.scattering;
         PlanetClouds {
@@ -105,7 +112,11 @@ impl<'a> CloudImages<'a> {
             seen_radius: self.seen_radius,
             top: self.top,
             thickness: self.thickness,
-            moves: self.clouds.moves(),
+            turns_per_second: self.turns_per_second,
+            volume: PlanetCloudVolume {
+                density: self.volume.density(self.clouds), air: inside, edge: edge_rule(self.clouds),
+                local_length: self.local_length,
+            },
             scatter: self.scatter,
             extinction: self.extinction,
             light_tint: self.light_tint,

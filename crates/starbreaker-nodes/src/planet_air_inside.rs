@@ -6,8 +6,9 @@
 //! in [`STEPS`] steps with no noise. They have the densities as formulas, and read the light that is at a height of the air
 //! from one image ([`AirInsideLayout`]).
 //!
-//! The nodes are two groups: the way from the camera to the point, and in it one step of the sum. They give no light and
-//! let all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
+//! The nodes are three groups: the way from the camera to the point, in it a way with a known start and length, which the clouds use
+//! too ([`Library::air_on_way`]), and in that one step of the sum. The first gives no light and
+//! lets all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
 //! from the camera: such a ray finds the light of the sky in the shell ([`crate::planet_sky_light`]). A placed object gets them in its
 //! own material ([`crate::object_air`]).
 //!
@@ -134,13 +135,19 @@ impl Library {
         AirSeen { light: (node, 0), through: (node, 1) }
     }
 
-    /// The group of the whole way. A file has one body, so one name is enough.
+    /// The same for a way that is known: from `camera` in the direction `sight`, with the length `way`, all in ground radii.
+    pub(crate) fn air_on_way(&mut self, builder: &mut Builder, air: &AirInside, [camera, sight]: [SocketRef; 2], to_sun: Operand, way: SocketRef) -> AirSeen {
+        let group = self.way_group(builder.ptrs, air);
+        let node = self.group_with(builder, group, "Air On Way", [camera.into(), sight.into(), to_sun, way.into()]);
+        AirSeen { light: (node, 0), through: (node, 1) }
+    }
+
+    /// The group of the way from the camera. A file has one body, so one name is enough.
     fn air_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
         const NAME: &str = "SB Air In Front";
         if let Some(group) = self.group(NAME) {
             return group;
         }
-        let step = self.step_group(ptrs, air);
         let vector = SocketValue::Vector([0.0; 3]);
         let mut group = NodeGroup::new(ptrs, NAME, &[("Position", vector), ("Sight", vector), ("To Sun", vector)], &[("Light", vector), ("Through", vector)]);
         let input = group.input_node(ptrs, [0.0; 2]);
@@ -161,7 +168,27 @@ impl Library {
         let shows = builder.number("MULTIPLY", &[is_inside.into(), is_camera_ray.into()], "");
         // A way with no length has no light and lets all through.
         let way = builder.number("MULTIPLY", &[distance.into(), shows.into()], "Way");
+        let seen = self.air_on_way(&mut builder, air, [camera, sight], to_sun.into(), way);
+        builder.link(seen.light, (output, 0));
+        builder.link(seen.through, (output, 1));
+        arrange(&mut group.tree);
+        self.insert(group, None)
+    }
 
+    fn way_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
+        const NAME: &str = "SB Air On Way";
+        if let Some(group) = self.group(NAME) {
+            return group;
+        }
+        let step = self.step_group(ptrs, air);
+        let vector = SocketValue::Vector([0.0; 3]);
+        let mut group = NodeGroup::new(ptrs, NAME, &[("Camera", vector), ("Sight", vector), ("To Sun", vector), ("Way", SocketValue::Float(0.0))], &[("Light", vector), ("Through", vector)]);
+        let input = group.input_node(ptrs, [0.0; 2]);
+        let output = group.output_node(ptrs, [0.0; 2]);
+        let mut builder = Builder { ptrs, tree: &mut group.tree };
+        let [camera, sight, to_sun, way] = [0, 1, 2, 3].map(|index| (input, index));
+
+        let radius_squared = builder.measure("DOT_PRODUCT", &[camera.into(), camera.into()], "Radius Squared");
         let along = builder.measure("DOT_PRODUCT", &[camera.into(), sight.into()], "Along");
         let sun_height = builder.measure("DOT_PRODUCT", &[camera.into(), to_sun.into()], "Sun Height");
         let to_sun = builder.measure("DOT_PRODUCT", &[sight.into(), to_sun.into()], "Sight To Sun");
@@ -265,7 +292,7 @@ impl Library {
     }
 
     /// The three bands of the image at a point: `square` is that of its `radius`.
-    fn light_inside(&mut self, builder: &mut Builder, air: &AirInside, square: SocketRef, radius: SocketRef, sun_height: SocketRef) -> [SocketRef; 3] {
+    pub(crate) fn light_inside(&mut self, builder: &mut Builder, air: &AirInside, square: SocketRef, radius: SocketRef, sun_height: SocketRef) -> [SocketRef; 3] {
         let layout = AirInsideLayout::new(air.top);
         // The square root of a number below 0 is 0 in Blender: a point under the ground of the air.
         let to_horizon = builder.number("SUBTRACT", &[square.into(), 1.0.into()], "");

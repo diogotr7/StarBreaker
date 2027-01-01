@@ -8,12 +8,12 @@
 //! - `<noise>.slices.png`, beside the noise in the game data: all levels of a noise volume, see [`Atlas`].
 
 use serde_json::{Value as Json, json};
-use starbreaker_nodes::extinction_to_sun;
+use starbreaker_nodes::{ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, extinction_to_sun};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::GAME_RADIUS;
 use super::cloud_volume::Volume;
-use super::clouds::{CloudNoise, CloudRule, Map};
+use super::clouds::{CloudNoise, CloudRule, Map, VolumeClouds};
 use super::images::color_exr;
 use super::{Planet, planet_error};
 use crate::Error;
@@ -84,15 +84,44 @@ fn png([width, height]: [usize; 2], texels: Vec<u8>) -> Option<Vec<u8>> {
     Some(tag_png_color_encoding(encode_png_rgba(width as u32, height as u32, texels)?, false))
 }
 
+/// The exported image of a noise, with the values that go with it.
+struct NoiseFile {
+    image: String,
+    size: [usize; 2],
+    /// [`Atlas::levels`].
+    levels: Vec<[usize; 2]>,
+    tiles: f32,
+    level_bias: f32,
+    range: [f32; 2],
+}
+
+impl NoiseFile {
+    fn record(&self) -> Json {
+        let levels: Vec<Json> = self.levels.iter().map(|[side, top]| json!({ "side": side, "top": top })).collect();
+        json!({
+            "image": self.image, "size": self.size, "slices_across": Atlas::ACROSS, "levels": levels, "tiles": self.tiles, "level_bias": self.level_bias, "range": self.range,
+        })
+    }
+
+    fn nodes(&self) -> CloudNoiseImage<'_> {
+        CloudNoiseImage {
+            image: &self.image, size: self.size, across: Atlas::ACROSS, levels: &self.levels, tiles: self.tiles.into(), level_bias: self.level_bias.into(),
+            range: self.range.map(f64::from),
+        }
+    }
+}
+
 /// The exported images, as export paths, and the values that go with them.
 pub(super) struct VolumeImages {
     property: String,
     still: Option<String>,
     types: String,
     tint: Option<String>,
-    /// The records of the shape noise and the erosion noise.
-    noises: [Json; 2],
+    /// The shape noise and the erosion noise.
+    noises: [NoiseFile; 2],
     lean: f64,
+    /// [`CloudRule::layer`].
+    layer: [f64; 2],
 }
 
 impl VolumeImages {
@@ -109,17 +138,9 @@ impl VolumeImages {
         };
         let mut noise = |noise: &CloudNoise, volume: &Volume, tiles: f32| {
             let atlas = Atlas::of(volume).ok_or_else(|| planet_error(&noise.path, "the noise of the clouds is no cube"))?;
-            let levels: Vec<Json> = atlas.levels.iter().map(|[side, top]| json!({ "side": side, "top": top })).collect();
             let image = png(atlas.size, atlas.texels).ok_or_else(|| failed(&noise.path))?;
-            Ok::<_, Error>(json!({
-                "image": insert_binary_file(files, replace_extension(&source(&noise.path), ".slices.png"), image),
-                "size": atlas.size,
-                "slices_across": Atlas::ACROSS,
-                "levels": levels,
-                "tiles": tiles,
-                "level_bias": noise.level_bias,
-                "range": noise.range,
-            }))
+            let image = insert_binary_file(files, replace_extension(&source(&noise.path), ".slices.png"), image);
+            Ok::<_, Error>(NoiseFile { image, size: atlas.size, levels: atlas.levels, tiles, level_bias: noise.level_bias, range: noise.range })
         };
         let noises = [
             noise(&clouds.shape_noise, &rule.shape_noise, clouds.shape.shape_tiles)?,
@@ -136,14 +157,40 @@ impl VolumeImages {
                 .transpose()?,
             noises,
             lean: clouds.lean(radius),
+            layer: rule.layer,
         })
+    }
+
+    /// What the nodes read for the density.
+    pub(super) fn density(&self, clouds: &VolumeClouds) -> CloudDensity<'_> {
+        let (shape, occlusion) = (&clouds.shape, &clouds.scattering.occlusion);
+        let [shape_noise, erosion_noise] = self.noises.each_ref().map(NoiseFile::nodes);
+        CloudDensity {
+            property_map: &self.property,
+            still_map: self.still.as_deref(),
+            type_map: &self.types,
+            shape_noise,
+            erosion_noise,
+            ground: GAME_RADIUS,
+            layer: self.layer,
+            shift: clouds.u_offset.into(),
+            noise_ratio: clouds.wind.noise_ratio.into(),
+            improved_shaping: shape.improved,
+            shape_control: shape.control.into(),
+            erosion: shape.erosion.into(),
+            detail: ByShape { scale: shape.blend_scale.into(), bias: shape.blend_bias.into() },
+            lean_turns: self.lean,
+            lean: ByShape { scale: shape.lean.scale.into(), bias: shape.lean.bias.into() },
+            occlusion_strength: occlusion.strength.into(),
+            occlusion_local: occlusion.local.into(),
+        }
     }
 
     /// The record `clouds.volume`. Lengths are in metres, except in what counts for each kilometre of the game.
     pub(super) fn record(&self, planet: &Planet, extinction: [f64; 3]) -> Option<Json> {
         let clouds = planet.volume_clouds.as_ref()?;
         let (shape, scattering) = (&clouds.shape, &clouds.scattering);
-        let [shape_noise, erosion_noise] = &self.noises;
+        let [shape_noise, erosion_noise] = self.noises.each_ref().map(NoiseFile::record);
         Some(json!({
             "property_map": self.property,
             "still_map": self.still,
@@ -173,6 +220,15 @@ impl VolumeImages {
                 "air_octaves": scattering.air_octaves,
             },
         }))
+    }
+}
+
+/// `EdgeAlbedoControl` for the nodes.
+pub(super) fn edge_rule(clouds: &VolumeClouds) -> CloudEdgeRule {
+    let edge = &clouds.scattering.edge;
+    CloudEdgeRule {
+        amplitude: edge.amplitude.into(), density_ramp: edge.density_ramp.into(), density_falloff: edge.density_falloff.into(),
+        depth_falloff: edge.depth_falloff.into(), occlusion: edge.occlusion.into(),
     }
 }
 
