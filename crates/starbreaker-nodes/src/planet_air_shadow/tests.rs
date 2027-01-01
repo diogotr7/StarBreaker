@@ -249,6 +249,7 @@ fn ways_to_sun() -> (Library, NodeTree) {
     let group = library.over_air_group(builder.ptrs, &clouds);
     library.group_with(&mut builder, group, "Clouds To Sun", [position, to_sun, jitter].map(Operand::from).into_iter().chain(view.operands()));
     library.cloud_sun_depth(&mut builder, &clouds, [position, to_sun, level, jitter], view);
+    library.mark_used(&tree);
     (library, tree)
 }
 
@@ -256,14 +257,14 @@ fn ways_to_sun() -> (Library, NodeTree) {
 /// sunlight is then too bright (WOR-5077): with 8 steps the air in the shadow of clouds had up to twice the light of the game.
 #[test]
 fn a_low_sun_does_not_shine_through_small_clouds() {
-    // A cloud of 40 km of the game in each 80 km along the equator.
-    let columns = 2048;
-    let cover = |column: usize| f64::from(u8::from(column % 4 == 0));
+    // A cloud of 40 km of the game in each 200 km along the equator, and through each comes about a third of the light.
+    let (columns, apart) = (2000, 10);
+    let cover = |column: usize| f64::from(u8::from(column % apart == 0));
     let field = Picture { size: [columns, 1], texels: (0..columns).map(|column| [0.5, 0.5, cover(column)]).collect() };
     let of_clouds = pictures_of_clouds();
     let pictures: Vec<_> = of_clouds.iter().map(|(label, picture)| (*label, if *label == "Cloud Property" { &field } else { picture })).collect();
     let (library, tree) = ways_to_sun();
-    let (extinction, density) = (0.55, clouds().density);
+    let (extinction, density) = (0.05, clouds().density);
     for degrees in [1.0_f64, 6.0] {
         let (up, flat) = degrees.to_radians().sin_cos();
         let sun = [up, flat, 0.0];
@@ -271,7 +272,7 @@ fn a_low_sun_does_not_shine_through_small_clouds() {
         for (label, radius) in [("Clouds To Sun", 6362.0), ("Cloud To Sun", 6380.0)] {
             let [mut got, mut wanted] = [0.0; 2];
             for index in 0..480 {
-                let longitude = f64::from(index % 48) / 48.0 * 4.0 * TAU / columns as f64;
+                let longitude = f64::from(index % 48) / 48.0 * apart as f64 * TAU / columns as f64;
                 let turn = |[x, y, z]: [f64; 3]| [x * longitude.cos() - y * longitude.sin(), x * longitude.sin() + y * longitude.cos(), z];
                 let (point, sun) = (turn([radius, 0.0, 0.0]), turn(sun));
                 let jitter = (f64::from(index) * 0.618_033_988_75).fract();
