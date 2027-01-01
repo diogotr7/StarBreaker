@@ -371,7 +371,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use starbreaker_nodes::{AirPart, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
-    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
+    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
     fn samplings(file: &BlendFile) -> usize {
@@ -590,14 +590,23 @@ mod tests {
             let shading = layout("View3D").offset("shading.use_compositor");
             let views: Vec<u8> = file.blocks().filter(|block| block.sdna == layout("View3D").sdna_index).map(|block| block.data[shading]).collect();
             assert!(!views.is_empty() && views.iter().all(|view| *view == views[0]));
-            (cstr(scene.data, at("view_settings.view_transform"), 64).to_owned(), ptr_at(scene.data, at("compositing_node_group")), views[0])
+            // `R_DOCOMP`: a render goes through the tree.
+            let in_render = Record::from_bytes("Scene", scene.data.to_vec()).whole_number("r.scemode") & 0x40 != 0;
+            (cstr(scene.data, at("view_settings.view_transform"), 64).to_owned(), ptr_at(scene.data, at("compositing_node_group")), views[0], in_render)
         };
-        assert_eq!(view(&file), ("AgX".to_owned(), 0, 0));
+        assert_eq!(view(&file), ("AgX".to_owned(), 0, 0, false));
         let display = Some(Display { chart: "Data/x/c.chart.exr", light_on_ground: 2.0 });
         let shown = BlendFile::parse(&PlanetScene { display, ..scene.clone() }.write().unwrap()).unwrap();
         has_images(&shown, &["c.chart.exr", "climate.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
-        let (transform, tree, in_views) = view(&shown);
-        assert_eq!((transform.as_str(), in_views), ("Standard", 2));
+        let (transform, tree, in_views, in_render) = view(&shown);
+        assert_eq!((transform.as_str(), in_views, in_render), ("Standard", 2, true));
+        // Blender reads the name of a view of the scene for each image of the tree, and the 3D view crashes without one.
+        let views: Vec<_> = shown.blocks().filter(|block| block.sdna == layout("SceneRenderView").sdna_index).collect();
+        let texts = |block: &Block| ["name", "suffix"].map(|field| cstr(block.data, layout("SceneRenderView").offset(field), 64).to_owned());
+        assert_eq!(views.iter().map(texts).collect::<Vec<_>>(), [["left", "_L"], ["right", "_R"]]);
+        let scene_data = shown.ids(b"SC").next().unwrap().data;
+        assert_eq!([0, 8].map(|end| ptr_at(scene_data, at("r.views") + end)), [views[0].old_ptr, views[1].old_ptr]);
+        assert_eq!([ptr_at(views[0].data, 0), ptr_at(views[1].data, 8)], [views[1].old_ptr, views[0].old_ptr]);
         let tree = shown.ids(b"NT").find(|group| group.old_ptr == tree).unwrap();
         assert_eq!((tree.id_name(), cstr(tree.data, layout("bNodeTree").offset("idname"), 64)), (starbreaker_nodes::DISPLAY_TREE, "CompositorNodeTree"));
 
