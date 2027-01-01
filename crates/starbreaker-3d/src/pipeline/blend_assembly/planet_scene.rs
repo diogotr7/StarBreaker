@@ -619,7 +619,8 @@ mod tests {
         // The air in front of the sky and of the ground has the shadow of the clouds, if a camera in the air sees them.
         let under_clouds = BlendFile::parse(&PlanetScene { area: Some(area), surface, ..scene.clone() }.write().unwrap()).unwrap();
         // The air has the switch a second time, for the rays that bring the light from all around.
-        let in_air = ["moon1", "moon1 Air", "moon1 Air", "moon1 Area"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
+        // The flat clouds have it too: they let rays to the sun through where the air shades them (WOR-5082).
+        let in_air = ["moon1", "moon1 Air", "moon1 Air", "moon1 Area", "moon1 Clouds"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
         assert_eq!(switches(&under_clouds), in_air.into_iter().chain(of_clouds).collect::<Vec<_>>());
         // One map has the low fog for the ground, the sky and the clouds.
         let mist = FogPart { length: 0.001, doublings: 10.0, scatter: [1.0; 3], extinction: [1.0; 3] };

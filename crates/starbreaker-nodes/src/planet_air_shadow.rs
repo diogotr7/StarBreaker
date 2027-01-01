@@ -113,13 +113,12 @@ pub(crate) struct SunlitStep {
 }
 
 impl Library {
-    /// The clouds for a tree with a line of sight: the direction `sight` changes a little from one render sample to the next.
-    fn shade_of<'a>(&self, builder: &mut Builder, clouds: &'a CloudShade<'a>, sight: SocketRef) -> Shade<'a> {
+    /// The clouds for a tree with a line of sight: the direction `sight` changes a little from one render sample to the next. `is_on` is 1 if the clouds are on.
+    fn shade_of<'a>(&self, builder: &mut Builder, clouds: &'a CloudShade<'a>, sight: SocketRef, is_on: SocketRef) -> Shade<'a> {
         let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
         let [random, _] = builder.cloud_random(seed, VIEW_NOISE.into());
         let turn = clouds.controls.time.map(|(time, rate)| builder.control(&clouds.controls, time, Some(rate), "Turn Of Clouds"));
-        let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume").into();
-        Shade { density: &clouds.density, extinction: clouds.extinction, is_on, view: builder.cloud_view(&clouds.density, turn, random) }
+        Shade { density: &clouds.density, extinction: clouds.extinction, is_on: is_on.into(), view: builder.cloud_view(&clouds.density, turn, random) }
     }
 
     /// The air in front of a point, as [`Self::air_in_front`], with the shadow of the `clouds` in it. The point and the sight are in the axes of the shell of the air,
@@ -129,20 +128,21 @@ impl Library {
     ) -> AirSeen {
         let [position, sight] = [(position, "Position In Clouds"), (sight, "Sight In Clouds")].map(|(vector, label)| builder.from_shell(vector, axes, label));
         let sun = builder.way_to_sun(clouds.sun_shell, clouds.sun_axes);
-        let shade = self.shade_of(builder, clouds, sight);
+        let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume");
+        let shade = self.shade_of(builder, clouds, sight, is_on);
         self.air_in_front(builder, air, position, sight, sun.into(), Some(&shade))
     }
 
     /// The part of the sun that the clouds let through to `start`, a place in the axes of the shell of the air, in whose material this is. `ground_radius` is that of the
     /// ground of the air in the unit of the mesh. The ray to the lamp has another direction in each render sample, and the steps move with it.
-    pub(crate) fn sun_under_clouds(&mut self, builder: &mut Builder, clouds: &CloudShade, start: SocketRef, ground_radius: f64) -> SocketRef {
+    pub(crate) fn sun_under_clouds(&mut self, builder: &mut Builder, clouds: &CloudShade, is_on: SocketRef, start: SocketRef, ground_radius: f64) -> SocketRef {
         let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
         let place = builder.from_shell(start, axes, "Start In Clouds");
         let place = builder.scaled(place.into(), (clouds.density.ground / ground_radius).into(), "");
         let sun = builder.way_to_sun(clouds.sun_shell, clouds.sun_axes);
         let geometry = builder.add("ShaderNodeNewGeometry");
         let back = builder.output(geometry, "Incoming");
-        let shade = self.shade_of(builder, clouds, back);
+        let shade = self.shade_of(builder, clouds, back, is_on);
         let depth = self.depth_to_sun(builder, &shade, [place, sun, back]);
         let depth = builder.number("MINIMUM", &[depth.into(), DEEPEST.into()], "");
         let depth = builder.number("MULTIPLY", &[depth.into(), (-1.0).into()], "");

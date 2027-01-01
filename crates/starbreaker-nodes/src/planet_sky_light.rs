@@ -58,7 +58,7 @@ impl Library {
         let mut lit = builder.shows_air(&AirSeen { through, light });
         let sees_sky = match shade {
             Some((clouds, is_on)) => {
-                let under_clouds = self.sun_under_clouds(builder, clouds, (in_shell, 0), inside.ground_radius);
+                let under_clouds = self.sun_under_clouds(builder, clouds, is_on, (in_shell, 0), inside.ground_radius);
                 let under_clouds = builder.scaled(through.into(), under_clouds.into(), "Sun Under Clouds");
                 let shaded = builder.add("ShaderNodeBsdfTransparent");
                 builder.link(under_clouds, (shaded, 0));
