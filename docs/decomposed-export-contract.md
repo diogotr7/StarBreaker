@@ -3658,7 +3658,7 @@ rest. All lengths are in metres.
 | `clouds.forward_through` | The part of the forward light that the cloud around a point lets through, red, green and blue. |
 | `clouds.light_tint` | The tint of the light of the clouds: `InscatterTint` of the air. |
 | `clouds.air` | The three images of the air over the clouds. |
-| `clouds.volume` | The images and values to draw the clouds as a volume, see [Clouds as a volume](#clouds-as-a-volume). Nothing in `scene.blend` reads it yet. |
+| `clouds.volume` | The images and values to draw the clouds as a volume, see [Clouds as a volume](#clouds-as-a-volume). The cloud materials of `scene.blend` use them. |
 | `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
 | `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
@@ -4001,6 +4001,7 @@ in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
 - A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
   in Blender's settings: it reads the sharpest level, which needs more samples.
 - Clouds do not cover a mountain or a ship that is inside the layer: a line that ends in the layer meets none of the three spheres in front of that end.
+- Where the bottom of the layer is at the ground (Crusader), a camera in the air sees no clouds in front of the ground: the ground hides `<body> Clouds Floor`, which has the same radius.
 
 ### Placed objects
 
