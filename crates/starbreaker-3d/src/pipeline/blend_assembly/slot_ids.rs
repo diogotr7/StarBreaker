@@ -6,7 +6,7 @@
 //! IDs, and none when it was written without them. [`object_property`] makes
 //! the scene object's copy, one entry per slot: placeholder materials are
 //! shared by name, so they cannot hold an ID. [`host_slots`] reads the host of each slot of the
-//! decal host split, which the mesh datablock holds.
+//! decal host split, which the mesh datablock holds. [`is_cards`] reads the mark of a slot that draws the cards of a far plant.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,8 +14,13 @@ use starbreaker_blend::{IdPropValue, IDP_ARRAY, IDP_INT};
 
 use super::decal_host::HOST_SLOTS_PROPERTY;
 use super::BlendMaterialSlot;
+use crate::mtl::MtlFile;
+use crate::picture_cards::draws_cards;
+use crate::types::Mesh;
 
 pub(super) const SOURCE_ID_PROPERTY: &str = "starbreaker_source_material_id";
+/// On the material of a slot with the cards of a far plant.
+pub(super) const CARDS_PROPERTY: &str = "starbreaker_picture_cards";
 const OBJECT_IDS_PROPERTY: &str = "starbreaker_source_material_ids";
 
 /// The block of the property `name` of type `kind`, in the custom properties at `properties_ptr`
@@ -42,6 +47,17 @@ fn ptr_at(data: &[u8], at: usize) -> Option<u64> {
 pub(super) fn source_id(properties_ptr: u64, data_by_ptr: &HashMap<u64, &[u8]>) -> Option<u32> {
     let value = property(properties_ptr, data_by_ptr, SOURCE_ID_PROPERTY, IDP_INT)?.get(120..124)?;
     u32::try_from(i32::from_le_bytes(value.try_into().expect("4 bytes"))).ok()
+}
+
+/// The material draws the cards of a far plant ([`CARDS_PROPERTY`]).
+pub(super) fn is_cards(properties_ptr: u64, data_by_ptr: &HashMap<u64, &[u8]>) -> bool {
+    property(properties_ptr, data_by_ptr, CARDS_PROPERTY, IDP_INT).is_some()
+}
+
+/// The property that the file of this mesh needs: one without it is of an older export.
+pub(super) fn needed_properties(mesh: &Mesh, materials: &Option<MtlFile>) -> Option<&'static str> {
+    let materials = materials.as_ref()?;
+    mesh.submeshes.iter().any(|part| draws_cards(mesh, part.material_id, materials)).then_some(CARDS_PROPERTY)
 }
 
 /// The host slot of each slot in the custom properties of a mesh. Empty: the mesh has no split.

@@ -28,6 +28,8 @@ const SETTINGS: &str = r"Engine\Config\CVarGroups\";
 const FACE_SIZE: [&str; 2] = ["sys_spec_ObjectDetail.cfg", "e_LodFaceAreaTargetSize"];
 /// A factor on [`DetailRule::percent`].
 const RATIO_SCALE: [&str; 2] = ["sys_spec_PlanetScatter.cfg", "w_Scattering_LODRatioScale"];
+/// The width of a texel of the sun's shadow map, in pixels of the picture.
+const SHADOW_TEXEL: [&str; 2] = ["sys_spec_ShadowMaps.cfg", "e_ShadowTexelWidthInPixels"];
 /// The height of the picture for which the game works out the levels, whatever the real one is. It is in the program, not in the
 /// game data (5.0.205.33738, WOR-4923).
 const PICTURE_HEIGHT: f64 = 1080.0;
@@ -130,15 +132,36 @@ fn model_box(p4k: &MappedP4k, path: &str) -> Result<[[f32; 3]; 2], Error> {
     Ok([info.model_min, info.model_max])
 }
 
+/// The width of a texel of the sun's shadow map, in pixels of the picture. It is the value of `[default]`: the shadows in the frames of the
+/// game fit that one, and not the half of it that the highest quality has (WOR-5057).
+pub(super) fn shadow_texel(p4k: &MappedP4k) -> Result<f64, Error> {
+    read_setting(p4k, SHADOW_TEXEL, at_default)
+}
+
 /// The value of a setting at the highest quality.
-fn setting(p4k: &MappedP4k, [file, name]: [&str; 2]) -> Result<f64, Error> {
+fn setting(p4k: &MappedP4k, setting: [&str; 2]) -> Result<f64, Error> {
+    read_setting(p4k, setting, highest)
+}
+
+fn read_setting(p4k: &MappedP4k, [file, name]: [&str; 2], value: fn(&str, &str) -> Option<f64>) -> Result<f64, Error> {
     let path = format!("{SETTINGS}{file}");
     let text = p4k.read_file(&path).map_err(|error| planet_error(&path, error))?;
-    highest(&String::from_utf8_lossy(&text), name).ok_or_else(|| planet_error(&path, format!("it has no number for {name}")))
+    value(&String::from_utf8_lossy(&text), name).ok_or_else(|| planet_error(&path, format!("it has no number for {name}")))
 }
 
 /// The value of `name` in the section with the highest number, or in `[default]` if that section does not have it.
 fn highest(text: &str, name: &str) -> Option<f64> {
+    let (top, found) = sections(text, name);
+    found.get(&top).or_else(|| found.get(&None))?.parse().ok()
+}
+
+/// The value of `name` in `[default]`.
+fn at_default(text: &str, name: &str) -> Option<f64> {
+    sections(text, name).1.get(&None)?.parse().ok()
+}
+
+/// The highest number of a section, and the value of `name` in each section. `None`: `[default]`.
+fn sections<'t>(text: &'t str, name: &str) -> (Option<u32>, HashMap<Option<u32>, &'t str>) {
     let (mut section, mut top, mut found) = (None, None, HashMap::new());
     for line in text.lines().map(str::trim) {
         if let Some(title) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
@@ -148,7 +171,7 @@ fn highest(text: &str, name: &str) -> Option<f64> {
             found.insert(section, value.trim());
         }
     }
-    found.get(&top).or_else(|| found.get(&None))?.parse().ok()
+    (top, found)
 }
 
 #[cfg(test)]
@@ -160,6 +183,13 @@ mod tests {
     fn a_setting_is_that_of_the_highest_quality() {
         let text = "[default]\n; a comment\n= 3\n\nsize=2.0\nother = 0.9\n[1]\nsize=3.0\n[5]\nsize = 1.2\r\n;size=9\n[4]\nsize=1.5\nother=7";
         assert_eq!(["size", "other", "none"].map(|name| highest(text, name)), [Some(1.2), Some(0.9), None]);
+        assert_eq!(at_default(text, "size"), Some(2.0));
+    }
+
+    #[test]
+    fn live_shadow_texel_is_that_of_the_default_quality() {
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        assert_eq!(shadow_texel(p4k).unwrap(), 3.0);
     }
 
     #[test]

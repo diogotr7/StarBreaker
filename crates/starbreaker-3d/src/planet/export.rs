@@ -26,7 +26,7 @@ use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
 use super::star::find_star;
-use super::{ColorMip, ObjectPlan, Planet, far_colors, planet_error, stem};
+use super::{ColorMip, ObjectPlan, Planet, far_colors, planet_error, shadow_texel, stem};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::{DecomposedExport, ObjectAir};
@@ -120,7 +120,7 @@ fn export(
     // Only the surfaces of an area read the second image.
     let inside = light_inside.as_deref().map(|light| air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight));
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
-        let object_air = ObjectAir { image, air: air.inside(["", ""], ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT };
+        let object_air = ObjectAir { image, air: air.inside(["", ""], ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT, shadow_texel: shadow_texel(p4k)? };
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
     let sun_color = air.sun_color.to_array();

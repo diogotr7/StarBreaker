@@ -69,6 +69,7 @@ use crate::pipeline::{
 use crate::types::Mesh;
 use crate::nmc::NodeMeshCombo;
 use crate::mtl::MtlFile;
+use crate::picture_cards::draws_cards;
 use decal_lift::{hull_decal_lift, DecalLifts};
 
 /// Cycles ends a ray after this many transparent surfaces and draws black. The engine has no such
@@ -217,6 +218,8 @@ pub struct BlendMaterialSlot {
     pub source_id: Option<u32>,
     /// The slot of the surface that a split decal slot is on (`decal_host`), as the file has it.
     pub host_slot: Option<usize>,
+    /// It draws the cards of a far plant ([`crate::picture_cards`]), as the file has it.
+    pub is_cards: bool,
 }
 
 fn material_custom_properties(slot: &BlendMaterialSlot, materials: &Option<MtlFile>) -> Vec<(String, IdPropValue)> {
@@ -235,6 +238,9 @@ fn material_custom_properties(slot: &BlendMaterialSlot, materials: &Option<MtlFi
             slot_ids::SOURCE_ID_PROPERTY.to_string(),
             IdPropValue::Int(source_id as i32),
         ));
+    }
+    if slot.is_cards {
+        props.push((slot_ids::CARDS_PROPERTY.to_string(), IdPropValue::Int(1)));
     }
     props
 }
@@ -1788,6 +1794,7 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
             name: material_slot_name(source_stem, &base_name, submesh.material_id),
             source_id: submesh.source_material_id,
             host_slot: None,
+            is_cards: materials.as_ref().is_some_and(|mtl| draws_cards(mesh, submesh.material_id, mtl)),
         });
         slot_by_material_id.insert(submesh.material_id, slot);
         submesh_slots.push(slot);
@@ -2661,6 +2668,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                                     name: name.clone(),
                                     source_id: slot_ids::source_id(*properties_ptr, &data_by_ptr),
                                     host_slot: host_slots.get(slot).copied().flatten(),
+                                    is_cards: slot_ids::is_cards(*properties_ptr, &data_by_ptr),
                                 })
                         })
                         .collect::<Vec<_>>()
@@ -2910,6 +2918,7 @@ fn build_native_blend_asset(
         .map(|entry| {
             let mut names = mesh_steps::needed_attributes(&entry.mesh, &entry.materials);
             names.extend(decal_host::needed_attributes(&entry.mesh, &entry.materials));
+            names.extend(slot_ids::needed_properties(&entry.mesh, &entry.materials));
             names
         })
         .unwrap_or_default();

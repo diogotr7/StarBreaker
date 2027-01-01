@@ -75,6 +75,7 @@ mod tree;
 mod tree_tests;
 
 pub(crate) use detail::Detail;
+use detail::shadow_texel;
 pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
@@ -83,6 +84,7 @@ pub use ground::{Area, AreaCost, BodyGround, Ground, GroundColors, GroundSetting
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
+pub(crate) use objects::kind_of_model;
 pub use placed::{CoverLook, DetailRule, MeasuredTo, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 pub use places::{NamedPlace, direction, find_place, named_places};
 pub use player::{PlayerPlace, find_player};
