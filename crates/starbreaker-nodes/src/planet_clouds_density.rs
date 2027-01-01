@@ -191,7 +191,7 @@ impl Library {
         let amount = builder.clamped("MULTIPLY", &[amount.into(), soft.into()], "Cloud Amount");
 
         let leaning = builder.leaning(clouds, position, radius, shape, height);
-        let turned = builder.turned(leaning, view.cosine.into(), view.sine.into());
+        let turned = builder.turned_around_north(leaning, view.cosine.into(), view.sine.into());
         let [first, second] = self.cloud_noise(builder, &clouds.shape_noise, turned, level, view.random, "Cloud Shape Noise").map(|value| {
             let [low, high] = clouds.shape_noise.range;
             builder.clamped("MULTIPLY_ADD", &[value.into(), (high - low).into(), low.into()], "")
@@ -331,7 +331,7 @@ impl Builder<'_> {
     }
 
     /// `position` turned around the north axis.
-    fn turned(&mut self, position: SocketRef, cosine: Operand, sine: Operand) -> SocketRef {
+    fn turned_around_north(&mut self, position: SocketRef, cosine: Operand, sine: Operand) -> SocketRef {
         let [x, y, z] = self.split("ShaderNodeSeparateXYZ", position);
         let [across, along] = [x, y].map(|axis| self.number("MULTIPLY", &[axis.into(), sine], ""));
         let x = self.number("MULTIPLY", &[x.into(), cosine], "");
@@ -348,7 +348,7 @@ impl Builder<'_> {
             return position;
         }
         let (sine, cosine) = (TAU * clouds.lean_turns).sin_cos();
-        let there = self.turned(position, cosine.into(), sine.into());
+        let there = self.turned_around_north(position, cosine.into(), sine.into());
         let part = self.by_shape(clouds.lean, shape);
         let part = self.number("MULTIPLY", &[part.into(), height.into()], "Part Of Lean");
         let way = self.vector("SUBTRACT", &[there.into(), position.into()], "");
