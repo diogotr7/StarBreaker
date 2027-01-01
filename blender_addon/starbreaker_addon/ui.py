@@ -27,7 +27,7 @@ from .runtime.projected_decal_control import sync_projected_decals
 from .runtime.render_rule import match_viewport_denoise
 from .runtime.scene_values import scene_value_property
 from .runtime.old_export import is_old_export, refusal
-from . import old_export_ui, system_sky_panel
+from . import old_export_ui, planet_clouds, system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
@@ -893,9 +893,11 @@ In a 3D viewport this meters what the viewport shows; elsewhere, the scene camer
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
         metering = settled.metering
-        stops = apply_view_exposure(context.scene, metering)
-        message = (f"Exposure {stops:+.2f} stops (x{metering.exposure:.3g}), "
+        by_display = apply_view_exposure(context.scene, metering)
+        message = (f"Exposure {math.log2(metering.exposure):+.2f} stops (x{metering.exposure:.3g}), "
                    f"metered log2 luminance {metering.log_lum_metered:.2f}")
+        if by_display:
+            message += "; the game display of this scene sets it, so the view exposure is 0"
         if not settled.settled:
             self.report({"WARNING"}, f"{message}; the screen exposure state did not settle in "
                                      f"{settled.passes} passes, run Auto Exposure again")
@@ -1305,10 +1307,13 @@ class STARBREAKER_PT_tools(Panel):
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         old_export_ui.draw_old_exports(layout, context)
+        has_planet = planet_clouds.draw(layout, context)
 
         obj = context.active_object
         package_root = _package_root_from_context(context)
         if package_root is None:
+            if has_planet:
+                return
             layout.label(text="Open scene.blend or other")
             layout.label(text="StarBreaker exported .blend file")
             layout.label(text="for more options")
@@ -1888,6 +1893,7 @@ def register() -> None:
         ),
     )
     system_sky_panel.register()
+    planet_clouds.register()
     old_export_ui.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
@@ -1944,6 +1950,7 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
     if hasattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP):
         delattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP)
+    planet_clouds.unregister()
     system_sky_panel.unregister()
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)

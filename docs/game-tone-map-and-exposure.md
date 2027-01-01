@@ -128,8 +128,8 @@ The curve `evComp` depends on the **version of the game**:
 All other exposure CVars are the same in both. Two consequences:
 
 - The planet scenes have the 5.0 rule (`crates/starbreaker-nodes/src/display.rs`, WOR-5002), as the frames that they were compared with.
-- The add-on (`auto_exposure.py`) and the sections below have the 4.10 curve, and no incident meter. The kept ship references are 4.10 frames:
-  a compare against them must keep the 4.10 curve.
+- The Auto Exposure button has the 5.0 rule too (`auto_exposure.ExposureParams()`, WOR-5008, WOR-5018). The compare tools and the sections from
+  "Registered assumptions" on have the 4.10 curve, and no incident meter (`COMPARE_4_10_PARAMS`). The kept ship references are 4.10 frames: a compare against them must keep the 4.10 curve.
 
 ### Exposure of a place (WOR-4992)
 
@@ -181,17 +181,20 @@ Game 5.0 changed one thing, the compensation curve. All the other constants are 
 | 4.10.201 | -4.5 | -3.7 | -1 | 0.5 | 2 |
 | 5.0.205 | -4 | -3 | -1 | -0.5 | 0.5 |
 
-`auto_exposure.ExposureParams()` has the whole rule of 5.0, with one shortcut. A render has no
-light meter on the surfaces, so the metered value is always the upper limit of mode 3,
-`logLumAvg + 1` (`incident_stops`). Checked with the stored states of 44 game frames:
+`auto_exposure.ExposureParams()` has the whole rule of 5.0 (`metered_log_lum`). The light on the surfaces comes
+from the scene: a planet package has it as a number, the input `Light On Ground` of the display in its compositor
+(WOR-5018). Any other scene does not have it. There the metered value is the upper limit of mode 3,
+`logLumAvg + 1`. Checked with the stored states of 44 game frames:
 
 - `logLumAvg` from the game's own histogram: error under 2e-6 on all 44.
-- 37 ship frames in space (light of 4.10): 32 are at the limit, so the shortcut is exact there.
+- 37 ship frames in space (light of 4.10): 32 are at the limit, so the upper limit is exact there.
   The worst of the other 5 comes out 0.78 stops too dark (the shadow side of a ship).
 - 4 planet frames of 5.0, from space or on the night side: exact.
-- **3 planet frames of 5.0 on the ground in daylight: 0.65, 1.38 and 1.74 stops too dark.** There the picture is as
-  bright as the light on the surfaces, or brighter, so the limit does not hold. Such a scene
-  needs the light on the ground.
+- 3 planet frames of 5.0 on the ground in daylight: exact with the light that the game measured. The upper limit
+  alone is 0.65, 1.38 and 1.74 stops too dark there: the picture is as bright as the light on the surfaces, or brighter.
+- Our own packages, from the camera and with the sun of the game frame (WOR-5018): Nyx I +0.02 stop, microTech
+  +0.22 stop (-0.83 and -1.71 with the upper limit). Most of the rest is the light of the package, which is less than
+  that of the game ("Display" in `docs/decomposed-export-contract.md`).
 
 The kept game pictures of ships are of 4.10. So the compare tools (`scripts/shader_compare/`) use
 `auto_exposure.COMPARE_4_10_PARAMS`: the curve of 4.10 on `logLumScene`, as before WOR-5008. The
@@ -233,6 +236,8 @@ exposure ones are CVar defaults in `StarCitizen.exe` ("Engine CVar defaults (WOR
   sets only Color Management: `exposure = log2(exposure)` stops, view transform
   Standard, look None. Blender has no per-frame auto exposure, so it is run again
   when the camera or the lights change. Materials and lights are not touched.
+  A planet package has its own display of the game in the compositor, which exposes by the same rule. There the button
+  turns that display on and sets the view to 0 stops, so the picture is not exposed twice (WOR-5018).
 - Bloom, vignette, grain and chromatic aberration: the plan's capture settings
   turn the optional ones off; bloom stays on in the game.
 
@@ -421,7 +426,7 @@ same scene EV:
 
 The three solved cameras and Clipper 7 are within 0.16 EV. The free fit
 (`0.585 EV - 5.56`) agrees with the curve over EV 4 to 8. So `--exposure auto` now uses the
-exe's curve and discard (`auto_exposure.ExposureParams()` defaults), and
+exe's curve and discard of game 4.10 (`auto_exposure.COMPARE_4_10_PARAMS`), and
 `exposure_fit.py` prints it as a third rule, `engine`, with no fitted parameter.
 The Clipper 6 and Hyun 6 interiors are still 1 and 0.5 EV off. The WOR-1452 renders and cameras
 (`ships/wor1452/`) were deleted on 11 Dec 2026, before the done line could be checked.

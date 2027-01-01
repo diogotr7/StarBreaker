@@ -3892,6 +3892,7 @@ A fixed wind also leans both noises. It does not depend on the time, see [Clouds
 
 In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Drivers in the materials of the clouds read it: give it keyframes, and the clouds move.
 The volume follows the two steps above. The flat layer, and so the shadow, turns as a whole, which is only close.
+The add-on shows it in its panel, with buttons that move it and a button for a keyframe. It writes only this property.
 
 **Flat or 3D.** Two custom properties of `<body> Clouds` say what a camera in Cycles sees:
 
@@ -4114,8 +4115,10 @@ the slope of its small bumps, so each far pixel was a mix of snow and rock: grey
   its `size`, the level follows that value of each object. A texture whose repeats change with the object in another way stays full, and the export says so.
 - The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
   the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
+- **Order of the nodes in `SB Mip <image>`.** The smallest size first, and each image just before its mix, which is one of colours. Cycles runs the nodes in this
+  order and has 255 places for the results that wait. With all images first, a rock with full images needs more, and Cycles draws it black (WOR-5028).
 - **Distance.** That of each point. The game takes one distance for the object.
-- An image that the export made smaller (`_TEX2`) starts with that size.
+- `planet export` writes the full image (`_TEX0`), so the sizes start with that of the game. In a package from before WOR-5028 (`_TEX2`) they start at a quarter of it.
 - A scene with no camera, and a panorama, read the full images.
 
 ### Sun, world and camera
@@ -4147,6 +4150,8 @@ renders and for the 3D views in the rendered mode.
 - **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
   `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). For an area it is the sun through the air / 4 + the light of the sky,
   at the height of the ground of its centre. For a whole body it is the sun / 4: the camera is in space. It does **not** follow when you turn the sun or change its strength.
+- **The Auto Exposure button of the add-on** reads `Light On Ground` from this tree for its own meter. It turns the display on and sets the exposure of the view to 0, so
+  that the scene has one exposure (WOR-5018). The add-on finds the tree by the input `Light On Ground` and the label `Game Display or AgX`: a change of these names changes `runtime/view_exposure.py` too.
 - **Chart.** The entities of the game with a `ColorGradientComponentParams` name the charts, each with a `priority` and a `radius` in metres around its container. The package has the one of the
   highest priority whose radius holds the camera: first those in the container of the body, then those in the container of the star. When no chart holds the camera it is the
   one that the program of the game names, `default_hcc.dds`. Stanton has no chart for the system, so the whole bodies there have that one.
@@ -4338,7 +4343,7 @@ Without it, the package is the one of the chapter above. A body whose ground or 
   the largest width that fits, and the largest ground cover that fits in the area as it is, unless the large objects alone seem too many. The count stops at the limit, so it does not say how many objects there are. It never leaves out a part of the objects.
   `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
 
-**Package.** The models and their simpler levels are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
+**Package.** The models and their simpler levels are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX0/`, with each texture at the full size of the game: the shader cuts the leaves of a plant at the alpha of a texture, and a smaller one makes a far tree a smooth blob (WOR-5028; before, a quarter of the size, in `models_LOD0_TEX2`). Its files in `Data/` are those of
 each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
 and the object has the turn from the axes of the body to `area.axes`.
 

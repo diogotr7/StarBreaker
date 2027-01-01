@@ -24,9 +24,10 @@ doc, "The rule of game 5.0"):
 
 - ``logLumAvg``: the mean after the discard, of the buckets within ``dynamic_range`` stops
   of the brightest one that is left.
-- ``logLumMetered``: the engine mixes that with the light on the surfaces and limits the mix
-  to one stop above ``logLumAvg``. 32 of 37 kept ship frames are at that limit, so the
-  limit stands in for the light meter, which a render does not have (``incident_stops``).
+- ``logLumMetered``: half of it is the light on the surfaces, and it stays between 1.5 stops
+  under and one stop above ``logLumAvg`` (``metered_log_lum``). A planet scene has that light as a
+  number (WOR-5018). Other scenes do not have it. 32 of 37 kept ship frames are at the upper
+  limit, so there the limit stands in for it.
 - the exposure is limited to ``[min_exposure, max_exposure]``.
 
 ``COMPARE_4_10_PARAMS`` is the meter for pictures of game 4.10. The pass's time adaptation
@@ -76,8 +77,8 @@ class ExposureParams:
 
     ``discard_dark`` / ``discard_bright`` are fractions of the frame's total weight
     (the engine's counts are in quantized solid angle, whose scale is unknown).
-    ``incident_stops`` is the metered value above ``logLumAvg``: the upper limit of meter
-    mode 3, ``2 * IncidentBlendAmt``.
+    ``incident_blend`` is the share of the light on the surfaces (``IncidentBlendAmt``); 0 is a
+    meter of the picture alone.
     """
 
     slopes: tuple[float, float, float, float] = _SLOPES
@@ -85,7 +86,7 @@ class ExposureParams:
     discard_dark: float = DISCARD_RATIO
     discard_bright: float = DISCARD_RATIO
     dynamic_range: float = THRESHOLD_RANGE
-    incident_stops: float = 2.0 * INCIDENT_BLEND
+    incident_blend: float = INCIDENT_BLEND
     min_exposure: float = MIN_EXPOSURE
     max_exposure: float = MAX_EXPOSURE
 
@@ -96,7 +97,7 @@ NEUTRAL_PARAMS = ExposureParams((0.0,) * 4, (0.0,) * 4, 0.0, 0.0, math.inf, 0.0,
 # For a compare with the kept pictures of game 4.10 (``scripts/shader_compare``): the curve of
 # 4.10 on the plain mean, the meter that every earlier compare result was made with.
 COMPARE_4_10_PARAMS = ExposureParams(
-    *_segments(EV_COMPENSATION_POINTS_4_10), dynamic_range=math.inf, incident_stops=0.0,
+    *_segments(EV_COMPENSATION_POINTS_4_10), dynamic_range=math.inf, incident_blend=0.0,
     min_exposure=0.0, max_exposure=math.inf)
 
 
@@ -164,7 +165,20 @@ def _within_range(counts: np.ndarray, dynamic_range: float) -> np.ndarray:
     return kept
 
 
-def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams | None = None) -> Metering:
+def metered_log_lum(log_lum_avg: float, params: ExposureParams, light_on_ground: float | None) -> float:
+    """``logLumMetered`` of meter mode 3. ``light_on_ground`` is the mean luminance of the light on the
+    surfaces, in the unit of the picture; ``None`` (not known) gives the upper limit."""
+    blend = params.incident_blend
+    highest = log_lum_avg + 2.0 * blend
+    if light_on_ground is None:
+        return highest
+    incident = math.log2(max(MIDDLE_GREY * light_on_ground, 2.0**LOG_MIN))
+    mixed = log_lum_avg + blend * (incident - log_lum_avg)
+    return min(max(mixed, log_lum_avg - 3.0 * blend), highest)
+
+
+def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams | None = None,
+                  light_on_ground: float | None = None) -> Metering:
     """Meter an (H, W, 3) linear scene colour the way the engine does; return the exposure."""
     params = params or ExposureParams()
     height, width = linear_rgb.shape[:2]
@@ -178,7 +192,7 @@ def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams
     counts = _within_range(counts, params.dynamic_range)
     centres = np.array([bucket_log_lum(b) for b in range(BUCKETS)])
     log_lum_avg = float((counts * centres).sum() / counts.sum())
-    log_lum = log_lum_avg + params.incident_stops
+    log_lum = metered_log_lum(log_lum_avg, params, light_on_ground)
     ev = log_lum + LOG2_LUMINANCE_TO_EV + LOG2_HDR_LUMINANCE_SCALE
     comp = ev_compensation(ev, params)
     unclamped = MIDDLE_GREY / 2.0 ** (log_lum - comp)
