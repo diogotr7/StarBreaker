@@ -3667,6 +3667,7 @@ rest. All lengths are in metres.
 | `sun.curve_covers_distance` | `false` when the body is outside the brightness curve of the star; see below. |
 | `sun.altitude_factor` | The factor of the body on `brightness` at the height of the camera; 1 on most bodies, see [Sun, world and camera](#sun-world-and-camera). |
 | `sun.lamp_strength` | Strength of the Blender sun lamp: π × `brightness` × `altitude_factor`. |
+| `sun.disc` | Only in the package of an area: the `object` that shows the sun, its `light` as linear RGB without the image, and the `image` or `null`, as `surface.light` and `surface.image` of a [star package](#star-packages). |
 | `display` | How the scene is shown, see [Display](#display). |
 | `display.default` | The display that the file opens with: `"game"`. |
 | `display.chart` | `source`, the game file, and `image`, the exported one. `entity`, `container`, `priority` and `radius` say where the chart comes from; `entity` is `null` for the chart of the engine. |
@@ -4177,7 +4178,8 @@ renders and for the 3D views in the rendered mode.
 
 Not as in the game, or not known:
 
-- The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not.
+- The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not. So the disc of the sun in an area can be its brightest pixel.
+  With a light of 16 added to pictures of microTech, the sun at 30, 6 and 1 degrees in a view of 70 degrees, the picture half of the meter moves by 0, 0 and 0.14 stops.
 - The game measures the light on the ground at 128 places in view (shader `ExposureIncident`): the sun at the height of the camera, with its shadows, the sky, and the light probes of
   the scene. The package has no probes, so it has less light and its picture is a little too bright. Light for the sun of the frame, game and package: `nyx1` 11.53 and 9.46, `stanton4` 0.405 and 0.294.
 - The exposure of the game moves slowly to a new value. The tree has the end value at once.
@@ -4217,6 +4219,12 @@ of the ground textures, see "Ground textures".
 - `<body> Area` is the ground: the square, and rings around it. `<body>` is the smooth rest of the sphere, with its centre far under the origin. The
   two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
   This package always has the three empties `<body> Sun X`, `Y` and `Z`: the haze over the ground finds the way to the sun with them.
+- `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages), with no glow of its own. The soft ring
+  around it in the [display](#display) of the game is the local exposure: a dark pixel gets some of the light around it.
+  Cycles does not show a lamp to the camera. The disc stands 3 radii of the body from the origin, behind the air and the clouds, and has the `angular_diameter` of the record there. So the
+  materials of the air and the clouds dim and colour it, and the ground hides it. Only the camera sees it: the lamp is the one light of the sun. Its parent,
+  the hidden empty `Sun Disc Turn`, has the rotation of the lamp. A camera whose clip end is nearer than the disc does not show it. It has the light of the star, without `sun.altitude_factor`:
+  what the game does with the disc on such a body (`nyx1`) was not compared with a frame.
 - Each ring has steps two times as wide as the ring inside it. Where two rings meet, the wide faces are cut so that they use all the points of the fine side.
 - The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. It gives the light of the haze, and without the setting
   Cycles takes each face for a lamp: 10.6 GB of memory and 21 s for a render, in place of 3.1 GB and 7 s (6.2 million points).
