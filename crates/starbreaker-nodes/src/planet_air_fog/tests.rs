@@ -34,17 +34,22 @@ pub(crate) const THICK: GroundFog = GroundFog {
 /// A fog with one part, on a body with no clouds.
 const ONE_PART: GroundFog = GroundFog { rayleigh: None, dims_sun: false, ..THIN };
 
-/// The density of each part at a height, and the sum over it in very small steps.
+/// The density of each part at a height, and the sum over it in very small steps, with the map of the tests.
 pub(crate) fn rule(fog: &GroundFog, height: f64, up: [f64; 3], to_sun: [f64; 3]) -> [[f64; 2]; 2] {
+    rule_of(MAP, fog, height, up, to_sun)
+}
+
+/// The same where the map has this texel.
+fn rule_of([red, green, _]: [f64; 3], fog: &GroundFog, height: f64, up: [f64; 3], to_sun: [f64; 3]) -> [[f64; 2]; 2] {
     let amount = match fog.loss {
         Some(loss) => {
             let (sine, cosine) = (TAU * loss.turn).sin_cos();
             let sun = [to_sun[0] * cosine - to_sun[1] * sine, to_sun[0] * sine + to_sun[1] * cosine, to_sun[2]];
-            MAP[1] - loss.scale * (-((-loss.slope * (dot(up, sun) + loss.bias)).exp2())).exp2()
+            green - loss.scale * (-((-loss.slope * (dot(up, sun) + loss.bias)).exp2())).exp2()
         }
-        None => MAP[1],
+        None => green,
     };
-    let top = fog.bottom + MAP[0] * fog.height;
+    let top = fog.bottom + red * fog.height;
     fog.parts().map(|part| {
         let Some(part) = part else { return [0.0; 2] };
         let at = |height: f64| amount.clamp(0.0, 1.0) * (((top - height) / part.length).clamp(0.0, 1.0) * part.doublings * LN_2).exp_m1() / (part.doublings * LN_2).exp_m1();
@@ -91,9 +96,19 @@ fn a_place_has_the_density_of_the_game_and_all_that_is_over_it() {
     }
 }
 
+/// Where the map has the place with this direction from the centre, in the axes of the body.
+pub(crate) fn map_place([x, y, z]: [f64; 3]) -> [f64; 2] {
+    [0.5 + (-y).atan2(-x) / TAU, 0.5 + z.asin() / PI]
+}
+
 /// The light and what comes through, as in `planet_air_inside/tests.rs`, with the fog of the `air`, and with the even cloud of `planet_air_shadow/tests.rs` if `clouded`.
 /// The steps are short near the camera and near the lowest point.
 pub(crate) fn sum(air: &AirInside, camera: [f64; 3], sight: [f64; 3], length: f64, clouded: bool) -> [[f64; 3]; 2] {
+    sum_with(&Picture::one(MAP), air, camera, sight, length, clouded)
+}
+
+/// The same with this map of the fog.
+pub(crate) fn sum_with(map: &Picture, air: &AirInside, camera: [f64; 3], sight: [f64; 3], length: f64, clouded: bool) -> [[f64; 3]; 2] {
     let AirInside { rayleigh, mie, mie_g, mie_ramp: [start, distance], layer, sun, .. } = *air;
     let fog = &air.fog.unwrap();
     let ramp = ((length - start) / distance).clamp(0.0, 1.0);
@@ -111,7 +126,7 @@ pub(crate) fn sum(air: &AirInside, camera: [f64; 3], sight: [f64; 3], length: f6
         let point = along(camera, sight, (from + to) / 2.0);
         let radius = dot(point, point).sqrt();
         let (height, up) = (radius - 1.0, point.map(|axis| axis / radius));
-        let [[rayleigh_fog, rayleigh_column], [mie_fog, mie_column]] = rule(fog, height.max(0.0), to_body(up), to_body([0.0, 0.0, 1.0]));
+        let [[rayleigh_fog, rayleigh_column], [mie_fog, mie_column]] = rule_of(map.sample(map_place(to_body(up)), true), fog, height.max(0.0), to_body(up), to_body([0.0, 0.0, 1.0]));
         let [thick, thin] = [rayleigh, mie].map(|part| (-height / part.scale).exp());
         let absorbed = layer.map_or([0.0; 3], |layer| layer.extinction.map(|extinction| extinction * (-6.0 * ((height - layer.height) / layer.half_thickness).abs().powf(2.5)).exp()));
         let [one, two, many] = [LightInside::Rayleigh, LightInside::Mie, LightInside::Many].map(|band| light_at(band, radius, up[2]));
@@ -162,13 +177,13 @@ pub(crate) fn shell(air: AirInside, clouds: Option<&CloudShade>) -> (Library, No
 
 /// The light and what comes through for a point at `length` ground radii from the camera, by the label of the group.
 fn seen(shell: &(Library, NodeTree), label: &str, line: [[f64; 3]; 2], length: f64) -> [[f64; 3]; 2] {
-    seen_with(shell, label, line, length, false)
+    seen_with(shell, &Picture::one(MAP), label, line, length, false)
 }
 
-/// The same with each number `in_32_bits` or not. The random numbers of `clouds_and_fog_shade_the_air_together` need more of them.
-pub(crate) fn seen_with((library, tree): &(Library, NodeTree), label: &str, [camera, sight]: [[f64; 3]; 2], length: f64, in_32_bits: bool) -> [[f64; 3]; 2] {
-    let (air, map, of_clouds) = (picture(), Picture::one(MAP), pictures_of_clouds());
-    let mut pictures: Vec<_> = of_clouds.iter().map(|(label, picture)| (*label, picture)).chain([("Ground Fog Map", &map)]).collect();
+/// The same with this map of the fog, and with each number `in_32_bits` or not. The random numbers of `clouds_and_fog_shade_the_air_together` need more of them.
+pub(crate) fn seen_with((library, tree): &(Library, NodeTree), map: &Picture, label: &str, [camera, sight]: [[f64; 3]; 2], length: f64, in_32_bits: bool) -> [[f64; 3]; 2] {
+    let (air, of_clouds) = (picture(), pictures_of_clouds());
+    let mut pictures: Vec<_> = of_clouds.iter().map(|(label, picture)| (*label, picture)).chain([("Ground Fog Map", map)]).collect();
     pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &air)));
     let point = along(camera, sight, length).map(|axis| axis * RADIUS);
     let values = [("Clouds As Volume", [1.0; 3]), ("Turn Of Clouds", [0.0; 3])];

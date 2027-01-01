@@ -222,7 +222,10 @@ fn a_body_keeps_its_values_and_source_paths() {
     // Most files do not have this one, and one has it and it is off.
     for enabled in [true, false] {
         off["data"]["atmoParams"]["ExtendedLightPass"] = json!({ "Enabled": enabled, "CoverageGain": 1.0 });
-        assert_eq!(read(&off).unwrap().atmosphere.extended_light_pass, enabled);
+        let atmosphere = read(&off).unwrap().atmosphere;
+        assert_eq!(atmosphere.extended_light_pass, enabled);
+        // `InscatterTint` of the file.
+        assert_eq!(atmosphere.sky_tint_under_fog(), enabled.then(|| [0.5_f32, 0.6, 0.7].map(f64::from)));
     }
 }
 

@@ -3854,8 +3854,9 @@ real kilometres, and the coefficients are per kilometre of the planet of 6360 km
 
 **The steps in the fog** (WOR-5092). On a body with low fog each of the 12 steps also has a most length. Step *j* (from 0) ends where the air and the fog in it have an optical depth of 0.15 × 1.4^*j*, and the last one goes to
 the end of the way. Without that a step in thick fog is many optical depths long, and the light comes from its start and not from its middle, where the nodes look. At the start of the step *e* is the extinction there and *g* how much it
-grows for each length of the way, and the most length is 2*c* / (*e* + √(*e*² + 2*gc*)) for the depth *c*, all in green. A step that starts over the fog goes at least to its top, one that leaves the fog ends there, and no step is longer
-than *c* by the air alone. Where the limit is not reached, the steps are those of a body with no fog, whose nodes did not change. Here each step starts where the one before it ends (`Start After`), so **the chain must stay, with and without clouds**.
+grows for each length of the way, and the most length is 2*c* / (*e* + √(*e*² + 2*gc*)) for the depth *c*, all in green. A step that starts over the fog goes at least to its top, and no step is longer than *c* by the air alone.
+A step that leaves the fog ends at the top over its start, but it keeps at least a fifth of its length without a limit (1/(12 − *j*) where that is more), and the last one all of it: the top in the map can get higher along the way, and without that part all steps end
+in the first kilometres. Where the limit is not reached, the steps are those of a body with no fog, whose nodes did not change. Here each step starts where the one before it ends (`Start After`), so **the chain must stay, with and without clouds**.
 
 The fog follows the sun lamp, as the air does. A camera outside the air sees none of it. The materials of placed objects have it with the turn of the body that the package has: if you turn `<body>`, their fog does not follow.
 If you turn `<body> Clouds`, the fog in the sky, in front of the ground and in front of the clouds turns with it, because that air has the axes of the clouds. The sun on the ground keeps the fog of the body.
@@ -4496,10 +4497,21 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 
 The low fog, by the shaders and buffers of the game (WOR-5027, WOR-5030):
 
-- The 12 steps against a fine sum (WOR-5092), calculated for all 15 bodies with flat fog at its full amount, in red, green and blue, over 83 views each from the ground to 300 m over the fog, 33 of them near the horizon of the body. The
-  light is 0.1 to 0.8 % off in the mean and at most 8.9 % in one view (`pyro5e`, straight up). On `stanton1` it is 0.4 % in the mean and at most 3.1 %. Before the steps had a limit that was 7 % and 78 %.
-  On `nyx1` with the most fog that the sun leaves by day it is 0.2 % in the mean and at most 2.4 % (before: 18 % and 89 %). With its full fog, which is there only at night, three views in red along the ground are 10 to 83 % too bright. Their light is less
-  than 1/5000 of the brightest. The nodes themselves were compared with the sum for `nyx1` and `stanton1`, in 40 views each.
+- The 12 steps against a fine sum (WOR-5092), calculated by the same rule outside Blender, in red, green and blue, with the sun 30° high. Each cell is the mean, the worst view, and the share of the views that are more than 5 % off:
+
+  | Fog | Body | Before the steps had a limit | Now |
+  |---|---|---|---|
+  | Flat, full amount | `stanton1` | 7.2 %, 78 %, 17 % | 0.5 %, 3.1 %, 0 % |
+  | Flat, full amount | the other 13 without `nyx1` | 0.3 to 4.1 %, 39 %, 0 to 25 % | 0.1 to 0.8 %, 8.9 %, 0 to 3.2 % |
+  | Flat, the most that the sun leaves by day | `nyx1` | 18 %, 89 %, 48 % | 0.2 %, 5.2 %, 0.4 % |
+  | Map, full amount | `stanton1`, `stanton1b`, `stanton3`, `stanton4`, `pyro1`, `pyro4` | 0.5 to 2.6 %, 120 %, 0.9 to 12 % | 0.4 to 1.4 %, 12 %, 0.1 to 2.6 % |
+  | Map, by day | `nyx1` | 1.3 %, 140 %, 3.6 % | 0.4 %, 7.4 %, 0.1 % |
+  | Map, full amount (only at night) | `nyx1` | 8.1 %, 191 %, 29 % | 0.4 %, 36 %, 0.4 % |
+
+  Flat: 83 views from the ground to 300 m over the fog, 33 of them near the horizon of the body. Map: about 1300 views (300 on `nyx1` by day) from random places, 10° down to straight up, from the ground to 300 m over the fog. Most views that are still
+  more than 5 % off look steeply up. Just under the top, 0.3 to 20° up, where the slope of the top counts most, at most 0.3 % of the views are more than 5 % off on any body. With its full fog as flat fog, three views in red along the ground of `nyx1` are up to
+  83 % too bright. Their light is less than 1/5000 of the brightest. The nodes themselves were compared with the sum for `nyx1` and `stanton1` in 40 views each, and in 18 views each
+  with a top that slopes up all along the way, as steep as the steepest place in the map: 0.46 for `nyx1`, 0.21 for `stanton4` and 0.16 for `stanton1`. All are within 5 %. With 0.2, which its map does not have, `stanton1` is up to 10 % off.
 - Against a frame of microTech 500 m over its ground air, on the ground 10 km away and more: the fog changes the light × 0.910 / 0.894 / 0.906 (red, green, blue), and in the game × 0.917 / 0.900 / 0.919.
   That ground is 4 to 8 % too bright with the fog, and 17 to 19 % without it. The sky 1 to 4° over the horizon is 1 to 5 % too bright, and 4 to 13 % without it.
 - `stanton3` can have no package of an area yet, because its ground has the hemisphere mapping. So no package has its fog.

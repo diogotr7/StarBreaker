@@ -194,6 +194,13 @@ pub struct Atmosphere {
     pub sun_by_altitude: Option<SunByAltitude>,
 }
 
+impl Atmosphere {
+    /// The tint of the light that the low fog scatters down, or `None` where the fog leaves the light of the sky as it is.
+    pub(crate) fn sky_tint_under_fog(&self) -> Option<[f64; 3]> {
+        self.extended_light_pass.then(|| self.shading.inscatter_tint.map(f64::from))
+    }
+}
+
 /// `SunIntensityByAltitude`: the sun of this body gets brighter on the way down. `sun` has the rule. Heights are in kilometres.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SunByAltitude {

@@ -1,9 +1,12 @@
 //! The steps in the low fog and in the air of two bodies against the same sum with many fine steps, in numbers of 32 bits as in Blender.
 
+use std::f64::consts::TAU;
+
 use starbreaker_blend::node_tree::NodeTree;
 
 use crate::library::Library;
-use crate::planet_air_fog::tests::{seen_with, shell, sum, THICK};
+use crate::planet::tests::Picture;
+use crate::planet_air_fog::tests::{map_place, seen_with, shell, sum_with, to_body, MAP, THICK, THIN};
 use crate::planet_air_inside::tests::AIR_INSIDE;
 use crate::{AirInside, AirLayer, AirPart, FogLoss, FogPart, GroundFog};
 
@@ -60,23 +63,61 @@ fn lines(air: &AirInside) -> Vec<(f64, [[f64; 3]; 2], f64)> {
     }).collect()
 }
 
+/// The views where the nodes are not within 5 % of the light of the sum, or not within 0.015 of what comes through.
+fn wrong(name: &str, air: &AirInside, map: &Picture, shell: &(Library, NodeTree), angle: f64, line: [[f64; 3]; 2], length: f64) -> Vec<String> {
+    let [[light, through], [wanted, lets]] = [seen_with(shell, map, "Air In Front", line, length, true), sum_with(map, air, line[0], line[1], length, false)];
+    let height = line[0][0] / 0.6 - 1.0;
+    (0..3).filter_map(|channel| {
+        let error = light[channel] / wanted[channel] - 1.0;
+        (error.abs() >= 0.05 || (through[channel] - lets[channel]).abs() >= 0.015)
+            .then(|| format!("{name} {height:.6} {angle} {channel}: light {:+.1} %, through {:.3}, not {:.3}", 100.0 * error, through[channel], lets[channel]))
+    }).collect()
+}
+
 #[test]
 fn twelve_steps_are_the_whole_sum_in_thick_fog_and_in_air_that_absorbs() {
-    let mut wrong = Vec::new();
+    let (map, mut all) = (Picture::one(MAP), Vec::new());
     for (name, air) in [("Nyx I", NYX), ("Hurston", HURSTON)] {
         let shell = shell(air, None);
-        for (angle, line @ [camera, sight], length) in lines(&air) {
-            let [[light, through], [wanted, lets]] = [seen_with(&shell, "Air In Front", line, length, true), sum(&air, camera, sight, length, false)];
-            let height = camera[0] / 0.6 - 1.0;
-            for channel in 0..3 {
-                let error = light[channel] / wanted[channel] - 1.0;
-                if error.abs() >= 0.05 || (through[channel] - lets[channel]).abs() >= 0.015 {
-                    wrong.push(format!("{name} {height:.6} {angle} {channel}: light {:+.1} %, through {:.3}, not {:.3}", 100.0 * error, through[channel], lets[channel]));
-                }
+        for (angle, line, length) in lines(&air) {
+            all.extend(wrong(name, &air, &map, &shell, angle, line, length));
+        }
+    }
+    assert!(all.is_empty(), "{} of 240 are wrong:\n{}", all.len(), all.join("\n"));
+}
+
+/// A map with a top at 0.3 of its heights over the place `from`, that gets higher on the way to `to` and lower behind: `steep` for each length along a line of latitude at
+/// the equator.
+fn slope(fog: &GroundFog, steep: f64, from: [f64; 3], to: [f64; 3]) -> Picture {
+    const IN_ONE_TEXEL: f64 = 0.25;
+    let columns = (steep * TAU / fog.height / IN_ONE_TEXEL).round();
+    let [start, end] = [from, to].map(|up| map_place(to_body(up))[0]);
+    let red = |column: usize| 0.3 + (column as f64 + 0.5 - start * columns) * (end - start).signum() * IN_ONE_TEXEL;
+    Picture { size: [columns as usize, 1], texels: (0..columns as usize).map(|column| [red(column).clamp(0.0, 1.0), MAP[1], 0.0]).collect() }
+}
+
+/// The top of the fog gets higher on the way. A step that goes no further than the top over its start is then in the fog at its end, and so is the next one. All 12 must not be
+/// used up in that way. Each slope is the one of the steepest place in the map of the body (WOR-5092).
+#[test]
+fn a_top_that_slopes_up_along_the_way_does_not_use_up_the_steps() {
+    let (up, side) = ([0.6, 0.0, 0.8], [0.0, 1.0, 0.0]);
+    let mut all = Vec::new();
+    for (name, steep, air) in [("microTech", 0.21, AirInside { fog: Some(THIN), ..AIR_INSIDE }), ("Nyx I", 0.46, NYX), ("Hurston", 0.16, HURSTON)] {
+        let (shell, fog) = (shell(air, None), air.fog.unwrap());
+        let map = slope(&fog, steep, up, std::array::from_fn(|axis| up[axis] + 0.01 * side[axis]));
+        let top = fog.bottom + fog.height * map.sample(map_place(to_body(up)), true)[0];
+        for part in [0.5, 0.95, 0.99] {
+            for angle in [0.3_f64, 1.0, 2.0, 5.0, 10.0, 20.0] {
+                let (rise, flat) = angle.to_radians().sin_cos();
+                let radius = 1.0 + top * part;
+                let along = radius * rise;
+                let length = (along * along - radius * radius + air.top * air.top).sqrt() - along;
+                let line = [up.map(|axis| axis * radius), std::array::from_fn(|axis| up[axis] * rise + side[axis] * flat)];
+                all.extend(wrong(name, &air, &map, &shell, angle, line, length));
             }
         }
     }
-    assert!(wrong.is_empty(), "{} of 240 are wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(all.is_empty(), "{} of 162 are wrong:\n{}", all.len(), all.join("\n"));
 }
 
 fn group<'a>(library: &'a Library, name: &str) -> &'a NodeTree {

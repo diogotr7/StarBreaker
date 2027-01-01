@@ -120,8 +120,7 @@ fn export(
     let ground_radius = units(planet.air_radius()).into();
     // Only a camera in the air sees the low fog, and it starts there in an area.
     let fog = area.as_ref().zip(planet.ground_fog.as_ref()).map(|((_, area), fog)| {
-        let atmosphere = &planet.atmosphere;
-        let sky_tint = atmosphere.extended_light_pass.then(|| atmosphere.shading.inscatter_tint.map(f64::from));
+        let sky_tint = planet.atmosphere.sky_tint_under_fog();
         let nodes = fog.nodes(planet.air_radius(), planet.volume_clouds.is_some(), sky_tint, area.body_axes()).map_err(|reason| planet_error(&planet.container, reason))?;
         let Some(nodes) = nodes else { return Ok(None) };
         let source = normalize_source_path(p4k, &fog.textures.map);

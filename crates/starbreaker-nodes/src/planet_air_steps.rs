@@ -9,6 +9,9 @@
 //! down as fast as there. The middle of a step must not be over the fog if a part of the step is in it. So a step that starts over the fog goes to its top, or as far as the
 //! limit would let it go in the fog, if that is further. And a step that leaves the fog ends at the top.
 //!
+//! That top is the one over its start. Where the top gets higher along the way, the next step starts in the fog again, and the one after it too. So that end cuts off only a part
+//! of a step: it keeps at least [`LEAST_SHARE`] of its length with no limit, and more in the last steps: a half in the one before the last, and all of it in the last.
+//!
 //! The steps are the same for all colours, by the extinction of green.
 
 use starbreaker_blend::node_tree::SocketRef;
@@ -21,6 +24,9 @@ use crate::planet_air_inside::{AirInside, STEPS};
 /// Chosen, not game data, as [`GROWTH`]: of 56 pairs the one with the smallest mean error and the fewest views that are more than 5 % off, over all 15 bodies with low fog (WOR-5092).
 const FIRST_DEPTH: f64 = 0.15;
 const GROWTH: f64 = 1.4;
+/// Chosen, not game data. With a twelfth the steps near the top are so short that the ones after it are too long, where the top slopes up. With 0.3 more views of Nyx I are more than
+/// 5 % off (WOR-5092).
+const LEAST_SHARE: f64 = 0.2;
 /// The depth of the last step: more than any way has.
 const NO_LIMIT: f64 = 1e12;
 const GREEN: usize = 1;
@@ -62,6 +68,9 @@ impl Library {
         let side = builder.number("MULTIPLY_ADD", &[rest.into(), part.into(), side.into()], "");
         let size = builder.number("ABSOLUTE", &[side.into()], "");
         let even = builder.number("MULTIPLY_ADD", &[side.into(), size.into(), lowest.into()], "End With No Limit");
+        let least = builder.number("SUBTRACT", &[even.into(), start.into()], "");
+        let share = builder.number("MAXIMUM", &[part.into(), LEAST_SHARE.into()], "");
+        let least = builder.number("MULTIPLY", &[least.into(), share.into()], "Least Way Out Of Fog");
 
         let [_, radius, height] = builder.height_on_way(start, radius_squared, along);
         let place = builder.scaled(sight.into(), start.into(), "");
@@ -110,6 +119,7 @@ impl Library {
         let rises = builder.number("MULTIPLY", &[down.into(), (-1.0).into()], "");
         let rises = builder.number("MAXIMUM", &[rises.into(), NEARLY_ZERO.into()], "");
         let out_of_fog = builder.number("DIVIDE", &[under.into(), rises.into()], "Way Out Of Fog");
+        let out_of_fog = builder.number("MAXIMUM", &[out_of_fog.into(), least.into()], "");
         let length = builder.number("MINIMUM", &[length.into(), out_of_fog.into()], "");
         let in_air = builder.number("DIVIDE", &[most.into(), of_air], "Most Length In Air");
         let length = builder.number("MINIMUM", &[length.into(), in_air.into()], "Most Length");
