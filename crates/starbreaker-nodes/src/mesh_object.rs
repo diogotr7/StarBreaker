@@ -4,7 +4,7 @@
 //!
 //! `data/mesh_objects.json` has the shapes, and the fields of an object and a mesh that Blender
 //! has just made (recorded with `blender_addon/scripts/mesh_object_data.py` at the tag
-//! `last-material-builder`). The edges are made here: Blender gives them no fixed order.
+//! `last-material-builder`). [`crate::mesh_data`] writes the mesh.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -12,14 +12,17 @@ use std::sync::LazyLock;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use starbreaker_blend::dna::{layout, Record};
+use starbreaker_blend::constraint::CopyRotation;
+use starbreaker_blend::dna::Record;
+use starbreaker_blend::node_tree::{DriverVariable, ObjectDrivers};
 use starbreaker_blend::{
-    allocate_idprop_blocks, build_attribute, build_attribute_array, write_block, write_idprop_blocks, IdPropValue, PtrAlloc,
-    ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT,
-    ATTR_TYPE_INT32_2D,
+    allocate_idprop_blocks, write_block, write_idprop_blocks, IdPropValue, NodesModifier, PtrAlloc, ATTR_DOMAIN_CORNER, ATTR_DOMAIN_FACE,
+    ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2,
 };
 
 use crate::data::record;
+use crate::mesh_data::{Attribute, MeshData};
+use crate::view::{camera_object, light_object};
 
 const MESH_OBJECTS_JSON: &str = include_str!("../data/mesh_objects.json");
 /// `CD_PROP_BOOL` as an `Attribute.data_type`.
@@ -38,7 +41,11 @@ pub const HIDE_VIEWPORT: i16 = 1 << 0;
 pub const HIDE_RENDER: i16 = 1 << 2;
 pub const HIDE_DIFFUSE: i16 = 1 << 4;
 pub const HIDE_GLOSSY: i16 = 1 << 5;
+pub const HIDE_TRANSMISSION: i16 = 1 << 6;
+pub const HIDE_VOLUME: i16 = 1 << 7;
 pub const HIDE_SHADOW: i16 = 1 << 8;
+/// A Raycast node does not find the object. Blender 5.2 and 5.3 have this bit, 5.1 has not.
+pub const HIDE_RAYCAST: i16 = i16::MIN;
 
 /// A mesh that is the same each time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,14 +66,14 @@ struct MeshObjects {
 }
 
 #[derive(Debug, Deserialize)]
-struct ShapeData {
-    vertices: Vec<[f32; 3]>,
-    faces: Vec<Vec<i32>>,
-    attributes: BTreeMap<String, AttributeData>,
+pub(crate) struct ShapeData {
+    pub(crate) vertices: Vec<[f32; 3]>,
+    pub(crate) faces: Vec<Vec<i32>>,
+    pub(crate) attributes: BTreeMap<String, AttributeData>,
 }
 
 #[derive(Debug, Deserialize)]
-struct AttributeData {
+pub(crate) struct AttributeData {
     #[serde(rename = "type")]
     data_type: String,
     domain: String,
@@ -136,9 +143,12 @@ impl MeshObject<'_> {
             location: self.location,
             rotation: self.rotation,
             scale: self.scale,
+            turns_with: 0,
             hidden_from: self.hidden_from,
+            index: 0,
             wire: self.wire,
             properties: self.properties,
+            followers: Vec::new(),
         };
         let object_ptr = object.write(ptrs, out);
         write_mesh(ptrs, out, mesh_ptr, self.name, self.shape.data(), self.vertex_scale, self.material);
@@ -151,10 +161,16 @@ impl MeshObject<'_> {
 pub enum Shows<'a> {
     /// The mesh at this address. `slots`: the material that the object has in each slot, 0 for the one of the mesh.
     Mesh { ptr: u64, slots: &'a [u64] },
+    /// The mesh at this address through a modifier with this name.
+    Modified { ptr: u64, name: &'a str, modifier: NodesModifier },
     /// An empty: the box from -1 to 1.
     Cube,
     /// An empty: its three axes.
     Axes,
+    /// The camera at this address.
+    Camera(u64),
+    /// The light at this address.
+    Light(u64),
 }
 
 /// One object without its mesh.
@@ -168,29 +184,61 @@ pub struct SceneObject<'a> {
     /// XYZ Euler angles, in radians.
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
+    /// The address of an object whose rotation in the world this one takes, 0 for none.
+    pub turns_with: u64,
     /// `HIDE_*` bits.
     pub hidden_from: i16,
+    /// The pass index, which a material can read.
+    pub index: i16,
     /// Blender draws only the edges in the viewport.
     pub wire: bool,
     pub properties: Vec<(String, IdPropValue)>,
+    pub followers: Vec<Follower>,
+}
+
+/// A custom property of an object that follows another number of the object through a curve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follower {
+    pub name: &'static str,
+    /// The RNA path of the property: `["name"]`.
+    pub path: &'static str,
+    /// The RNA path of the number.
+    pub follows: &'static str,
+    /// Points of the curve, with straight lines between them.
+    pub curve: Vec<[f32; 2]>,
 }
 
 impl SceneObject<'_> {
     /// Write the datablock. Gives its address.
     pub fn write(self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>) -> u64 {
         let object_ptr = ptrs.alloc();
-        let properties = allocate_idprop_blocks(ptrs, self.properties);
-        let mut object = record("Object", &mesh_objects().object);
+        // Blender works the followers out when it opens the file.
+        let followers = self.followers.iter().map(|follower| (follower.name.to_string(), IdPropValue::Double(0.0)));
+        let properties = allocate_idprop_blocks(ptrs, self.properties.into_iter().chain(followers).collect());
+        let followed = |path: &str| DriverVariable { name: "value".into(), object: Some(object_ptr), data_path: path.into(), fallback: None };
+        let drivers = ObjectDrivers::through_curves(ptrs, self.followers.into_iter().map(|one| (one.path, followed(one.follows), one.curve)).collect());
+        let mut object = record("Object", match self.shows {
+            Shows::Camera(_) => camera_object(),
+            Shows::Light(_) => light_object(),
+            Shows::Mesh { .. } | Shows::Modified { .. } | Shows::Cube | Shows::Axes => &mesh_objects().object,
+        });
+        let new_flags = object.whole_number("restrictflag") as i16;
         object
             .text("id.name", &format!("OB{}", self.name))
             .ptr("id.properties", properties.as_ref().map_or(0, |p| p.root_ptr))
+            .ptr("adt", drivers.anim_data_ptr())
             .ptr("parent", self.parent)
             .floats("loc", &self.location)
             .floats("rot", &self.rotation)
             .floats("size", &self.scale)
-            .i16("restrictflag", self.hidden_from);
+            .i16("restrictflag", new_flags | self.hidden_from)
+            .i16("index", self.index);
         if self.wire {
             object.number("dt", DRAW_WIRE);
+        }
+        let constraint = (self.turns_with != 0).then(|| CopyRotation::new(self.turns_with, ptrs));
+        if let Some(constraint) = &constraint {
+            object.list("constraints", &[constraint.ptr]);
         }
         let mut slots = None;
         match self.shows {
@@ -202,12 +250,21 @@ impl SceneObject<'_> {
                     slots = Some((materials, links, own));
                 }
             }
+            Shows::Modified { ptr, modifier, .. } => _ = object.ptr("data", ptr).list("modifiers", &[modifier.ptr]),
+            Shows::Camera(ptr) | Shows::Light(ptr) => _ = object.ptr("data", ptr),
             Shows::Cube => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_CUBE).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
             Shows::Axes => _ = object.number("type", EMPTY).number("empty_drawtype", DRAW_AXES).floats("ima_ofs", &EMPTY_IMAGE_OFFSET),
         }
         object.write(out, b"OB\0\0", object_ptr);
         if let Some(properties) = &properties {
             write_idprop_blocks(out, properties);
+        }
+        drivers.write(out);
+        if let Some(constraint) = constraint {
+            constraint.write(out);
+        }
+        if let Shows::Modified { name, modifier, .. } = self.shows {
+            modifier.write(out, name, (0, 0), 0, true);
         }
         if let Some((materials, links, own)) = slots {
             let mut is_linked: Vec<u8> = own.iter().map(|material| (*material != 0).into()).collect();
@@ -224,87 +281,20 @@ pub fn new_mesh() -> Record {
     record("Mesh", &mesh_objects().mesh)
 }
 
-/// One attribute of a mesh, as the file has it.
-struct Attribute<'a> {
-    name: &'a str,
-    data_type: i16,
-    domain: u8,
-    count: usize,
-    data: Vec<u8>,
-}
-
-fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shape: &ShapeData, vertex_scale: [f32; 3], material: u64) {
-    let corners: Vec<i32> = shape.faces.iter().flatten().copied().collect();
+pub(crate) fn write_mesh(ptrs: &mut PtrAlloc, out: &mut Vec<u8>, ptr: u64, name: &str, shape: &ShapeData, vertex_scale: [f32; 3], material: u64) {
     let mut offsets = vec![0];
     offsets.extend(shape.faces.iter().scan(0, |end, face| {
         *end += face.len() as i32;
         Some(*end)
     }));
-    let (edges, corner_edges) = edges(&shape.faces);
-    let positions = shape.vertices.iter().flat_map(|vertex| (0..3).map(|axis| vertex[axis] * vertex_scale[axis]));
-    let numbers = |name, data_type, domain, count, data| Attribute { name, data_type, domain, count, data };
-    let mut attributes = vec![
-        numbers("position", ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, shape.vertices.len(), positions.flat_map(f32::to_le_bytes).collect()),
-        numbers(".edge_verts", ATTR_TYPE_INT32_2D, ATTR_DOMAIN_EDGE, edges.len(), int_bytes(edges.as_flattened())),
-        numbers(".corner_vert", ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, corners.len(), int_bytes(&corners)),
-        numbers(".corner_edge", ATTR_TYPE_INT, ATTR_DOMAIN_CORNER, corners.len(), int_bytes(&corner_edges)),
-    ];
-    attributes.extend(shape.attributes.iter().map(|(name, stored)| stored.attribute(name)));
-
-    let [slots, offsets_ptr, attributes_ptr] = std::array::from_fn(|_| ptrs.alloc());
-    let mut mesh = new_mesh();
-    mesh.text("id.name", &format!("ME{name}"))
-        .ptr("mat", slots)
-        .i16("totcol", 1)
-        .i32("totvert", shape.vertices.len() as i32)
-        .i32("totedge", edges.len() as i32)
-        .i32("totpoly", shape.faces.len() as i32)
-        .i32("totloop", corners.len() as i32)
-        .ptr("poly_offset_indices", offsets_ptr)
-        .ptr("attribute_storage.dna_attributes", attributes_ptr)
-        .i32("attribute_storage.dna_attributes_num", attributes.len() as i32);
-    let mut texts = Vec::new();
-    let uv_layer = attributes.iter().find(|a| a.data_type == ATTR_TYPE_FLOAT2 && a.domain == ATTR_DOMAIN_CORNER);
-    if let Some(layer) = uv_layer {
-        for field in ["active_uv_map_attribute", "default_uv_map_attribute"] {
-            let text = ptrs.alloc();
-            mesh.ptr(field, text);
-            texts.push((text, layer.name));
-        }
-    }
-    mesh.write(out, b"ME\0\0", ptr);
-    write_block(out, b"DATA", 0, slots, 1, &material.to_le_bytes());
-    let blocks: Vec<[u64; 3]> = attributes.iter().map(|_| std::array::from_fn(|_| ptrs.alloc())).collect();
-    let heads: Vec<u8> = attributes.iter().zip(&blocks).flat_map(|(a, [name, array, _])| build_attribute(*name, a.data_type, a.domain, *array)).collect();
-    write_block(out, b"DATA", layout("Attribute").sdna_index, attributes_ptr, attributes.len() as u32, &heads);
-    for (attribute, [name, array, data]) in attributes.iter().zip(&blocks) {
-        texts.push((*name, attribute.name));
-        write_block(out, b"DATA", layout("AttributeArray").sdna_index, *array, 1, &build_attribute_array(*data, attribute.count as i64));
-        write_block(out, b"DATA", 0, *data, 1, &attribute.data);
-    }
-    for (ptr, text) in texts {
-        write_block(out, b"DATA", 0, ptr, 1, &[text.as_bytes(), &[0]].concat());
-    }
-    write_block(out, b"DATA", 0, offsets_ptr, 1, &int_bytes(&offsets));
-}
-
-fn int_bytes(values: &[i32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
-}
-
-/// The two vertices of each edge, and the edge of each corner (from its vertex to the next one).
-fn edges(faces: &[Vec<i32>]) -> (Vec<[i32; 2]>, Vec<i32>) {
-    let sides = |face: &'_ Vec<i32>| -> Vec<[i32; 2]> {
-        let next = face.iter().cycle().skip(1);
-        face.iter().zip(next).map(|(a, b)| [*a.min(b), *a.max(b)]).collect()
+    let mesh = MeshData {
+        vertices: shape.vertices.iter().map(|vertex| std::array::from_fn(|axis| vertex[axis] * vertex_scale[axis])).collect(),
+        corners: shape.faces.iter().flatten().copied().collect(),
+        offsets,
+        layers: Vec::new(),
     };
-    let sides: Vec<[i32; 2]> = faces.iter().flat_map(sides).collect();
-    let mut edges = sides.clone();
-    edges.sort_unstable();
-    edges.dedup();
-    let place = |side| edges.binary_search(side).expect("each side is an edge") as i32;
-    let corner_edges = sides.iter().map(place).collect();
-    (edges, corner_edges)
+    let more = shape.attributes.iter().map(|(name, stored)| stored.attribute(name)).collect();
+    mesh.write_with(ptrs, out, ptr, name, material, more);
 }
 
 impl AttributeData {
@@ -328,6 +318,7 @@ impl AttributeData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use starbreaker_blend::dna::layout;
     use starbreaker_blend::reader::{cstr, f32_at, i32_at, ptr_at, BlendFile};
     use starbreaker_blend::BLEND_MAGIC;
 
@@ -375,18 +366,11 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_has_the_two_vertices_of_its_corner() {
-        let (edges, corner_edges) = edges(&[vec![0, 1, 2], vec![0, 2, 3]]);
-        assert_eq!(edges, [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3]]);
-        assert_eq!(corner_edges, [0, 3, 1, 1, 4, 2]);
-    }
-
-    #[test]
     fn an_empty_shows_a_box_and_an_object_shows_a_mesh_from_elsewhere() {
         let write = |shows: Shows| {
             let object = SceneObject {
-                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], hidden_from: 0,
-                wire: false, properties: Vec::new(),
+                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], turns_with: 0, hidden_from: 0, index: 3,
+                wire: false, properties: Vec::new(), followers: Vec::new(),
             };
             let mut out = BLEND_MAGIC.to_vec();
             object.write(&mut PtrAlloc::new(0x1000), &mut out);

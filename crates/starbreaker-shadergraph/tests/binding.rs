@@ -325,6 +325,23 @@ fn the_position_derivative_is_the_tangent_frame_also_with_no_tangent_input() {
     assert_eq!(leaves(&m), inputs);
 }
 
+/// The materials whose vertex colour has packed values (`packed_color`): in
+/// `Vegetation` a parameter has to say it too.
+#[test]
+fn the_plant_tables_name_the_materials_with_a_packed_vertex_colour() {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let applies = |family: &str, mask: &str, parameter: Option<f32>| {
+        let rule = tables.iter().find(|t| t.family == family).unwrap().packed_color.clone().unwrap();
+        rule.applies(mask, |name| parameter.filter(|_| name == "PackedVertexData"))
+    };
+    assert!(applies("Organic", "%BLENDLAYER%ORGANIC_WIND_BENDING", None));
+    assert!(!applies("Organic", "%BLENDLAYER", None));
+    assert!(applies("Vegetation", "%WIND_BENDING_VEGETATION", Some(1.0)));
+    assert!(!applies("Vegetation", "%WIND_BENDING_VEGETATION", Some(0.0)));
+    assert!(!applies("Vegetation", "%WIND_BENDING_VEGETATION", None));
+    assert!(!applies("Vegetation", "", Some(1.0)));
+}
+
 /// HardSurface (`mesh_steps`, WOR-1219): each screen derivative of the
 /// position and of both UV sets is the mesh step of its axis and component,
 /// with no factor; a derivative of any other input stays in the graph. The
@@ -1771,6 +1788,22 @@ fn a_still_uniform_keeps_the_probe_value_in_the_vertex_stage_only() {
     for (prefix, note) in [("MAT.Wind_", "no wind"), ("MAT.", "assumed: all"), ("CAM.Wind_", "assumed: not the material")] {
         json["still_uniforms"] = serde_json::json!({prefix: note});
         assert!(Table::parse(&json.to_string()).is_err(), "{prefix} {note}");
+    }
+}
+
+/// The number of steps of a loop is a parameter of the material (WOR-4939).
+#[test]
+fn a_loop_count_is_a_part_of_the_material_block() {
+    let parse = |leaf: &str, note: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+        json["loop_counts"] = serde_json::json!({leaf: note});
+        Table::parse(&json.to_string()).map(|t| t.loop_counts)
+    };
+    let block = Table::parse(DEMO).unwrap().material_block;
+    let leaf = format!("{block}Steps");
+    assert!(parse(&leaf, "engine: the steps of the search").unwrap().contains_key(&leaf));
+    for (leaf, note) in [(leaf.as_str(), "the steps"), (block.as_str(), "engine: all"), ("other.Steps", "engine: the steps")] {
+        assert!(parse(leaf, note).is_err(), "{leaf}: {note}");
     }
 }
 

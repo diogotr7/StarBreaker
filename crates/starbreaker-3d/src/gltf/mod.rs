@@ -460,6 +460,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "shared".into(),
                 shader: "Illum".into(),
@@ -498,6 +500,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "layered".into(),
                 shader: "LayerBlend_V2".into(),
@@ -697,6 +701,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "glass_console".into(),
                 shader: "GlassPBR".into(),
@@ -748,6 +754,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "hidden_panel".into(),
                 shader: "Illum".into(),
@@ -782,6 +790,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "mfd_screen".into(),
                 shader: "DisplayScreen".into(),
@@ -823,6 +833,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "shared".into(),
                 shader: "Illum".into(),
@@ -864,6 +876,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "nodraw_panel".into(),
                 shader: "NoDraw".into(),
@@ -898,6 +912,8 @@ mod tests {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
+                cover: None,
+                layers_without_file: Vec::new(),
                 decal_alpha: None,
                 name: "livery_decal".into(),
                 shader: "MeshDecal".into(),

@@ -202,8 +202,8 @@ mod tests {
             num_vertices: 0,
             radius: 0.0,
             center: [0.0; 3],
-            unknown0: 0,
-            unknown1: 0,
+            uv_density: 0.0,
+            surface_area: 0.0,
         }
     }
 

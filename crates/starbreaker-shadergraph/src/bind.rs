@@ -19,8 +19,12 @@
 //!   is a view value with a table rule `view_inputs`, the exposure state of
 //!   the frame ([`ADAPTED_LUMINANCE`], [`MEAN_LOG_LUMINANCE`]).
 //!   The value of a dither texture is the float `view` input
-//!   [`crate::reads::VIEW_DITHER`]. A leaf [`mesh_leaf`] is a component of a
+//!   [`crate::reads::VIEW_DITHER`]. The vector to the viewer in the axes of the
+//!   object ([`VIEW_OBJECT`]) and those axes ([`OBJECT_AXES`]) are vector
+//!   `view` inputs. A leaf [`mesh_leaf`] is a component of a
 //!   mesh attribute that no pixel input carries.
+//! - A leaf with a rule in `object_values` of the table is a component of an
+//!   `object_value` input ([`crate::binding::ObjectValue`]).
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -34,7 +38,7 @@ use rspirv::spirv::BuiltIn;
 
 use crate::Error;
 use crate::binding::MeshSource;
-use crate::contract::{GraphInput, InputClass, MeshAttribute, PalettePart, ValueType};
+use crate::contract::{GraphInput, InputClass, MeshAttribute, PalettePart, Ref, ValueType};
 use crate::graph::{Graph, NodeId, Op};
 use crate::reads::TextureInput;
 use crate::tidy::{Bindings, LeafBinding, TextureBinding};
@@ -76,6 +80,10 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
         MeshAttribute::Uv2StepY => "uv2_step_y",
         MeshAttribute::UvPixelX => "uv_pixel_x",
         MeshAttribute::UvPixelY => "uv_pixel_y",
+        MeshAttribute::UnpackedColor => "unpacked_color",
+        MeshAttribute::UnpackedColorAlpha => "unpacked_color_alpha",
+        MeshAttribute::BoxPoint => "box_point",
+        MeshAttribute::BoxSize => "box_size",
     }
 }
 
@@ -94,7 +102,7 @@ pub fn parse_mesh_leaf(name: &str) -> Option<(MeshAttribute, u8)> {
     let (attribute, c) = name.strip_prefix(MESH_PREFIX)?.rsplit_once('.')?;
     let component = crate::module::COMPONENTS[..3].iter().position(|x| c.len() == 1 && c.starts_with(*x))? as u8;
     use MeshAttribute::*;
-    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color, PositionStepX, PositionStepY, UvStepX, UvStepY, Uv2StepX, Uv2StepY, UvPixelX, UvPixelY]
+    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color, PositionStepX, PositionStepY, UvStepX, UvStepY, Uv2StepX, Uv2StepY, UvPixelX, UvPixelY, BoxPoint, BoxSize]
         .into_iter()
         .find(|a| attribute_name(*a) == attribute)
         .map(|a| (a, component))
@@ -121,6 +129,13 @@ pub const VIEW_NORMAL: &str = "view_tangent.z";
 /// The `view` input of the camera's right direction in the world, length 1
 /// (a vector), in the frame of the mesh attribute `position`.
 pub const CAMERA_RIGHT: &str = "camera_right";
+/// The `view` input of the vector from the point to the viewer, not normalised
+/// (a vector), in the axes and the lengths of the object. The viewer is where
+/// the ray comes from. For a ray that finds the shadow of the object it is the
+/// light: the game draws a shadow as the light sees the object.
+pub const VIEW_OBJECT: &str = "view_object";
+/// The `view` inputs of the axes of the object in the world, length 1 (vectors).
+pub const OBJECT_AXES: [&str; 3] = ["object_x", "object_y", "object_z"];
 /// The `view` input of the season at the camera (a float, 0 to 1): the
 /// engine's `GetSeasonAtCamera()`, the low 16 bits of `g_PlanetData.y`, which
 /// it sets for each frame from the state of the planet (WOR-1269).
@@ -141,8 +156,16 @@ pub use crate::time::TIME;
 
 const COMPONENTS: [&str; 3] = ["x", "y", "z"];
 
+/// The vector `view` input and the component that the leaf `name` is, for the
+/// inputs that the translator reads by name: [`VIEW_OBJECT`] and [`OBJECT_AXES`].
+pub(crate) fn vector_view(name: &str) -> Option<(&'static str, u8)> {
+    let (base, c) = name.rsplit_once('.')?;
+    let input = [VIEW_OBJECT].into_iter().chain(OBJECT_AXES).find(|input| *input == base)?;
+    Some((input, COMPONENTS.iter().position(|x| *x == c)? as u8))
+}
+
 fn blank(name: &str, class: InputClass) -> GraphInput {
-    GraphInput { name: name.to_owned(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None }
+    GraphInput { name: name.to_owned(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None, default: None }
 }
 
 struct Binder<'a> {
@@ -217,11 +240,24 @@ impl Binder<'_> {
             Some(MeshSource::CameraRight(axis)) => {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
+            Some(MeshSource::Object(value)) => {
+                let mut input = blank(&value.name, InputClass::ObjectValue);
+                input.default = match value.default[..] {
+                    [x] => Some(Ref::Float(x)),
+                    [x, y, z] => Some(Ref::Vector([x, y, z])),
+                    _ => return Err(Error::Malformed(format!("the default of {} is not a float or a vector", value.name))),
+                };
+                return self.value(input, value.component);
+            }
             None if name == VIEW_DISTANCE => return self.value(blank(VIEW_DISTANCE, InputClass::View), None),
             None if name == VIEW_NORMAL => return self.value(blank(VIEW_TANGENT, InputClass::View), Some(2)),
             None if name == TIME => return self.value(blank(TIME, InputClass::View), None),
             None if NAMED_VIEW_INPUTS.contains(&name) => return self.value(blank(name, InputClass::View), None),
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
+            None if vector_view(name).is_some() => {
+                let (input, component) = vector_view(name).expect("checked above");
+                return self.value(blank(input, InputClass::View), Some(component));
+            }
             None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
             None => parse_mesh_leaf(name),
             _ => None,

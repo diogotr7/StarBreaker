@@ -17,6 +17,9 @@
 //! - **Cube map.** Blender has no cube image. The image is the six faces, one
 //!   below the other in the order of the file (+X, -X, +Y, -Y, +Z, -Z). A read
 //!   by a direction becomes one read in the face that the direction points at.
+//! - **Array of pictures.** Blender has no image with layers. The image has the
+//!   pictures in a grid ([`PictureGrid`]). A read of picture `k` becomes one
+//!   read in its place.
 //! - **Point sampler.** Blender filters each image. A read of an image with
 //!   [`TextureInput::points`] is a read at the centre of the texel, and an
 //!   8-bit linear channel is rounded back to the stored number, so that the
@@ -76,11 +79,23 @@ pub struct TextureInput {
     /// The shader's texture is a cube map with faces of this many pixels. The
     /// image is the six faces, one below the other (+X, -X, +Y, -Y, +Z, -Z).
     pub cube: Option<u32>,
+    /// The shader's texture is an array of 2-D pictures. The image has them side
+    /// by side in a grid, from the first at the top left along each row.
+    pub grid: Option<PictureGrid>,
     /// The width and height of the image, if every read of the texture uses a
     /// point sampler: a read gives one texel, with no filter.
     pub points: Option<[u32; 2]>,
     /// The material layer that the texture belongs to.
     pub layer: Option<String>,
+}
+
+/// The grid of the pictures of an array in one image ([`TextureInput::grid`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureGrid {
+    /// Width and height of one picture in pixels.
+    pub picture: [u32; 2],
+    pub columns: u32,
+    pub rows: u32,
 }
 
 fn unsupported(why: String) -> Error {
@@ -125,7 +140,11 @@ fn plain<'a>(
             let [u, v] = cube_point(g, [x, y, z], 0.5 / t.cube.unwrap_or(1) as f32);
             Ok(Plain::One(g.tex(flat, &[u, v], extra), t))
         }
-        (None, &[u, v]) if t.cube.is_none() => {
+        (None, &[u, v, index]) if t.grid.is_some() => {
+            let [u, v] = grid_point(g, [u, v, index], t.grid.as_ref().expect("checked above"));
+            Ok(Plain::One(g.tex(flat, &[u, v], extra), t))
+        }
+        (None, &[u, v]) if t.cube.is_none() && t.grid.is_none() => {
             let clamp = clamp_samplers.contains(&read.sampler);
             let (u, v) = if clamp { (inside(g, u, t.margin[0]), inside(g, v, t.margin[1])) } else { (u, v) };
             let (u, v) = match t.points {
@@ -157,6 +176,30 @@ fn plain<'a>(
         }
         _ => Err(unsupported(format!("texture with {} coordinates: {}", coords.len(), read.image))),
     }
+}
+
+/// The point of the image of an array ([`TextureInput::grid`]) that the point
+/// `u`, `v` of picture `index` is. The point stays half a pixel inside the
+/// picture, so the filter does not reach the next one in the image. A sampler
+/// takes the picture nearest to `index` that the array has.
+fn grid_point(g: &mut Graph, [u, v, index]: [NodeId; 3], grid: &PictureGrid) -> [NodeId; 2] {
+    use ScalarOp as S;
+    let (half, zero) = (g.float(0.5), g.float(0.0));
+    let (columns, rows) = (g.float(grid.columns as f32), g.float(grid.rows as f32));
+    let last = g.float((grid.columns * grid.rows) as f32 - 1.0);
+    let index = g.op(S::Add, &[index, half]);
+    let index = g.op(S::Floor, &[index]);
+    let index = g.op(S::Clamp, &[index, zero, last]);
+    let row = g.op(S::Div, &[index, columns]);
+    let row = g.op(S::Floor, &[row]);
+    let before = g.op(S::Mul, &[row, columns]);
+    let column = g.op(S::Sub, &[index, before]);
+    let mut place = |first: NodeId, x: NodeId, size: u32, count: NodeId| {
+        let x = inside(g, x, 0.5 / size as f32);
+        let x = g.op(S::Add, &[first, x]);
+        g.op(S::Div, &[x, count])
+    };
+    [place(column, u, grid.picture[0], columns), place(row, v, grid.picture[1], rows)]
 }
 
 /// The centre of the texel that has the coordinate `x`, in an image of `size` texels.
@@ -237,7 +280,7 @@ fn fetch<'a>(
     textures: &'a BTreeMap<String, TextureInput>,
 ) -> Result<Plain<'a>, Error> {
     let refused = || unsupported(format!("texture {} is read by a texel fetch", read.image));
-    let t = textures.get(&read.image).filter(|t| t.volume.is_none() && t.cube.is_none() && t.margin.iter().all(|&m| m > 0.0)).ok_or_else(refused)?;
+    let t = textures.get(&read.image).filter(|t| t.volume.is_none() && t.cube.is_none() && t.grid.is_none() && t.margin.iter().all(|&m| m > 0.0)).ok_or_else(refused)?;
     let (&[x, y], level) = (&args[..read.coords as usize], args.get(read.coords as usize)) else { return Err(refused()) };
     if level.is_some_and(|&l| g.const_bits(l) != Some(0)) {
         return Err(refused());

@@ -80,14 +80,32 @@ impl Binding for Probe<'_> {
     fn uv_affine_cells(&self, leaf: &str) -> Option<starbreaker_shadergraph::vertex::AffineCells> {
         self.inner.uv_affine_cells(leaf)
     }
+    fn of_object(&self, leaf: &str) -> Option<starbreaker_shadergraph::vertex::ObjectExpr> {
+        self.inner.of_object(leaf).filter(|_| !self.leaves.contains(leaf))
+    }
+    fn picture(&self, leaf: &str) -> Option<starbreaker_shadergraph::picture::PictureInput> {
+        self.inner.picture(leaf)
+    }
+    fn dither(&self, leaf: &str) -> Option<f32> {
+        self.inner.dither(leaf)
+    }
     fn moving(&self, leaf: &str) -> Option<starbreaker_shadergraph::time::TimeExpr> {
         self.inner.moving(leaf)
     }
     fn packed_word(&self, leaf: &str) -> bool {
         self.inner.packed_word(leaf)
     }
+    fn flag_input(&self, leaf: &str) -> bool {
+        self.inner.flag_input(leaf) && !self.leaves.contains(leaf)
+    }
     fn view_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
         self.inner.view_field(leaf, shift, width).filter(|_| !self.leaves.contains(leaf))
+    }
+    fn number_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
+        self.inner.number_field(leaf, shift, width).filter(|input| !self.leaves.contains(leaf) && !self.leaves.contains(input))
+    }
+    fn object_float(&self, leaf: &str, shift: u32, width: u32, unpack: Unpack) -> Option<String> {
+        self.inner.object_float(leaf, shift, width, unpack).filter(|input| !self.leaves.contains(leaf) && !self.leaves.contains(input))
     }
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
         if self.leaves.contains(leaf) {

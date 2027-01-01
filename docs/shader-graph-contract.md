@@ -10,13 +10,13 @@ does (`crates/starbreaker-nodes`), and the add-on makes no material and reads no
 counts below, "the add-on" as the maker of a node or a material is that old code (tag
 `last-material-builder`); the rules are the same in the exporter.
 
-This document is the format. Version: **13**.
+This document is the format. Version: **18**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Writer of the Blender nodes | `crates/starbreaker-nodes` |
-| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
+| Fixtures | `crates/starbreaker-shadergraph/tests/fixtures/contract_v18` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -36,9 +36,16 @@ surface output `refraction` and gives `transmission` of lighting type
 `glass` only the blend share (see [Surface outputs](#surface-outputs)).
 Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
 [Pixel derivatives](#pixel-derivatives)). Version 13 adds the operation
-`sample_level` (see [Operations](#operations)). A
-reader of version 13 refuses an earlier version (`unknown_version`). So an
-export made with version 12 or earlier needs
+`sample_level` (see [Operations](#operations)). Version 14 adds the input
+class `object_value` and its field `default` (see [Values of the
+object](#values-of-the-object)). Version 15 adds the mesh attributes
+`unpacked_color` and `unpacked_color_alpha`. Version 16 adds the surface
+output `translucency`, and version 17 the surface output `grass` (see
+[Surface outputs](#surface-outputs)). Version 18 adds the mesh attributes
+`box_point` and `box_size` and the `view` inputs `view_object`, `object_x`,
+`object_y` and `object_z` (see [Pictures of an object](#pictures-of-an-object)). A
+reader of version 18 refuses an earlier version (`unknown_version`). So an
+export made with version 17 or earlier needs
 a new export:
 until then the add-on asks for a new export. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -65,7 +72,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `11` |
+| `contract_version` | integer | `17` |
 | `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -98,7 +105,8 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). The input `adapted_luminance` (type `float`) is the adapted luminance of the frame, linear: the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure sets for each frame; a settled frame has `0.18 / exposure` (`exposure = 0.18 / 2^(logLum - evCompensation)`). With `DBA_GLOBAL` a screen, hologram or glass multiplies its emission by `clamp(adapted_luminance, 0.00025, 2.048) / 0.18` (`GetGlobalDBAMultiplier_HDR`), so the exposure does not change how it looks. The input `mean_log_luminance` (type `float`) is the mean log2 luminance of the frame, `ExposureState[0].logLumAvg`: the metered value of the auto exposure. The add-on takes both from settings of the scene that the exposure metering sets; the defaults are the engine at exposure 1 (0.18 and its log2) (WOR-1547). Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). The input `adapted_luminance` (type `float`) is the adapted luminance of the frame, linear: the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure sets for each frame; a settled frame has `0.18 / exposure` (`exposure = 0.18 / 2^(logLum - evCompensation)`). With `DBA_GLOBAL` a screen, hologram or glass multiplies its emission by `clamp(adapted_luminance, 0.00025, 2.048) / 0.18` (`GetGlobalDBAMultiplier_HDR`), so the exposure does not change how it looks. The input `mean_log_luminance` (type `float`) is the mean log2 luminance of the frame, `ExposureState[0].logLumAvg`: the metered value of the auto exposure. The add-on takes both from settings of the scene that the exposure metering sets; the defaults are the engine at exposure 1 (0.18 and its log2) (WOR-1547). The input `view_object` (type `vector`) is the vector from the shaded point to the viewer, not normalised, in the axes and the lengths of the object. The viewer is where the ray comes from; for a shadow ray it is the light. The length is the distance to the camera. The inputs `object_x`, `object_y` and `object_z` (type `vector`) are the axes of the object in the world, length 1. These four are since version 18. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `object_value` | `type`, `default` | A value that the object gives: see [Values of the object](#values-of-the-object). `default` is a constant of `type`. Since version 14. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -122,7 +130,7 @@ makes it from Blender's data.
 |---|---|---|
 | `uv`, `uv2` | vector | First and second texture coordinate. V goes down. The third component is 0. |
 | `tangent`, `bitangent`, `normal` | vector | The tangent frame. |
-| `position` | vector | The position of the point from the camera. |
+| `position` | vector | The position of the point from the camera, in world axes and in metres. |
 | `color` | vector | The first three channels of the vertex colour, as stored (no colour space conversion). |
 | `color_alpha` | float | The fourth channel of the vertex colour. |
 | `front_facing` | float | 1 on a front face, 0 on a back face. |
@@ -130,6 +138,28 @@ makes it from Blender's data.
 | `uv_step_x`, `uv_step_y` | vector | The change of `uv` along `position_step_x` and `position_step_y`: `(du, dv, 0)`, V down. Since version 10. |
 | `uv2_step_x`, `uv2_step_y` | vector | The same for `uv2`. Since version 10. |
 | `uv_pixel_x`, `uv_pixel_y` | vector | The change of `uv` from one pixel of the render to the next along the screen x and y axis: the exact screen derivatives `ddx(uv)`, `ddy(uv)`, `(du, dv, 0)`, V down (see [Pixel derivatives](#pixel-derivatives)). Since version 12. |
+| `unpacked_color`, `unpacked_color_alpha` | vector, float | The values that a plant packs in the bits of its vertex colour: the height of blend layer 1, of blend layer 2 and the ambient occlusion; and the displacement mask. The vertex shader unpacks them at each vertex, so they are attributes of the mesh (`docs/decomposed-export-contract.md`, "Unpacked vertex colour"). Since version 15. |
+| `box_point`, `box_size` | vector | The point from the centre of the box of the model, and the size of that box, in the axes and the lengths of the object (see [Pictures of an object](#pictures-of-an-object)). Since version 18. |
+
+#### Pictures of an object
+
+The last level of some plants is a grid of pictures of the plant, one for each
+direction in the upper half (`Vegetation` with `%OCTAHEDRAL_HEMI`, WOR-4939). The
+game draws it as one face that its vertex shader turns to the viewer. A mesh in
+Blender does not turn to each ray, so the exporter writes the box of the model
+(`docs/decomposed-export-contract.md`, "Box of pictures"), and the graph computes for
+each shaded point what the vertex shader gives (`picture.rs`):
+
+- the direction from the centre of the box to the viewer. It is level for a viewer
+  below the centre, as in the game;
+- the point where the ray meets the plane of the face;
+- the three pictures nearest to the direction, and their weights.
+
+As the game does, the graph then takes one of the three pictures for each render
+sample, by the weights and `view_dither`. The shader makes the normal in the axes of
+the object, and the graph turns it to the world with `object_x`, `object_y` and
+`object_z`. The pictures are a texture array in the game. The exported image has them in
+one grid.
 
 #### Mesh steps
 
@@ -173,6 +203,48 @@ UV of a tilted, scaled plane, and compares them with the UV change from one
 rendered pixel to the next (`tests/test_translated_uv_pixel.py` at the tag
 `last-material-builder`).
 
+### Values of the object
+
+Some values of a shader are not in a material: the game gets them from the
+place of the object, for example the colour of the ground under a rock. Such an
+input has the class `object_value`. Its `name` is the name of the value. Its
+`default` is the value for an object that does not have it.
+
+The writer of the nodes reads the value from the attribute
+`starbreaker_<name>` of the instance (Attribute node, type `INSTANCER`): of
+the points on which the objects are placed (`Instance on Points`; it also works for a linked
+model), or a custom property of an object. A `vector` is a vector attribute, a
+`float` is a float attribute. `starbreaker_nodes::object_value_attribute` gives
+the name. An attribute that is not there gives 0 for `Alpha`, and the nodes
+then use the default.
+
+The names now. All but `ground_color_srgb` and `object_number` are from the table
+of `Organic` (flag `PLANET_DRIVEN_SHADING`). `Illum` with the flag
+`TERRAIN_BLENDING` has `ground_color_srgb` and `ground_gloss`, and with the flag
+`LUT_TINTING` it has `object_number`. `Vegetation` without the flag
+`DISABLE_SEASON` has `object_number`, `season_offset` and `health` (see "The
+season of a plant"). The colours are linear, but not `ground_color_srgb`.
+
+| `name` | Type | Default | Value |
+|---|---|---|---|
+| `ground_color`, `ground_gloss` | vector, float | 0.5 | The colour and the gloss of the soil at the object. |
+| `ground_color_srgb` | vector | 0.5 | The same colour as `ground_color`, as sRGB numbers: `Illum` blends it in that form (`Planet_ReadGroundColorSRGBGloss`). The game reads it at each vertex, the graph has one value for the object. On a body of planet tech V5 the shader takes the tint of the object here, not the soil. |
+| `bedrock_color`, `bedrock_gloss` | vector, float | 0.5 | The colour and the gloss of the bedrock at the object. On a body of planet tech V5: the tint of the object, and a gloss of 0.5. |
+| `size` | float | 1 | The size of the object as a factor of its mesh. A material with `WorldSpaceLayerTiling` multiplies the texture coordinates of its layers and of its cover by it, so that their pattern has the same size on each object. |
+| `up_direction` | vector | (0, 0, 1) | The direction away from the ground, in the axes of the scene, length 1. |
+| `cover_color` | vector | 0.5 | The colour of the cover. For a surface group that uses the ground colour: that colour. |
+| `cover_smoothness` | float | 0.2 | The smoothness of the cover. |
+| `cover_slope_limit` | float | 0.984807753 | The cosine of the slope where the cover ends. |
+| `cover_falloff` | float | 0.6 | How soft the end of the cover is. More than 0. |
+| `cover_faces_up` | float | 1 | 1: the cover is on the faces that look up. 0: on the side of `slopeThreshold` that the shader selects without `isZUp`. |
+| `object_number` | float | 0 | The number of the object, a whole number from 1 to 255: the column of its tint (see "LUT tint"). 0 gives the column 1. In a graph of `Vegetation` it moves the season, and the default is 127.5: not moved. On a body of planet tech V5 it is from 0 to 255 and not a whole number, and only `Vegetation` reads it: `LUT_TINTING` takes the column 1 there, which the export does not do yet. No plant of the one V5 body has that flag. |
+| `season_offset` | float | 1.5 | How far a plant is ahead of the season at the camera, as `offset - 0.5` of its parameter `InputSeasonOffsetRange`. The game has 127 / 255 for the plants of microTech: almost not moved. On a body of planet tech V5 it is the season of the place plus 0.5. The default is the shader of an object that no planet placed. |
+| `health` | float | 1 | 1: the healthy colours of a plant, 0: those of a dying one, and a mix between them. The game has 1 for the ground cover and 0 for all other objects. On a body of planet tech V5 each plant has its own, from its climate and light. |
+
+The table has where each default comes from (`why`). The `cover_*` values are in
+a graph only if the caller names a cover material (`SubMaterial::cover`): see
+[The cover of a second material](#the-cover-of-a-second-material).
+
 ### Texture encodings
 
 `encoding` says how the exported image gives the value that the shader's
@@ -184,7 +256,12 @@ sampler returns.
 | `linear` | The value is the stored value. |
 | `signed` | The value of each colour channel is `stored * 2 - 1`. |
 
-Alpha is always the stored value.
+Alpha is always the stored value. The encoding is that of the source file, also
+for a signed file (BC5 SNORM) in a slot that is no normal slot.
+
+A source file of one or two channels (BC4, BC5, R8, R8G8, R16, R16G16) has an exported image with the
+missing channels filled. The sampler of the game gives 0 for them, and 1 for the
+alpha. The graph has these constants and does not read those channels.
 
 ## References
 
@@ -370,6 +447,8 @@ value is necessary. Each value is a reference at the top level.
 | `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. For lighting type `glass` since version 11: only the blend share of the picture behind (`1 - opacity`), the light that passes straight through. |
 | `refraction` | vector | The light of the shader's reads of the picture behind, for each colour channel: the light that the surface bends on its way through (the screen-space refraction read of `GlassPBR`). Only with `lighting_type` `glass`: a reader refuses it with another type (`malformed`). A graph whose value is always 0 has no `refraction` output. Since version 11. |
 | `transmittance` | float | The transmittance of skin and teeth: the value that the game's G-buffer stores for its skin and teeth lighting models (`bufferC.z`, not the colour that the deferred pass makes of it), 0 for a pixel of another model. A graph whose value is always 0 has no `transmittance` output. Since version 6. |
+| `translucency` | vector | The part of the light behind a thin sheet that goes through it, for each colour channel, before the albedo: the transmittance colour that the game's G-buffer stores for its lighting model 11 (leaves, tarpaulins), 0 for a pixel of another model. A graph whose value is always 0 has no `translucency` output. Since version 16. |
+| `grass` | float | The share of the grass lighting, 0 to 1: the value that the game's G-buffer stores for its lighting model 6 (`bufferB.w`), 0 for a pixel of another model. The game lights such a blade by its normal alone, also when the light is behind its flat face. A graph whose value is always 0 has no `grass` output. Since version 17. |
 | `coat` | float | The clear coat amount, 0 to 1: the value that the game's G-buffer stores for its clear coat lighting model (`bufferB.w`), 0 for a pixel of another model. A writer writes it only with `lighting_type` `clear_coat` or `cloth` (a shader that selects cloth or clear coat for each pixel). A graph whose value is always 0 has no `coat` output. Since version 7. |
 | `hair_tangent` | vector | The shifted hair tangent of the primary lobe, in the space of `normal`. A writer writes it only with `lighting_type` `hair_lobes`, together with the five other hair outputs. Since version 9. |
 | `hair_exponent` | float | The Kajiya-Kay exponent of the primary lobe, as the game computes it (not a roughness). A writer writes it only with `lighting_type` `hair_lobes`, together with the five other hair outputs. Since version 9. |
@@ -493,8 +572,9 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   `screen_position` (output `Window` of a Texture Coordinate node, in the
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
   White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
-  vector from camera to world, of (1, 0, 0)), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
-  the decode of a `signed` texture. An image is loaded with the alpha mode
+  vector from camera to world, of (1, 0, 0)), for `view_object` (the same node from world to object, of `Incoming` times `View Distance`, the other way round for a shadow ray, then its parts along the mesh attributes `starbreaker_box_x`, `_y` and `_z`), for `object_x`, `object_y` and `object_z` (those attributes from object to world, normalised), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
+  the decode of a `signed` texture, and to turn a length from the camera into
+  metres in a scene with another unit (the objects of a planet). An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
   the translated materials only. The hand-made builders set other alpha modes,
@@ -641,7 +721,7 @@ valid graph. Code: `crates/starbreaker-nodes/src/`: `plan.rs` (the stages), `emi
   pass draws these decals (WOR-2438).
 - **No graph.** The material gets the shared `SB_MissingData` group when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position`, `camera_right`, `view_object`, `object_x`, `object_y` or `object_z`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -666,8 +746,11 @@ record"). It is not a part of the graph file.
 A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
-slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
-decal textures are one-channel masks). A palette that authors no decal (an
+slot names `$TintPaletteDecal`. The graph reads it as `linear`: its red, green
+and blue are the masks of the three decal colours. The image of a one-channel
+file (R8, BC4) has 0 in green and blue, as the game's sampler gives, and has its
+own name (`<name>_red_TEX<mip>.png`): a material slot that names the same file
+gets the grey image. A palette that authors no decal (an
 empty `decal.source_path`) gives an active material a stencil with all
 channels 0, so only the material's own textures draw. An inactive material
 (`activation_state`) with such a palette draws nothing. A decal texture that
@@ -687,7 +770,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-35` (WOR-4939: contract v18, a grid of pictures. `tidy-34`, WOR-4917: contract v17, the `grass` output. `tidy-33`, WOR-4781: contract v16, the `translucency` output, and the reflectance of grass comes from its albedo. `tidy-32`, WOR-4623: a cube map read by a direction is a read of the image of its faces, a point sampler of `HardSurface` gives one texel, and a signed right shift by a constant has a form. `tidy-31`, WOR-4306: a loop with no constant number of steps refuses the material only if a value that the exporter takes reads it. `tidy-30`, WOR-4304: a render target channel that no surface value reads does not refuse the material. `tidy-28`, WOR-4305: an integer input without a value refuses the material only if the graph still reads it when all constants are in place. `tidy-27`, WOR-3875: a zero clamp inside the range limit of a lit colour. `tidy-26`, WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -1034,6 +1117,12 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     negated direction of clip-space W. Blender's shader camera space
     uses positive depth, so the add-on transforms its negative Z axis
     into world space (WOR-2734);
+  - a value of the grid of pictures (`{"picture": "cell", "component": 0,
+    "count": "<leaf>"}`), only in a table with the rule `pictures`: that table
+    is for the materials of the family with its `flag` alone
+    (`binding::table_of`);
+  - the place of the pixel on the screen, in a shader that only makes noise from
+    it (`{"dither": <number>}`): that number times `view_dither`;
   - a half-float field of a view word that the shader reads by its bits,
     that is a float `view` input (`view_fields`: the word's leaf to
     `shift`, `width`, `input` and `why`; `bind::FIELD_VIEW_INPUTS`). The
@@ -1085,6 +1174,10 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     frame before, `...Prev`): it reads 0 there, as
     the export writes the mesh at rest. The engine's own displacement is 0
     for a point with no water region;
+  - a material parameter that says how many times the pixel shader runs a loop
+    (`loop_counts`; the steps of the depth in the pictures of a plant): the
+    shader is translated once for each value in the materials, with the loop
+    written out;
   - a texture of the view that is one colour in each graph
     (`view_textures`). For `GlassPBR`, the fog volume of the scene
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is
@@ -1274,8 +1367,7 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   lighting model `LIGHTINGMODEL_CLEARCOAT` when the clear coat amount is
   above 0. The shaders write it as 5: the only number that they write and
   that no other model name explains. The reflectance of model 5 is a
-  colour (`DecodeGBufferReflectance` reads a colour up to clear coat, so
-  model 6 is grey). `EncodeGBuffer` writes the amount to the fourth channel
+  colour (`DecodeGBufferReflectance` reads a colour up to clear coat). `EncodeGBuffer` writes the amount to the fourth channel
   of target 1, as the cloth amount. That value is the `coat` output, with
   the same selection for each pixel as `cloth` (the layers of `HardSurface`,
   `Layer` and `LayerBlend_V2` select clear coat, cloth or metal). The binding
@@ -1285,10 +1377,15 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
   grey reflectance and the transmittance colour
   (`TransmittanceColor * sssMap.r`, YCC in `bufferB.w`, `bufferC.z`,
-  `bufferC.w`; `EncodeGBuffer` in `common`). The binding table gives model
-  11 the lighting type `standard`: the add-on's hand-made shader builds
-  these materials as plain `Illum`, with no transmittance, and the graph
-  does the same. `Organic` with `%TRANSMITTANCE_LIGHTING` writes model 11,
+  `bufferC.w`; `EncodeGBuffer` in `common`). That colour is the output
+  `translucency`, 0 on the metal pixels. The binding table gives model 11 the
+  lighting type `standard`: the front is a standard surface, and the material
+  adds the light from behind (`translucent.rs` in `starbreaker-nodes`). The
+  deferred pass (`TiledDeferredShadingCS`) adds `translucency * irradiance(-N)`
+  of the environment, and of a lamp or the sun
+  `translucency * t * (1 - (1 - t)^4)` with `t = saturate(dot(-N, L) + 0.2)`, to
+  the diffuse light, and multiplies the sum by
+  `albedo * (1 - luma(reflectance))`. `Organic` with `%TRANSMITTANCE_LIGHTING` writes model 11,
   or model 8 (`LIGHTINGMODEL_TERRAIN`, subsurface scattering 1) where
   `UseSSS`; the G-buffer of both holds a grey reflectance, and its table
   gives both `standard` (WOR-1128), so the graph does not draw what the
@@ -1299,9 +1396,12 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   where the iridescence mask is above its threshold, model 6
   (`LIGHTINGMODEL_GRASS`, `%USE_KAJIYA_KAY`) and, as every G-buffer pass,
   metal (3) where the reflectance is above 0.25
-  (`MaterialAttribs_WriteGBuffer` in `fragLib`); model 6 holds the
-  transmittance and a grey reflectance as model 11, and its table gives all
-  four `standard` (WOR-1130). The transmittance colour is not an output. Where a shader
+  (`MaterialAttribs_WriteGBuffer` in `fragLib`); its table gives all
+  four `standard` (WOR-1130). For model 6 the deferred pass reads no
+  transmittance: no light goes through the blade. It makes the reflectance
+  from the albedo, a fifth of the way to its largest channel
+  (`GetApproxVegSpec` in `common`), by the share in `bufferB.w`, which
+  `Vegetation` sets to 1; the decode does the same. Where a shader
   selects the model for each pixel, the decode of each model sees only its
   own branch of the selection (`Graph::assume`), so the reflectance of
   metal does not read `sssMap`.
@@ -1319,11 +1419,33 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   texture (`Data/Textures/planets/flora/gradient_objects.dds`, 256 by 256,
   sRGB, so each index from 0 to 255 is inside). The column
   `indexLUT` is `max(word & 0xff, 1)` of the instance word
-  `wearFrostDamageInterference`: an integer, so a constant of the graph.
-  The export has no instance, so the word is 0 and the column is 1, the
-  first colour variation. The game picks the column for each instance. The
+  `wearFrostDamageInterference`. For the plants of a planet the game puts the
+  number of the object there (`matInfo.w` of the massive instance): it is
+  `max(1, seed & 255)`, where `seed` is the one that turns and sizes the object
+  (WOR-4780). So the byte is the value `object_number` of the object (rule
+  `field` in `object_values`), also in integer logic. An object without
+  the number has 0 and gets the column 1, the first colour variation. The same
+  byte as a float is the wear: that stays the input `Instance Wear`. The
   row is `GradientIndex`, or `TransmittanceGradientIndex` where the SSS mask
   is above 0.5. The hand-made shader has no LUT tint.
+- **The season of a plant.** For a plant of a planet the game draws
+  `Vegetation` with `%_RT_MASSIVE_INSTANCING_ATTR` (`placed_build` of the
+  table). Its vertex shader makes the season and the health of the plant
+  (`GetHealthAndSeason`) from the season at the camera, two parameters of the
+  material and two words of the instance: `matInfo.y` has the offset in bits 8
+  to 16 and the health in bits 16 to 24, and the low half of `matInfo.w` is the
+  number of the object. These words are values of the object (`read` of the
+  rule `field`: `unorm` or `half`). A pixel input that the vertex shader makes
+  from those bits, and from no mesh value, stays that calculation
+  (`vertex::Component::OfObject`), and the variant does it in place of the
+  input. The build for one object has health 1 and no colours of a dying plant,
+  so it cannot take the values. The defaults of the values give its picture.
+  A material with `%DEBUG_SEASON` has one season and one health for all its
+  plants (`DebugSeason`, `DebugHealth`), and the values change nothing.
+  The tilt of a plant that follows the ground (`%CONFORM_TO_TERRAIN` with
+  `%USE_KAJIYA_KAY`) is 0 here: the export writes the mesh at rest. A
+  material whose flags have no such build in the cache keeps the build for one
+  object (WOR-4833).
 - **Texel fetch.** A texel fetch at level 0 of an image of known size (an
   engine texture: one image for all materials) is a read at the centre of
   the texel, `(2i + 1) / (2 * size)`, where a filter gives the texel alone
@@ -1414,6 +1536,12 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   This is the graph-availability census, not the add-on import-decision
   inventory in `docs/retirement/`. That dated inventory still needs its
   separate `--inventory` recount before its aggregate totals are updated.
+- **Vertex stage of a grid of pictures.** The vertex shader of a table with the
+  rule `pictures` reads no position of the mesh. It makes each corner from the
+  number of the vertex. The probe runs it for its links and constants
+  (`Probed::of_pictures`). A pixel input that comes from the number of the vertex
+  gets its value from the table (`{"picture": ...}`), and a graph that reads one with
+  no rule is refused.
 - **Families with no flag file.** `Layer` has no flag file, and its cached
   shaders have no generation flag. Each `Layer` material then has the
   shader with no flag.
@@ -1437,36 +1565,35 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   the archive's `ReplaceMeRelease.dds` with the sRGB encoding from its own
   header. Gloss reads the replacement's alpha. A slot with no texture name
   follows the empty-slot rule.
-- **Empty slots read the engine default (WOR-1109).** The texture
-  declaration names its engine slot (`Texture = $Opacity`). For an empty
-  slot the exporter reads the slot's default texture, by the public
-  CryEngine rule (`binding::slot_default`; Lumberyard
-  `mfCheckTextureSlotName`, `LoadMaterialTexturesSemantics`, `def` column),
-  from `Data.p4k`: its one texel value as the shader samples it, and its
-  real size for `size()`. This replaces a table's `absent` value; it is
-  not reported as assumed. Slots that only Star Engine has (`$TexSlotN`,
-  `$Custom5`) have no public rule. For these slots the declaration's `TexUsage` picks the
-  default (`binding::declaration_default`), by Star Engine's own switch,
-  read from the game executable and held whole in `binding::USAGE_DEFAULTS`
-  (WOR-1240, WOR-1287): `Normal` takes `White_ddn`, `Height`
-  `flatHeight_displ` (WOR-1242; it was the `$Height` default `White` under
-  WOR-1216), `Blend` `Grey`, `Stencil` `BlackAlpha`, `EdgeWear`
-  `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail` `GreyAlpha`,
-  `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D` `white_3D`, and
-  every other use (`Albedo`, `Specular`, `Gloss`, `Mask`, `Other`, or a name
-  the engine does not know) `White`. A default that is a 2-D image, not one
-  value (`EdgeWear_mask`, `thinfilm`), is bound as that engine texture. A
-  cube map with one value on all its faces and mips (`gray_cm`) is that
-  constant, because no direction changes the read (WOR-2577). Another cube map
-  has no 2-D image to bind: the slot keeps the table's `absent` value, or
-  refuses with "the engine default … of `$…` is a cube map with more than one
-  value". A default file that does not read refuses the same way. `$BlendDetail`
-  (Illum, declared `TexUsage = Detail`) takes `GreyAlpha` by the same switch
-  (WOR-1290, WOR-1295; it took the `$Detail` default `Grey` under WOR-1191). A declaration with no `TexUsage`
-  keeps use 0, the switch's default case, and takes `White`
-  (`binding::NO_USAGE_DEFAULT`, WOR-1239, owner's decision). Any other slot
-  keeps the table's `absent` value, or refuses with "the public engine rule
-  has no default for the engine slot `$…`".
+- **Empty slots read the engine default (WOR-1109).** When a material has no
+  entry for a texture, the exporter reads the engine's default texture from
+  `Data.p4k`: its one texel value as the shader samples it, and its real
+  size for `size()`. This replaces a table's `absent` value; it is not
+  reported as assumed. The `TexUsage` of the shader's texture declaration
+  picks the default (`binding::declaration_default`), by Star Engine's own
+  switch, read from the game executable and held whole in
+  `binding::USAGE_DEFAULTS` (WOR-1240, WOR-1287): `Normal` takes `White_ddn`,
+  `Height` `flatHeight_displ`, `Blend` `Grey`, `Stencil` `BlackAlpha`,
+  `EdgeWear` `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail`
+  `GreyAlpha`, `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D`
+  `white_3D`, and every other use (`Albedo`, `Specular`, `Gloss`, `Mask`,
+  `Other`, a name the engine does not know, or no `TexUsage`, WOR-1239)
+  `White`. The name of the engine slot does not count. Until WOR-4784 the
+  slots that the public CryEngine names (`$Diffuse`, `$Height`, `$Detail`)
+  had the defaults of the Lumberyard source, such as the grey
+  `ReplaceMeRelease` for `$Diffuse`; a capture of the running game shows the
+  switch there too (WOR-3877).
+- **An entry with no usable file.** An entry whose file is empty or not in the
+  game data reads the same default, except in `$Diffuse`: that slot reads
+  `ReplaceMeRelease` (`binding::failed_load_default`). A capture shows this
+  for a layer of `Organic` (WOR-4759); for a material slot it is not proven.
+- **Defaults that are not one value.** A default that is a 2-D image
+  (`EdgeWear_mask`, `thinfilm`) is bound as that engine texture. A cube map
+  with one value on all its faces and mips (`gray_cm`) is that constant,
+  because no direction changes the read (WOR-2577). Another cube map has no
+  2-D image to bind: the slot keeps the table's `absent` value, or refuses
+  with "the engine default … of `$…` is a cube map with more than one value".
+  A default file that does not read refuses the same way.
 - **Blended decals.** A compiled shader with the runtime flag of the table's
   `alpha_blend_flag`, or a material with the generation flag of the table's
   `decal_flag` (a technique that always blends: Eye
@@ -1584,11 +1711,14 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
   slot takes the renderer's default image. The table holds this as
   `missing_layer_file`. Where such a layer shows, it is matte in its tint.
   The report names the authored file (`missing_layer_files`). A layer file
-  that is there and does not read stays a refusal. No other family has the
-  rule: their packers were not read for this case.
-  `Organic` has no such rule: the hand-made shader gives no value for a
-  missing layer, and the decision is with the owner
-  ([WOR-924](/WOR/issues/WOR-924)).
+  that is there and does not read stays a refusal.
+  `Organic` has the same rule, also for an entry with `Path=""` (`no_path`,
+  WOR-4759): a captured frame has the 8 words of two such entries, and they
+  are the default block under the attributes of the entry. Their `Diffuse`
+  image is `ReplaceMeRelease.dds`, not `White`. For an `Organic` layer with no
+  entry at all there is no rule: no captured draw has one, and the decision is
+  with the owner ([WOR-924](/WOR/issues/WOR-924)). For the other families the
+  export reads an entry with `Path=""` as no layer.
 - **Spec map average (WOR-2136).** When a layer material has a `TexSlot6`
   spec map, the engine bakes the average brightness in that file's
   CryEngine DDS header (`fAvgBrightness`, `reserved1[2]`, valid with the
@@ -1916,7 +2046,9 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     graph from it. 258 rows that link now stop at the planet's
     surface-group parameters, `SurfaceParamsBuffer` `isZUp`
     (`SRV_PlanetSurfaceGroups`), which the engine fills from the planet:
-    a `runtime_values` entry of the table, cause `runtime_value`. The rest
+    a `runtime_values` entry of the table, cause `runtime_value` (until WOR-4771:
+    they are now values of the object, see "The cover of a second
+    material"). The rest
     stay `per_vertex_value` (1475). Organic is 521 graph, 1913 shared,
     0 refused. The domain-shader probe (`OrganicDS`) still reads a texture
     as 0; only the last vertex probe names a texture read
@@ -2170,6 +2302,40 @@ has no other writer. `source.translator_version` is `tidy-32` (WOR-4623: a cube 
     or game data gives a rule; the hand-made shader gives no value. See
     "Missing layers" and [WOR-924](/WOR/issues/WOR-924) item 1.
 
+### The cover of a second material
+
+With `%PLANET_DRIVEN_SHADING` the shader `Organic` can put the ground of the
+planet (snow, sand) on an object. The textures are those of a second material,
+which depends on the place. In the game they are elements of texture arrays,
+and the instance says which element.
+
+- The caller names the second material (`SubMaterial::cover`). The table entry
+  `cover` has the generation flag, the words of the engine that switch the
+  code on and select element 0, and the slot of the second material for each
+  array. So the element is fixed when the graph is made, and one material with
+  two covers gives two graphs or two sets of images.
+- Without a cover the words are 0. Then the shader's own switch is off, and
+  the material has its graph without that code.
+- The sidecar record of the submaterial has the slots of the cover in
+  `cover_texture_slots`, in the form of `texture_slots`.
+- The numbers of the cover are [values of the object](#values-of-the-object).
+  The shader reads them from the buffer `SurfaceParamsBuffer` with the index of the
+  surface group. The translator does not keep that index (`[*]`); it is always
+  the group of the object, so one set of numbers is enough.
+
+### Rocks that can carry ore
+
+With `%MINABLE_TINT_PALETTES` the shader `Organic` reads the palette number of
+the object (`tintPaletteIndex`) as the kind of ore, not as a tint palette: 0 and
+34 are no ore, 2 to 33 are the ore palettes (`IsMinableTintPaletteIndex`).
+
+- **The colour of ore is not supported.** The table gives the number 0
+  (`view_constants`), so each graph is the rock with no ore, also for an object
+  that has a tint palette. A caller that places a rock with ore must say so
+  itself: the graph does not show it.
+- Source of the 0: in two captured frames all 1351 rocks that keep the number
+  have 0 (WOR-4745). For `%CONFORM_TO_TERRAIN` the shader sets 0 itself.
+
 ## The translator's tidy pass
 
 This section is not part of the format. It says what the translator writes.
@@ -2212,7 +2378,35 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 13
+## Not in version 18
+
+- Two parts of the light on plants, because a Blender material does not know the
+  direction of a light.
+  - From a lamp or the sun, the light through a thin sheet wraps round its edge
+    (`dot(-N, L) + 0.2`); the light of a Translucent BSDF ends where `dot(-N, L)`
+    is 0.
+  - Grass (lighting model 6) has its own lobes for a lamp or the sun:
+    `GrassShadingModel` in `ShadeLib`, with the normal as the direction of the
+    blade. The decoded source shows no call, but the compiled deferred pass
+    (`TiledDeferredShadingCS`) has it. With `t = saturate(dot(N, L))`, the half
+    vector `H`, `F = (1 - |dot(N, V)|)^5`, `n = 2 / 0.36 - 2` and the reflectance
+    `R` (the colour of the blade), for a share of 1:
+    - diffuse, times the albedo:
+      `1.5 t^4 + 1.5 t R (1 - t^3 + F |dot(N, H)|^n (n + 2))`. The pass does not
+      take `1 - luma(R)` of it, as it does for other models;
+    - shine: `0.45 t R F (1 - dot(N, H)^2)^n (n + 2)`: only where the normal is
+      near a right angle to the view.
+
+    The sky and its mirror light are those of a standard surface, but the pass does
+    not take `1 - luma(R)` of the sky light either. This rule gives the grass of a
+    captured frame within 0.4 % (median of 1.18 million pixels, WOR-5007). Here
+    grass is a standard surface that is lit from both sides of its flat face
+    (`translucent.rs` in `starbreaker-nodes`). On the same inputs, with no screen
+    effect, the standard surface gives 1 % more light than the grass lobes at 3 to
+    6 m and 10 % less at 100 to 250 m.
+  - Near the camera the game also dims grass with a screen effect
+    (`DirectionalOccRT`): from 0.49 to 0.32 of the sun at 3 to 6 m. That is not a
+    part of the material, so near grass is brighter here.
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.
@@ -2223,5 +2417,6 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,
-  `view_tangent`, `screen_position`, `view_dither`, `camera_right` and `time`.
+  `view_tangent`, `screen_position`, `view_dither`, `camera_right`,
+  `view_object`, `object_x`, `object_y`, `object_z` and `time`.
 - The fourth component of a tangent (the handedness sign).

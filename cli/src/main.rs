@@ -15,6 +15,7 @@ mod error;
 mod glb;
 mod nmc;
 mod p4k;
+mod planet;
 mod riglogic;
 mod skin;
 mod skybox;
@@ -90,6 +91,11 @@ enum Command {
     Skybox {
         #[command(subcommand)]
         command: skybox::SkyboxCommand,
+    },
+    /// Planet and moon data
+    Planet {
+        #[command(subcommand)]
+        command: planet::PlanetCommand,
     },
     /// CryXML conversion operations
     Cryxml {
@@ -185,6 +191,7 @@ fn main() {
         Command::Skin { command } => command.run(),
         Command::Socpak { command } => command.run(),
         Command::Skybox { command } => command.run(),
+        Command::Planet { command } => command.run(),
         Command::Cryxml { command } => command.run(),
         Command::Dds { command } => command.run(),
         Command::Glb { command } => command.run(),

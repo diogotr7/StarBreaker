@@ -4,7 +4,7 @@
 //! The compiled shader gives the bit layout of each packed word (its own
 //! unpack code). It does not say which material attribute the game puts in
 //! each field: that rule runs outside the shader. [`Table`] is that rule, as
-//! data (`data/<family>.json`, [`tables`]). It holds format rules only: which
+//! data (`data/<family>.json`, [`tables`], [`table_of`]). It holds format rules only: which
 //! attribute goes into which bits and with which encoding. It holds no value
 //! of a material.
 //!
@@ -27,14 +27,18 @@
 //! wrong value without a message.
 //! Numeric lookup and packing in `values` distinguish invalid authored values
 //! from absent sources before applying any binding defaults.
-//! `engine_slots` is the engine's default texture of an empty slot, by the
-//! slot name of the texture declaration ([`slot_default`]), or by its
-//! `TexUsage` for a Star Engine slot ([`declaration_default`]).
+//! `engine_slots` is the engine's default texture of a slot with no picture,
+//! by the `TexUsage` of the texture declaration ([`declaration_default`]), and
+//! of a slot whose file does not load ([`failed_load_default`]).
+//! `object` has the rules for the values that the object gives and for the
+//! cover of a second material ([`ObjectRule`], [`CoverRule`]).
 
 mod engine_slots;
+mod object;
 mod values;
 
-pub use engine_slots::{NO_TEXTURE, SLOT_DEFAULTS, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, slot_default};
+pub use engine_slots::{NO_TEXTURE, SlotDefault, USAGE_DEFAULTS, USAGE_FALL_THROUGH, declaration_default, failed_load_default};
+pub use object::{BitsAs, CoverRule, ObjectRule, ObjectValue, PlacedBuild, WordBits};
 
 use values::{Source, pack, source};
 
@@ -44,6 +48,7 @@ use serde::Deserialize;
 
 use crate::contract::{LightingType, MeshAttribute, PalettePart};
 use crate::graph::{Deriv, Kind};
+use crate::picture::{PictureInput, PictureValue};
 use crate::variant::{Binding, Live, LiveClass, Unpack};
 use crate::vertex::{Assumption, Component};
 
@@ -402,6 +407,50 @@ impl MeshSteps {
     }
 }
 
+/// The materials of a family whose vertex shader unpacks the bits of the vertex
+/// colour ([`Table::packed_color`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackedColor {
+    /// The shader flag (`%NAME`) of such a material.
+    pub flag: String,
+    /// A public parameter that also has to be other than 0, if there is one.
+    /// Its default in the shader is 0.
+    #[serde(default)]
+    pub parameter: Option<String>,
+    /// Where the shader unpacks the colour.
+    pub why: String,
+}
+
+impl PackedColor {
+    /// True for a material with these flags (its `StringGenMask`).
+    /// `parameter` gives the authored value of a public parameter.
+    pub fn applies(&self, string_gen_mask: &str, parameter: impl Fn(&str) -> Option<f32>) -> bool {
+        let flag = self.flag.trim_start_matches('%');
+        string_gen_mask.split('%').any(|token| token.eq_ignore_ascii_case(flag))
+            && self.parameter.as_deref().is_none_or(|name| parameter(name).is_some_and(|value| value != 0.0))
+    }
+}
+
+/// The materials that draw a model as a grid of pictures of the object, one for
+/// each direction ([`Table::pictures`], [`crate::picture`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pictures {
+    /// The shader flag (`%NAME`) of such a material.
+    pub flag: String,
+    /// Which shaders the game draws them with.
+    pub why: String,
+}
+
+impl Pictures {
+    /// True for a material with these flags (its `StringGenMask`).
+    pub fn applies(&self, string_gen_mask: &str) -> bool {
+        let flag = self.flag.trim_start_matches('%');
+        string_gen_mask.split('%').any(|token| token.eq_ignore_ascii_case(flag))
+    }
+}
+
 /// The rule [`Table::pixel_derivatives`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -464,6 +513,7 @@ pub struct DefaultLayer {
 /// What the engine draws for a layer that the material has and whose file is
 /// not in the archive: the layer keeps its own attributes over the engine's
 /// default block. Not the [`DefaultLayer`]: that layer is not there at all.
+/// With `no_path` the same is true for a layer entry with no file name.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MissingLayerFile {
@@ -472,6 +522,10 @@ pub struct MissingLayerFile {
     /// Each name of `layer_textures` to the engine's default texture of the
     /// slot, from the root of the game data.
     pub textures: BTreeMap<String, String>,
+    /// A layer entry with an empty `Path` is such a layer too. False: the
+    /// layer counts as not there, and the engine was not read for this case.
+    #[serde(default)]
+    pub no_path: bool,
     /// Where the engine gives these values. The note starts with "engine".
     pub engine: String,
 }
@@ -596,6 +650,9 @@ pub struct Table {
     /// The export selects the compiled shader with the nearest flags.
     #[serde(default)]
     pub runtime_flags: Vec<String>,
+    /// The compiled shader for an object that a planet places.
+    #[serde(default)]
+    pub placed_build: Option<PlacedBuild>,
     /// The runtime flag that the game adds for a material with an alpha test.
     #[serde(default)]
     pub alpha_test_flag: Option<String>,
@@ -635,6 +692,16 @@ pub struct Table {
     /// (`docs/decomposed-export-contract.md`, mesh steps).
     #[serde(default)]
     pub mesh_steps: Option<MeshSteps>,
+    /// The materials whose vertex colour has packed values. The exporter writes
+    /// the unpacked values of each vertex (`MeshAttribute::UnpackedColor`).
+    #[serde(default)]
+    pub packed_color: Option<PackedColor>,
+    /// This table is only for the materials of the family with this flag, which
+    /// draw a model as a grid of pictures ([`table_of`]). The exporter writes
+    /// the box of such a model (`MeshAttribute::BoxPoint`), and the shader makes
+    /// the normal in the axes of the object.
+    #[serde(default)]
+    pub pictures: Option<Pictures>,
     /// The screen derivatives of the first UV set are exact, per pixel of
     /// the render (`uv_pixel_x`, `uv_pixel_y`), with why. The exporter writes
     /// the UV metric into each mesh with a submaterial of the family
@@ -694,6 +761,13 @@ pub struct Table {
     /// which the graph cannot decode, is the constant 0.
     #[serde(default)]
     pub uniform_sources: BTreeMap<String, UniformSource>,
+    /// Name of a value that the object gives, to its rule. As in
+    /// `uniform_sources`, it replaces the source of the vertex stage.
+    #[serde(default)]
+    pub object_values: BTreeMap<String, ObjectRule>,
+    /// The cover of a second material that the caller names.
+    #[serde(default)]
+    pub cover: Option<CoverRule>,
     /// Float values of the instance in its first state, by leaf name or by
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
     #[serde(default)]
@@ -796,6 +870,12 @@ pub struct Table {
     /// "assumed".
     #[serde(default)]
     pub still_textures: BTreeMap<String, String>,
+    /// An integer parameter of the material that is the number of steps of a
+    /// loop, to what the loop does. The graph has no loop, so the shader is
+    /// translated for each number that a material has
+    /// ([`crate::translate_pixel_with_counts`]). The note starts with "engine".
+    #[serde(default)]
+    pub loop_counts: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
@@ -1018,6 +1098,35 @@ impl Table {
             if !rule.assumed.starts_with("assumed") {
                 return Err(format!("{leaf}: a uniform source has a note that starts with \"assumed\""));
             }
+            let fits = match &rule.source {
+                MeshSource::Picture(picture) => table.pictures.is_some() && picture.is_valid(),
+                MeshSource::Dither(scale) => scale.is_finite(),
+                _ => true,
+            };
+            if !fits {
+                return Err(format!("{leaf}: a value of the picture grid has that component and is in a table with pictures; a dither is finite"));
+            }
+        }
+        let mut object_leaves = BTreeSet::new();
+        for (name, rule) in &table.object_values {
+            rule.check(name)?;
+            if let Some(leaf) = rule.leaves.iter().find(|leaf| table.has_rule(leaf) || !object_leaves.insert(*leaf)) {
+                return Err(format!("{leaf}: a leaf of the value {name} of the object has no other rule"));
+            }
+            if let Some(field) = rule.field.as_ref().filter(|field| !table.instance_words.contains_key(&field.word)) {
+                return Err(format!("{}: the word of the value {name} of the object is not in instance_words", field.word));
+            }
+        }
+        if table.placed_build.as_ref().is_some_and(|build| table.gbuffer_entry.is_none() || build.why.trim().is_empty()) {
+            return Err("the shader of a placed object is of a family with a G-buffer pass, and says why the game draws with it".to_owned());
+        }
+        if let Some(cover) = &table.cover {
+            if let Some(leaf) = cover.words.keys().find(|leaf| table.has_rule(leaf) || object_leaves.contains(leaf)) {
+                return Err(format!("{leaf}: a word of the cover has no other rule"));
+            }
+            if cover.why.trim().is_empty() {
+                return Err("the cover says what its words are in the engine".to_owned());
+            }
         }
         for (leaf, rule) in &table.material_attributes {
             if rule.absent.as_ref().is_some_and(|a| !a.assumed.starts_with("assumed") || !a.value.is_finite()) {
@@ -1045,6 +1154,11 @@ impl Table {
         for (texture, note) in &table.still_textures {
             if !note.starts_with("assumed") {
                 return Err(format!("{texture}: the note of a still texture starts with \"assumed\""));
+            }
+        }
+        for (leaf, note) in &table.loop_counts {
+            if !note.starts_with("engine") || !leaf.starts_with(table.material_block.as_str()) || *leaf == table.material_block {
+                return Err(format!("{leaf}: a loop count is a named part of the material block with a note that starts with \"engine\""));
             }
         }
         for (member, name) in &table.vertex_instance {
@@ -1144,11 +1258,18 @@ impl Table {
                 Some(pass) if (additive || opacity < 1.0) && pass.draws(flags) => {
                     forward_pass(pass, pass.runtime_flags.clone(), additive, opacity)
                 }
-                _ => Pass { entry: entry.clone(), alpha_entry: None, vertex_entry: self.vertex_entry.clone(), runtime_flags: self.runtime_flags.clone(), blend: None, selector: None },
+                _ => Pass { entry: entry.clone(), alpha_entry: None, vertex_entry: self.vertex_entry.clone(), runtime_flags: self.gbuffer_flags(flags), blend: None, selector: None },
             });
         }
         let pass = self.forward.iter().find(|p| p.draws(flags))?;
         Some(forward_pass(pass, self.runtime_flags.clone(), additive, opacity))
+    }
+
+    /// The runtime flags of the G-buffer pass of a material with the
+    /// generation flags `flags`.
+    fn gbuffer_flags(&self, flags: &[String]) -> Vec<String> {
+        let placed = self.placed_build.as_ref().filter(|build| !flags.contains(&build.not_flag));
+        self.runtime_flags.iter().chain(placed.map(|build| &build.runtime_flag)).cloned().collect()
     }
 
     /// The transparent pass of a G-buffer family for these flags, for any
@@ -1189,6 +1310,7 @@ impl Table {
             Component::UvAffine(coefficients) => Some(MeshSource::UvAffine(*coefficients)),
             Component::UvAffineCells(a) => Some(MeshSource::UvAffineCells(a.clone())),
             Component::Facing(expr) => Some(MeshSource::Facing(expr.clone())),
+            Component::OfObject(expr) => Some(MeshSource::OfObject(expr.clone())),
             Component::ViewDistance => Some(MeshSource::ViewDistance),
             Component::ViewDepth => Some(MeshSource::ViewDepth),
             Component::ViewTangent(axis) => Some(MeshSource::ViewTangent(*axis)),
@@ -1215,7 +1337,39 @@ impl Table {
     /// rule in [`Table::uniform_sources`].
     pub fn pixel_sources(&self, inputs: &BTreeMap<String, Component>) -> BTreeMap<String, MeshSource> {
         let uniforms = self.uniform_sources.iter().map(|(leaf, rule)| (leaf.clone(), rule.source.clone()));
-        inputs.iter().flat_map(|(leaf, c)| self.mesh_sources(leaf, c)).chain(uniforms).collect()
+        let object = self.object_values.iter().flat_map(|(name, rule)| rule.sources(name, inputs));
+        let object = object.map(|(leaf, value)| (leaf, MeshSource::Object(value)));
+        inputs.iter().flat_map(|(leaf, c)| self.mesh_sources(leaf, c)).chain(uniforms).chain(object).collect()
+    }
+
+    /// True if a rule makes `leaf` a value of the object.
+    pub fn is_object_value(&self, leaf: &str) -> bool {
+        self.object_values.values().any(|rule| rule.leaves.iter().any(|l| l == leaf))
+    }
+
+    /// The bits of a word that each object has for itself and that a shader
+    /// reads as a float ([`BitsAs`]): what a vertex shader makes of them is no
+    /// constant. 0 for a leaf with none.
+    pub fn object_word_bits(&self, leaf: &str) -> u32 {
+        let fields = self.object_values.values().filter_map(|rule| rule.field.as_ref());
+        fields.filter(|f| f.word == leaf && f.read != BitsAs::Integer).fold(0, |bits, f| bits | ((1 << f.width) - 1) << f.shift)
+    }
+
+    /// True for a leaf that a rule of the table gives a value or a source.
+    fn has_rule(&self, leaf: &str) -> bool {
+        self.uniform_sources.contains_key(leaf)
+            || self.view_constants.contains_key(leaf)
+            || self.runtime_values.contains_key(leaf)
+            || self.view_fields.contains_key(leaf)
+            || self.view_inputs.contains_key(leaf)
+    }
+
+    /// True for a pixel input that the graph does not take from the vertex
+    /// stage: a rule of the table replaces it.
+    pub fn replaces_input(&self, leaf: &str) -> bool {
+        self.uniform_sources.contains_key(leaf)
+            || self.view_constants.contains_key(leaf)
+            || self.is_object_value(leaf)
     }
 
     /// The sources of the pixel input scalar `leaf`: the leaf and its
@@ -1240,7 +1394,21 @@ fn scaled_leaves(leaf: &str) -> [String; 2] {
     [format!("{leaf}*mesh"), format!("{leaf}*uniforms")]
 }
 
-/// The tables that the crate ships, one for each family that has one.
+/// The place in `tables` of the table for a material of `family` with the flags
+/// `string_gen_mask`: the one for its pictures ([`Table::pictures`]), else the one
+/// of the family. The engine looks up a shader by name without case (a material
+/// file may name `HologramCIG` `Hologramcig`).
+pub fn table_of(tables: &[Table], family: &str, string_gen_mask: &str) -> Option<usize> {
+    let find = |pictures: bool| {
+        tables.iter().position(|t| {
+            t.family.eq_ignore_ascii_case(family) && t.pictures.as_ref().map_or(!pictures, |rule| pictures && rule.applies(string_gen_mask))
+        })
+    };
+    find(true).or_else(|| find(false))
+}
+
+/// The tables that the crate ships: one for each family that has one, and one
+/// for the materials of a family that draw pictures ([`table_of`]).
 pub fn tables() -> Result<Vec<Table>, String> {
     [
         include_str!("../data/HardSurface.json"),
@@ -1265,6 +1433,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Shield.json"),
         include_str!("../data/Shield_Holo.json"),
         include_str!("../data/Vegetation.json"),
+        include_str!("../data/Vegetation.pictures.json"),
         include_str!("../data/ScopePBR.json"),
         include_str!("../data/Scopes.json"),
         include_str!("../data/AuxMesh.json"),
@@ -1319,12 +1488,17 @@ pub enum MeshSource {
     CameraRight(u8),
     /// Affine UV coefficients whose texture matrix cells the material moves
     /// with time ([`crate::vertex::AffineCells`]): the variant writes each
-    /// cell as its [`MaterialValues::moving`] expression of the `time` input.
+    /// cell as its [`MaterialValues::moving`] expression of the `time` input,
+    /// or as the value of the object ([`crate::vertex::OBJECT_SIZE`]).
     UvAffineCells(crate::vertex::AffineCells),
     /// A function of the view angle ([`Component::Facing`]): the variant
     /// computes it from the `view` inputs `view_tangent` and `view_distance`.
     /// Its JSON form is for a survey to print; a table cannot name one.
     Facing(crate::vertex::FacingExpr),
+    /// A calculation of the vertex shader with a word of the object
+    /// ([`Component::OfObject`]): the variant does it. As for
+    /// [`MeshSource::Facing`], a table cannot name one.
+    OfObject(crate::vertex::ObjectExpr),
     /// The vertex shader writes `factor` times the product of these uniform
     /// leaves of the vertex shader ([`Component::Uniforms`]). It is one
     /// number for each material: the binding gives each leaf the value that
@@ -1332,6 +1506,14 @@ pub enum MeshSource {
     /// no value, except when another leaf is 0: then the product is 0 (the
     /// time 0 times a parameter that the material does not have).
     Uniforms { factor: f32, leaves: Vec<String> },
+    /// A value that the object gives ([`Table::object_values`]). As for
+    /// [`MeshSource::Facing`], a table cannot name one here.
+    Object(ObjectValue),
+    /// A value of the picture grid ([`crate::picture`]): the variant computes it.
+    Picture(PictureInput),
+    /// This number times the `view` input `view_dither`: the place of the pixel
+    /// on the screen, in a shader that makes noise from it.
+    Dither(f32),
 }
 
 impl MeshSource {
@@ -1350,7 +1532,11 @@ impl MeshSource {
             MeshSource::CameraRight(axis) => json!({"camera_right": axis}),
             MeshSource::UvAffineCells(a) => json!({"uv_affine": a.base, "cells": a.cells}),
             MeshSource::Facing(expr) => json!({"facing": format!("{expr:?}")}),
+            MeshSource::OfObject(expr) => json!({"of_object": format!("{expr:?}")}),
             MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
+            MeshSource::Object(value) => json!({"object": value.name, "component": value.component}),
+            MeshSource::Picture(p) => json!({"picture": format!("{:?}", p.value), "component": p.component, "count": p.count}),
+            MeshSource::Dither(scale) => json!({"dither": scale}),
         }
     }
 }
@@ -1368,6 +1554,8 @@ enum MeshSourceJson {
     Screen { screen: u8 },
     CameraRight { camera_right: u8 },
     Uniforms { uniforms: Vec<String>, factor: f32 },
+    Picture { picture: PictureValue, component: u8, count: String },
+    Dither { dither: f32 },
 }
 
 /// The values of the view that a pixel input can be.
@@ -1394,6 +1582,8 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::Screen { screen } => MeshSource::Screen(screen),
             MeshSourceJson::CameraRight { camera_right } => MeshSource::CameraRight(camera_right),
             MeshSourceJson::Uniforms { uniforms, factor } => MeshSource::Uniforms { factor, leaves: uniforms },
+            MeshSourceJson::Picture { picture, component, count } => MeshSource::Picture(PictureInput { value: picture, component, count }),
+            MeshSourceJson::Dither { dither } => MeshSource::Dither(dither),
         }
     }
 }
@@ -1459,6 +1649,8 @@ pub struct MaterialValues {
     /// ([`crate::variant::Live::foldable`]). The caller fills it for one
     /// material (the controls of the character customizer, WOR-1670).
     pub live_params: BTreeSet<String>,
+    /// The material has a cover ([`Table::cover`]).
+    pub cover: bool,
 }
 
 /// The bits of the half float nearest to `v` (ties to even).
@@ -1706,6 +1898,9 @@ impl<'a> TableBinding<'a> {
                 Kind::I | Kind::B => (bits as i32).to_string(),
             };
             let failure = assumptions.iter().find_map(|a| {
+                if self.table.object_word_bits(&a.leaf) != 0 {
+                    return Some(format!("the vertex stage binds the pixel input {input} for one value of {}, and each object has its own", a.leaf));
+                }
                 let material = match self.vertex_value(a.kind, &a.leaf) {
                     Some(bits) if a.kind == Kind::F && f32::from_bits(bits) == f32::from_bits(a.bits) => return None,
                     Some(bits) if a.kind != Kind::F && bits == a.bits => return None,
@@ -1740,6 +1935,21 @@ impl<'a> TableBinding<'a> {
         self.material.unavailable.get(attribute).or_else(|| self.material.unavailable.get(base))
     }
 
+    /// The leaf of the value of the object in these bits, if its rule is for
+    /// this use of them ([`BitsAs`]).
+    fn object_bits(&self, leaf: &str, shift: u32, width: u32, unpack: Option<Unpack>) -> Option<String> {
+        let mut fields = self.table.object_values.values().filter_map(|rule| rule.field.as_ref());
+        let named = fields.any(|f| f.word == leaf && (f.shift, f.width) == (shift, width) && f.read.unpack() == unpack);
+        let input = object::field_leaf(leaf, shift, width);
+        (named && matches!(self.material.mesh.get(&input), Some(MeshSource::Object(_)))).then_some(input)
+    }
+
+    /// The bits of a word that switches the cover ([`CoverRule::words`]).
+    fn cover_word(&self, leaf: &str) -> Option<u32> {
+        let word = *self.table.cover.as_ref()?.words.get(leaf)?;
+        Some(if self.material.cover { word } else { 0 })
+    }
+
     /// The value of a [`MeshSource::Uniforms`] product (see there).
     fn uniforms(&self, factor: f32, leaves: &[String]) -> Option<f32> {
         let values: Vec<Option<f32>> = leaves.iter().map(|l| self.value(Kind::F, l).map(f32::from_bits)).collect();
@@ -1772,6 +1982,27 @@ impl Binding for TableBinding<'_> {
         }
     }
 
+    fn of_object(&self, leaf: &str) -> Option<crate::vertex::ObjectExpr> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::OfObject(expr)) => Some(expr.clone()),
+            _ => None,
+        }
+    }
+
+    fn picture(&self, leaf: &str) -> Option<PictureInput> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Picture(picture)) => Some(picture.clone()),
+            _ => None,
+        }
+    }
+
+    fn dither(&self, leaf: &str) -> Option<f32> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Dither(scale)) => Some(*scale),
+            _ => None,
+        }
+    }
+
     fn moving(&self, leaf: &str) -> Option<crate::time::TimeExpr> {
         let rule = self.table.material_attributes.get(leaf)?;
         self.material.moving.get(&rule.attribute).cloned()
@@ -1787,7 +2018,19 @@ impl Binding for TableBinding<'_> {
     }
 
     fn packed_word(&self, leaf: &str) -> bool {
-        self.table.instance_words.contains_key(leaf) || self.table.view_fields.contains_key(leaf)
+        self.table.instance_words.contains_key(leaf) || self.table.view_fields.contains_key(leaf) || self.cover_word(leaf).is_some()
+    }
+
+    fn flag_input(&self, leaf: &str) -> bool {
+        matches!(self.material.mesh.get(leaf), Some(MeshSource::Object(_)))
+    }
+
+    fn number_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
+        self.object_bits(leaf, shift, width, None)
+    }
+
+    fn object_float(&self, leaf: &str, shift: u32, width: u32, unpack: Unpack) -> Option<String> {
+        self.object_bits(leaf, shift, width, Some(unpack))
     }
 
     fn view_field(&self, leaf: &str, shift: u32, width: u32) -> Option<String> {
@@ -1800,6 +2043,9 @@ impl Binding for TableBinding<'_> {
     }
 
     fn external(&self, leaf: &str) -> bool {
+        if self.cover_word(leaf).is_some() {
+            return false;
+        }
         match self.material.mesh.get(leaf) {
             Some(
                 MeshSource::Attribute { .. }
@@ -1807,11 +2053,13 @@ impl Binding for TableBinding<'_> {
                 | MeshSource::ViewDepth
                 | MeshSource::ViewTangent(_)
                 | MeshSource::Screen(_)
-                | MeshSource::CameraRight(_),
+                | MeshSource::CameraRight(_)
+                | MeshSource::Object(_),
             ) => true,
             Some(_) => false,
             None => {
-                [crate::time::TIME, crate::bind::VIEW_DISTANCE, crate::bind::VIEW_NORMAL].contains(&leaf)
+                [crate::time::TIME, crate::bind::VIEW_DISTANCE, crate::bind::VIEW_NORMAL, crate::reads::VIEW_DITHER].contains(&leaf)
+                    || crate::bind::vector_view(leaf).is_some()
                     || self.table.view_fields.values().flatten().any(|f| f.input == leaf)
                     || self.table.view_inputs.values().any(|rule| rule.input == leaf)
                     || leaf.starts_with(self.table.stage_input_prefix.as_str())
@@ -1838,6 +2086,9 @@ impl Binding for TableBinding<'_> {
         };
         if let Some(MeshSource::Uniforms { factor, leaves }) = self.material.mesh.get(leaf) {
             return self.uniforms(*factor, leaves).map(as_kind);
+        }
+        if let Some(word) = self.cover_word(leaf) {
+            return Some(word);
         }
         if let Some(rule) = self.table.view_constants.get(leaf) {
             return Some(as_kind(rule.value));
@@ -2080,6 +2331,10 @@ impl Binding for TableBinding<'_> {
     }
 
     fn array_image(&self, image: &str, index: u32) -> Option<String> {
+        // The image of a cover has the name of its array.
+        if index == 0 && self.table.cover.as_ref().is_some_and(|cover| cover.textures.contains_key(image)) {
+            return Some(image.to_owned());
+        }
         let suffix = self.table.texture_arrays.get(image)?;
         Some(format!("{}_{suffix}", self.table.layer_names.get(index as usize)?))
     }

@@ -1,6 +1,7 @@
 //! Shared decomposed scene, material, texture and animation package generation.
 //! GLB mesh assets retain the shared sidecar's material slot indices.
 //! Scene metadata also preserves authored projectors with explicit composition refusals.
+mod cover;
 mod native_layout;
 pub(crate) use native_layout::MeshAssetNaming;
 #[cfg(test)]
@@ -151,6 +152,8 @@ struct ExtractedMaterialEntry {
     layer_exports: Vec<LayerTextureExport>,
     derived_texture_exports: Vec<TextureExportRef>,
     ddna_derivations: Vec<TextureDerivationStatus>,
+    /// The slots of [`SubMaterial::cover`].
+    cover_slot_exports: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1905,7 +1908,7 @@ pub(crate) fn write_decomposed_export(
                 .as_deref()
                 .map(|path| normalize_source_path(p4k, path));
             let cache_key =
-                interior_asset_lookup_key(&normalized_cgf_path, normalized_material_path.as_deref());
+                interior_asset_lookup_key(&normalized_cgf_path, normalized_material_path.as_deref(), entry.cover.as_deref());
             PrecomputedCgf {
                 normalized_cgf_path,
                 normalized_material_path,
@@ -2445,26 +2448,7 @@ pub(crate) fn write_decomposed_export(
     );
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
 
-    let mut streamed_paths = std::collections::HashSet::new();
-    let files = files
-        .into_files()
-        .into_iter()
-        .map(|(relative_path, stored)| {
-            let bytes = match stored {
-                StoredBytes::Mem(bytes) => bytes,
-                StoredBytes::Streamed { .. } => {
-                    streamed_paths.insert(relative_path.clone());
-                    Vec::new()
-                }
-            };
-            ExportedFile {
-                kind: classify_exported_file_kind(&relative_path),
-                relative_path,
-                bytes,
-            }
-        })
-        .collect();
-    Ok(DecomposedExport { files, streamed_paths })
+    Ok(files.into_export())
 }
 
 /// A graph file of `Data/ShaderGraphs/` (not its index).
@@ -3006,7 +2990,7 @@ fn write_material_sidecar_with(
         mtl_cache,
     );
     let relative_path =
-        material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip);
+        cover::sidecar_path(material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip), materials);
     let source = load_mtl_cached(p4k, mtl_cache, &source_material_path);
     // Every mesh of a source .mtl shares its sidecar, unless the mesh has
     // slots past it (engine default material): that content differs, and
@@ -3040,7 +3024,7 @@ fn write_material_sidecar_with(
         files.material_sidecar_reuse_hits += 1;
         return path;
     }
-    let (sidecar_materials, sidecar_original_indices) = match slots {
+    let (mut sidecar_materials, sidecar_original_indices) = match slots {
         SidecarSlots::Projected(indices) => canonical_sidecar_materials_from_source(
             source.as_deref(), materials, indices,
         ),
@@ -3053,6 +3037,12 @@ fn write_material_sidecar_with(
             }
         }
     };
+    if let SidecarSlots::Interior { .. } = slots {
+        // The source file has no cover: it depends on the place of the object.
+        for (material, index) in sidecar_materials.materials.iter_mut().zip(&sidecar_original_indices) {
+            material.cover = materials.materials.get(*index as usize).and_then(|own| own.cover.clone());
+        }
+    }
     let extracted = sidecar_materials
         .materials
         .iter()
@@ -3236,25 +3226,28 @@ fn extract_material_entry(
     source_material_path: &str,
     texture_container: TextureContainer,
 ) -> ExtractedMaterialEntry {
-    let mut derived_texture_exports = Vec::new();
-    let mut ddna_derivations = Vec::new();
-    for path in normal_gloss_ddna_source_paths(material) {
-        let (roughness_texture, derivation_status) = export_ddna_roughness_asset_with_status(
-            files,
-            p4k,
-            texture_cache,
-            ddna_status_cache,
-            roughness_cache,
-            &path,
-            texture_mip,
-            existing_asset_paths,
-            texture_container,
-        );
-        if let Some(roughness_texture) = roughness_texture {
-            derived_texture_exports.push(roughness_texture);
+    let mut derive_ddna = |files: &mut OutputFiles, texture_cache: &mut HashMap<_, _>, material: &SubMaterial| {
+        let mut derived = Vec::new();
+        let mut statuses = Vec::new();
+        for path in normal_gloss_ddna_source_paths(material) {
+            let (roughness_texture, derivation_status) = export_ddna_roughness_asset_with_status(
+                files,
+                p4k,
+                texture_cache,
+                ddna_status_cache,
+                roughness_cache,
+                &path,
+                texture_mip,
+                existing_asset_paths,
+                texture_container,
+            );
+            derived.extend(roughness_texture);
+            statuses.push(derivation_status);
         }
-        ddna_derivations.push(derivation_status);
-    }
+        (derived, statuses)
+    };
+    let (derived_texture_exports, ddna_derivations) = derive_ddna(files, texture_cache, material);
+    let cover_derivations = material.cover.as_deref().map(|cover| derive_ddna(files, texture_cache, cover).1);
     let ddna_smoothness_sources = exported_ddna_smoothness_sources(&ddna_derivations);
 
     let semantic_slots = material.semantic_texture_slots();
@@ -3455,12 +3448,36 @@ fn extract_material_entry(
         })
         .collect::<Vec<_>>();
 
+    let cover_slot_exports = material.cover.as_deref().zip(cover_derivations).map(|(cover, derivations)| {
+        let smoothness_sources = exported_ddna_smoothness_sources(&derivations);
+        cover
+            .semantic_texture_slots()
+            .iter()
+            .map(|binding| {
+                build_slot_export_value(
+                    files,
+                    p4k,
+                    png_cache,
+                    texture_cache,
+                    binding,
+                    cover,
+                    source_material_path,
+                    texture_mip,
+                    existing_asset_paths,
+                    &smoothness_sources,
+                    texture_container,
+                )
+            })
+            .collect()
+    });
+
     ExtractedMaterialEntry {
         slot_exports,
         direct_texture_exports,
         layer_exports,
         derived_texture_exports,
         ddna_derivations,
+        cover_slot_exports,
     }
 }
 
@@ -3581,8 +3598,19 @@ pub(crate) fn survey_submaterial_json(material: &SubMaterial, source_material_pa
         layer_exports: Vec::new(),
         derived_texture_exports: Vec::new(),
         ddna_derivations: Vec::new(),
+        cover_slot_exports: None,
     };
     build_submaterial_json(material, source_material_path, "", &material.name, index, &extracted)
+}
+
+/// The texture slots of a cover material ([`SubMaterial::cover`]) for a survey that writes no image,
+/// with the role and the attached image that an export finds.
+pub(crate) fn survey_cover_slots(cover: &SubMaterial) -> Vec<serde_json::Value> {
+    let slots = cover.semantic_texture_slots();
+    slots.iter().map(|s| serde_json::json!({
+        "slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path,
+        "role": s.role.as_str(), "alpha_semantic": ddna_alpha_semantic(&s.path, s.role),
+    })).collect()
 }
 
 fn build_submaterial_json(
@@ -3754,6 +3782,9 @@ fn build_submaterial_json(
                 .collect(),
         ),
     );
+    if let Some(slots) = &extracted.cover_slot_exports {
+        value[crate::shader_graph::textures::COVER_SLOTS] = slots.clone().into();
+    }
     value["emissive"] = crate::material_semantics::emissive(material);
     value["alpha_config"] = crate::material_semantics::alpha_config(material);
     value["decal"] = crate::material_semantics::decal(material).unwrap_or(serde_json::Value::Null);
@@ -4711,13 +4742,12 @@ fn finalize_palette_records(
         let Some(source_path) = record.palette.decal_texture.as_deref() else {
             continue;
         };
-        record.decal_texture_export_path = export_texture_asset(
+        record.decal_texture_export_path = palette_decal::export(
             files,
             p4k,
             png_cache,
             texture_cache,
             source_path,
-            TextureFlavor::Generic,
             texture_mip,
             existing_asset_paths,
             texture_container,
@@ -4777,7 +4807,7 @@ fn projected_material_sidecar_path(
         geometry_path,
         mtl_cache,
     );
-    material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip)
+    cover::sidecar_path(material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip), materials)
 }
 
 fn canonical_material_source_path(
@@ -4847,11 +4877,12 @@ fn existing_asset(
     existing_asset_paths?.get(&relative_path.to_ascii_lowercase()).cloned()
 }
 
-pub(crate) fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>) -> String {
+pub(crate) fn interior_asset_lookup_key(cgf_path: &str, material_path: Option<&str>, cover: Option<&SubMaterial>) -> String {
     format!(
-        "{}|{}",
+        "{}|{}{}",
         cgf_path.to_ascii_lowercase(),
-        material_path.unwrap_or("").to_ascii_lowercase()
+        material_path.unwrap_or("").to_ascii_lowercase(),
+        cover::suffix(cover)
     )
 }
 
@@ -4877,6 +4908,10 @@ fn reusable_interior_asset_paths(
     format: ExportFormat,
     existing_asset_paths: Option<&ExistingAssetPaths>,
 ) -> Option<(String, Option<String>)> {
+    if entry.cover.is_some() {
+        // Only the loaded material says whether it takes the cover, and so the name of its sidecar.
+        return None;
+    }
     let mesh_asset = mesh_asset_relative_path(p4k, &entry.cgf_path, &entry.name, lod_level, format);
     let mesh_asset = existing_asset(existing_asset_paths, &mesh_asset)?;
 
@@ -5286,6 +5321,25 @@ impl OutputFiles<'_> {
     /// Consume the wrapper, yielding path → (bytes-or-streamed marker).
     pub(crate) fn into_files(self) -> BTreeMap<String, StoredBytes> {
         self.files
+    }
+    /// The finished files, each with its kind.
+    pub(crate) fn into_export(self) -> DecomposedExport {
+        let mut streamed_paths = std::collections::HashSet::new();
+        let files = self
+            .into_files()
+            .into_iter()
+            .map(|(relative_path, stored)| {
+                let bytes = match stored {
+                    StoredBytes::Mem(bytes) => bytes,
+                    StoredBytes::Streamed { .. } => {
+                        streamed_paths.insert(relative_path.clone());
+                        Vec::new()
+                    }
+                };
+                ExportedFile { kind: classify_exported_file_kind(&relative_path), relative_path, bytes }
+            })
+            .collect();
+        DecomposedExport { files, streamed_paths }
     }
     /// Exact byte comparison against a stored entry (reads a streamed entry
     /// back from disk — collisions on the same canonical path are rare).
@@ -7012,6 +7066,8 @@ mod tests {
     pub(super) fn sample_submaterial() -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
+            cover: None,
+            layers_without_file: Vec::new(),
             decal_alpha: None,
             name: "hull_panel".into(),
             shader: "LayerBlend_V2".into(),
@@ -7900,6 +7956,7 @@ mod tests {
             },
         };
         let extracted = vec![ExtractedMaterialEntry {
+            cover_slot_exports: None,
             slot_exports: vec![serde_json::json!({
                 "slot": "TexSlot1",
                 "role": "base_color",
@@ -8457,6 +8514,7 @@ mod tests {
             layer_exports: Vec::new(),
             derived_texture_exports: Vec::new(),
             ddna_derivations: Vec::new(),
+            cover_slot_exports: None,
         }];
 
         let value = build_material_sidecar_value(
@@ -8528,6 +8586,7 @@ mod tests {
             layer_exports: Vec::new(),
             derived_texture_exports: Vec::new(),
             ddna_derivations: Vec::new(),
+            cover_slot_exports: None,
         }];
 
         let value = build_material_sidecar_value(
@@ -10370,6 +10429,9 @@ mod record_key;
 
 #[path = "decomposed_env_probes.rs"]
 pub(crate) mod env_probes;
+
+#[path = "decomposed_palette_decal.rs"]
+mod palette_decal;
 
 #[path = "decomposed_projector_texture.rs"]
 mod projector_texture;

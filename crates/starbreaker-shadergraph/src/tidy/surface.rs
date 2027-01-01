@@ -33,6 +33,9 @@
 //! | transmittance, lighting model 9 and 10 | `DecodeGBufferLightingModelProperties` | `bufferC.z`, as stored ([`SKIN_MODELS`]) |
 //! | cloth amount, lighting model 4 | `DecodeGBufferLightingModelProperties` | `bufferB.w` ([`CLOTH_MODEL`]) |
 //! | clear coat amount, lighting model 5 | `DecodeGBufferLightingModelProperties` | `bufferB.w` ([`CLEAR_COAT_MODEL`]) |
+//! | reflectance, lighting model 6 | `DecodeGBufferLightingModelProperties` | from the albedo, by the share in `bufferB.w` ([`GRASS_MODEL`]) |
+//! | share of the grass lighting, lighting model 6 | `DecodeGBufferLightingModelProperties` | `bufferB.w` ([`GRASS_MODEL`]) |
+//! | transmittance colour, lighting model 11 | `DecodeGBufferLightingModelProperties` | `DecodeColorYCC` of `bufferB.w`, `bufferC.z`, `bufferC.w` ([`TRANSMITTANCE_MODEL`]) |
 //!
 //! The reflectance decode depends on the lighting model
 //! (`DecodeGBufferReflectance`): above clear coat, `bufferC.z` and `bufferC.w`
@@ -67,6 +70,18 @@ pub struct Targets {
     pub emission: Option<[NodeId; 3]>,
     /// Boolean node: true when the pixel is not drawn.
     pub discard: NodeId,
+}
+
+impl Targets {
+    /// Luma and two chroma values of the reflectance.
+    fn stored_reflectance(&self) -> [NodeId; 3] {
+        [self.specular[1], self.specular[2], self.specular[3]]
+    }
+
+    /// Luma and two chroma values of the transmittance colour, for [`TRANSMITTANCE_MODEL`].
+    fn stored_transmittance(&self) -> [NodeId; 3] {
+        [self.albedo[3], self.specular[2], self.specular[3]]
+    }
 }
 
 /// Where a surface value was taken.
@@ -168,21 +183,20 @@ fn normalize(g: &mut Graph, v: [NodeId; 3]) -> [NodeId; 3] {
     v.map(|x| g.op(ScalarOp::Mul, &[x, inverse]))
 }
 
-/// The reflectance as a colour: luma and two chroma values (`DecodeColorYCC`).
-fn colour(g: &mut Graph, t: &Targets) -> [NodeId; 3] {
+/// The colour that is stored as luma and two chroma values (`DecodeColorYCC`).
+fn colour(g: &mut Graph, [y, blue, red]: [NodeId; 3]) -> [NodeId; 3] {
     let zero = g.float(CHROMA_ZERO);
-    let chroma = [2, 3].map(|i| {
-        let offset = g.op(ScalarOp::Sub, &[t.specular[i], zero]);
+    let chroma = [blue, red].map(|stored| {
+        let offset = g.op(ScalarOp::Sub, &[stored, zero]);
         g.op(ScalarOp::Div, &[offset, zero])
     });
     // Luma and chroma to red, green, blue.
-    let y = t.specular[1];
     let mut term = |x: NodeId, k: f32| {
         let k = g.float(k);
         g.op(ScalarOp::Mul, &[x, k])
     };
-    let [red, green_blue, green_red, blue] = CHROMA_TO_RGB;
-    let (r, gb, gr, b) = (term(chroma[1], red), term(chroma[0], green_blue), term(chroma[1], green_red), term(chroma[0], blue));
+    let [red_red, green_blue, green_red, blue_blue] = CHROMA_TO_RGB;
+    let (r, gb, gr, b) = (term(chroma[1], red_red), term(chroma[0], green_blue), term(chroma[1], green_red), term(chroma[0], blue_blue));
     let green = g.op(ScalarOp::Add, &[y, gb]);
     let rgb = [g.op(ScalarOp::Add, &[y, r]), g.op(ScalarOp::Add, &[green, gr]), g.op(ScalarOp::Add, &[y, b])];
     rgb.map(|x| g.op(ScalarOp::Mul, &[x, x]))
@@ -211,15 +225,16 @@ fn by_model(g: &mut Graph, n: NodeId, decoded: &[(u32, [NodeId; 3])]) -> Option<
 /// The reflectance as the deferred pass reads it for the lighting model of
 /// each pixel. A model that is not a constant or a selection between
 /// constants has the colour decode (the export refuses such a shader).
-fn reflectance(g: &mut Graph, t: &Targets) -> Result<[NodeId; 3], crate::Error> {
-    let Some(models) = lighting_models(g, t.normal[3]) else { return Ok(colour(g, t)) };
+fn reflectance(g: &mut Graph, t: &Targets, albedo: [NodeId; 3]) -> Result<[NodeId; 3], crate::Error> {
+    let Some(models) = lighting_models(g, t.normal[3]) else { return Ok(colour(g, t.stored_reflectance())) };
     let mut decoded = Vec::new();
     for model in models {
         let value = if colour_reflectance(model) {
-            colour(g, t)
+            colour(g, t.stored_reflectance())
         } else {
             let y = t.specular[1];
-            [g.op(ScalarOp::Mul, &[y, y]); 3]
+            let grey = g.op(ScalarOp::Mul, &[y, y]);
+            if model == GRASS_MODEL { grass_reflectance(g, albedo, grey, t.albedo[3]) } else { [grey; 3] }
         };
         decoded.push((model, value));
     }
@@ -228,6 +243,20 @@ fn reflectance(g: &mut Graph, t: &Targets) -> Result<[NodeId; 3], crate::Error> 
         _ => by_model(g, t.normal[3], &decoded)
             .ok_or_else(|| crate::Error::Malformed("the lighting model selection changed".to_owned())),
     }
+}
+
+/// The reflectance that the deferred pass gives grass: a paler tone of the `albedo`
+/// (`GetApproxVegSpec` in `common`) in place of the stored `grey`, by the grass `share`.
+fn grass_reflectance(g: &mut Graph, albedo: [NodeId; 3], grey: NodeId, share: NodeId) -> [NodeId; 3] {
+    let (zero, one, paler) = (g.float(0.0), g.float(1.0), g.float(GRASS_REFLECTANCE_GREY));
+    let largest = g.op(ScalarOp::Max, &[albedo[0], albedo[1]]);
+    let largest = g.op(ScalarOp::Max, &[largest, albedo[2]]);
+    let share = g.op(ScalarOp::Clamp, &[share, zero, one]);
+    albedo.map(|channel| {
+        let own = g.op(ScalarOp::Mix, &[channel, largest, paler]);
+        // All grass (`Vegetation` writes the constant 1): the stored value has no part.
+        if share == one { own } else { g.op(ScalarOp::Mix, &[grey, own, share]) }
+    })
 }
 
 /// The surface values as the deferred pass reads them from the targets.
@@ -243,7 +272,7 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         albedo: Some(albedo),
         normal: Some(normal),
         smoothness: Some(t.specular[0]),
-        reflectance: Some(reflectance(g, t)?),
+        reflectance: Some(reflectance(g, t, albedo)?),
         emission: t.emission,
         alpha: None,
         discard: Some(t.discard),
@@ -251,6 +280,8 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         specular_weight: None,
         transmission: None,
         transmittance: only_for(g, t, &SKIN_MODELS, t.specular[2]),
+        translucency: colour_only_for(g, t, &[TRANSMITTANCE_MODEL], |g| colour(g, t.stored_transmittance())),
+        grass: only_for(g, t, &[GRASS_MODEL], t.albedo[3]),
         coat: only_for(g, t, &[CLEAR_COAT_MODEL], t.albedo[3]),
         ..Surface::default()
     })
@@ -263,21 +294,27 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
 /// constants.
 ///
 /// The G-buffer keeps one channel for a value of several models: `bufferB.w`
-/// is the cloth amount for cloth, the clear coat amount for clear coat and the
+/// is the cloth amount for cloth, the clear coat amount for clear coat, the
+/// share of grass, the luma of the transmittance colour for model 11 and the
 /// self shadow of the sun for the others; `bufferC.z` is the transmittance for
 /// skin and a chroma for the others. So the value of one model must not be
 /// read on the pixels of another, and 0 there is "none" for each of these.
 fn only_for(g: &mut Graph, t: &Targets, models: &[u32], value: NodeId) -> Option<NodeId> {
+    colour_only_for(g, t, models, |_| [value; 3]).map(|v| v[0])
+}
+
+/// [`only_for`] for a colour. `value` makes its nodes only if the shader can write one of `models`.
+fn colour_only_for(g: &mut Graph, t: &Targets, models: &[u32], value: impl FnOnce(&mut Graph) -> [NodeId; 3]) -> Option<[NodeId; 3]> {
     let written = lighting_models(g, t.normal[3])?;
     if !written.iter().any(|m| models.contains(m)) {
         return None;
     }
-    let zero = g.float(0.0);
+    let (value, zero) = (value(g), g.float(0.0));
     let decoded: Vec<(u32, [NodeId; 3])> =
-        written.iter().map(|&m| (m, [if models.contains(&m) { value } else { zero }; 3])).collect();
+        written.iter().map(|&m| (m, if models.contains(&m) { value } else { [zero; 3] })).collect();
     match decoded[..] {
-        [(_, v)] => Some(v[0]),
-        _ => by_model(g, t.normal[3], &decoded).map(|v| v[0]),
+        [(_, v)] => Some(v),
+        _ => by_model(g, t.normal[3], &decoded),
     }
 }
 
@@ -323,6 +360,37 @@ pub const CLOTH_MODEL: u32 = 4;
 /// ([`only_for`]).
 pub const CLEAR_COAT_MODEL: u32 = 5;
 
+/// The lighting model of grass (`LIGHTINGMODEL_GRASS` in `layerLib`). `Vegetation` writes it
+/// with `%USE_KAJIYA_KAY`.
+///
+/// `EncodeGBuffer` in `common` writes the share of the grass lighting to the fourth channel of
+/// target 1. The deferred pass (`TiledDeferredShadingCS`) reads no transmittance for this model:
+/// no light goes through the blade. It takes the reflectance from the albedo
+/// (`DecodeGBufferLightingModelProperties`), so a blade shines in its own colour, and the grey
+/// that the shader stored is not used where the share is 1.
+///
+/// The output `grass` is the share. The pass lights the blade by its normal alone, which points up
+/// along the blade, and never asks which side of the flat face the light is on.
+pub const GRASS_MODEL: u32 = 6;
+
+/// How far `GetApproxVegSpec` in `common` takes the colour of a plant towards its largest channel.
+const GRASS_REFLECTANCE_GREY: f32 = 0.2;
+
+/// The lighting model of a thin sheet that light goes through, such as a leaf or a tarpaulin
+/// (`LIGHTINGMODEL_TRANSMITTANCE` in `layerLib`). `Vegetation`, and `Illum` and `Organic` with
+/// `%TRANSMITTANCE_LIGHTING`, write it.
+///
+/// `EncodeGBuffer` in `common` stores the transmittance as a colour, in the channels of
+/// `Targets::stored_transmittance`. The deferred pass (`TiledDeferredShadingCS`) adds to the
+/// diffuse light of the front, before it multiplies by the albedo:
+///
+/// - from the environment: `transmittance * irradiance(-N)`;
+/// - from a lamp or the sun: `transmittance * t * (1 - (1 - t)^4)`, with
+///   `t = saturate(dot(-N, L) + 0.2)` (`DiffuseThinTranslucency` in `ShadeLib`).
+///
+/// The output `translucency` is the transmittance, without the albedo.
+pub const TRANSMITTANCE_MODEL: u32 = 11;
+
 /// `n` as a sum of terms `x * k`. `x` is `None` for a constant term.
 fn terms(g: &Graph, n: NodeId, scale: f32, out: &mut Vec<(Option<NodeId>, f32)>) {
     let node = g.node(n);
@@ -357,10 +425,11 @@ fn albedo_forms(g: &Graph, t: &Targets) -> Vec<[NodeId; 3]> {
     x.and_then(|x| x.try_into().ok()).into_iter().collect()
 }
 
-/// Reflectance: the luma is `0.299 sqrt(r) + 0.587 sqrt(g) + 0.114 sqrt(b)`.
-fn reflectance_forms(g: &Graph, t: &Targets) -> Vec<[NodeId; 3]> {
+/// The colour (reflectance or transmittance) whose `luma` is
+/// `0.299 sqrt(r) + 0.587 sqrt(g) + 0.114 sqrt(b)`.
+fn colour_forms(g: &Graph, luma: NodeId) -> Vec<[NodeId; 3]> {
     let mut parts = Vec::new();
-    terms(g, t.specular[1], 1.0, &mut parts);
+    terms(g, luma, 1.0, &mut parts);
     if parts.len() != 3 {
         return Vec::new();
     }
@@ -498,8 +567,16 @@ pub fn standard(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), crate::E
     s.emission = s.emission.filter(|e| e.iter().any(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0)));
     s.transmittance = s.transmittance.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
     s.coat = s.coat.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
+    s.grass = s.grass.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
+    // A luma of 0 is black: no light goes through.
+    let luma = only_for(g, t, &[TRANSMITTANCE_MODEL], t.albedo[3]);
+    if luma.is_some_and(|y| g.const_bits(y).map(f32::from_bits) == Some(0.0)) {
+        s.translucency = None;
+    }
+    let translucency = colour_forms(g, t.albedo[3]);
+    select(g, &mut s.translucency, translucency);
     let albedo = albedo_forms(g, t);
-    let reflectance = reflectance_forms(g, t);
+    let reflectance = colour_forms(g, t.specular[1]);
     let normal = normal_forms(g, t);
     let forms = Forms {
         albedo: select(g, &mut s.albedo, albedo),
@@ -538,7 +615,7 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
         let stored = g.op(ScalarOp::Add, &[scaled, zero]);
         equal(g, &[t.specular[2]; 3], &[stored; 3])
     };
-    let reflectance = reflectance_forms(g, t).into_iter().find(|rgb| fits(g, rgb));
+    let reflectance = colour_forms(g, t.specular[1]).into_iter().find(|rgb| fits(g, rgb));
     // A constant reflectance folds to a constant luma and blue chroma, with no
     // `sqrt` left (black: `MatSpecColor` 0; white: the (1, 1, 1) of
     // `LayerAttribs_Default`). The luma weights sum to 1, so the grey of luma
@@ -563,6 +640,9 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     surface.cloth = None;
     // A decal keeps the transmittance of the surface below.
     surface.transmittance = None;
+    surface.translucency = None;
+    // The fourth channel of target 1 is the colour opacity, not a share of grass.
+    surface.grass = None;
     // The fourth channel of target 1 is the colour opacity, not a coat amount.
     surface.coat = None;
     Ok((surface, forms))

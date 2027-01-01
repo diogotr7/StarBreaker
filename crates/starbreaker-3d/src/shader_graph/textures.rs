@@ -10,8 +10,8 @@
 //!   table's assumed value. A slot whose file is not in the game data
 //!   ([`NoFormat::NotInGameData`]) uses the slot default except for a named
 //!   HardSurface 2-D layer texture, which binds the engine's failed-load image.
-//! - [`missing_layer_files`]: the engine's default textures of a layer whose
-//!   file is not in the archive.
+//! - [`missing_layer_files`]: the engine's default textures of a layer that
+//!   has its default block (a file that is not in the archive, or no file name).
 //! - [`layer_slot_averages`]: the header average brightness of the file of
 //!   each texture slot of each layer, which the engine bakes into the layer
 //!   words.
@@ -20,11 +20,12 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_dds::{DdsError, DdsFile};
+use starbreaker_dds::{DdsError, DdsFile, DxgiFormat, resolve_format};
 use starbreaker_shadergraph::binding::{NO_TEXTURE, Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
 
+use super::values::default_block_layers;
 use crate::mtl::SubMaterial;
 
 /// What the header of a texture file says about its values (the format and
@@ -40,10 +41,73 @@ pub(crate) struct DdsInfo {
     /// Width and height in texels of level 0: the size that the game binds
     /// when the texture is fully streamed.
     pub size: (u32, u32),
+    /// The channels that the format has: 1, 2 or 4. The sampler gives 0 for
+    /// another colour channel, and 1 for the alpha.
+    pub channels: u8,
     /// A cube map.
     pub cube: bool,
+    /// The number of pictures of a texture array; 1 for any other texture.
+    pub pictures: u32,
     /// The average brightness in the CryEngine header, if the file has one.
     pub average: Option<f32>,
+}
+
+/// `DXGI_FORMAT_R8G8_UNORM` and `DXGI_FORMAT_R8_UNORM`, which [`DxgiFormat`]
+/// (the block formats) does not have.
+const DXGI_R8G8_UNORM: u32 = 49;
+const DXGI_R8_UNORM: u32 = 61;
+
+impl DdsInfo {
+    /// What the header of `dds` says.
+    pub fn of(dds: &DdsFile) -> Self {
+        let dxgi = dds.dxt10_header.as_ref().map(|h| h.dxgi_format);
+        let format = resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()).ok();
+        let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
+            | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
+            | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
+            || dxgi == Some(DXGI_R8G8_UNORM);
+        let pf = &dds.header.pixel_format;
+        let uncompressed = { pf.four_cc } == [0; 4] && dxgi.is_none();
+        let masks = [{ pf.r_bit_mask }, { pf.g_bit_mask }, { pf.b_bit_mask }, { pf.a_bit_mask }].map(|mask| mask != 0);
+        let channels = match (format, dxgi, masks) {
+            (Some(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm), ..) | (_, Some(DXGI_R8_UNORM), _) => 1,
+            (Some(DxgiFormat::BC5Unorm | DxgiFormat::BC5Snorm), ..) | (_, Some(DXGI_R8G8_UNORM), _) => 2,
+            (.., [true, false, false, false]) if uncompressed => 1,
+            (.., [true, true, false, false]) if uncompressed => 2,
+            _ => 4,
+        };
+        Self {
+            unorm,
+            channels,
+            srgb: dds.is_srgb(),
+            signed: format == Some(DxgiFormat::BC5Snorm),
+            size: (dds.header.width, dds.header.height),
+            cube: dds.is_cubemap(),
+            pictures: dds.array_size(),
+            average: dds.average_brightness(),
+        }
+    }
+
+    /// How the graph reads the exported image of the file to get the numbers
+    /// of the game's sampler. The image stores a signed value as
+    /// `value * 0.5 + 0.5`. It fills the channels that the file does not have
+    /// (grey, or the blue of a normal map): the sampler gives 0 for them, and 1
+    /// for the alpha (WOR-4758: `UnpackHeightDistributionMap` reads the height
+    /// and its range).
+    pub fn read(&self) -> (Encoding, [Channel; 4]) {
+        let encoding = match (self.signed, self.srgb) {
+            (true, _) => Encoding::Signed,
+            (false, true) => Encoding::Srgb,
+            (false, false) => Encoding::Linear,
+        };
+        let (none, one) = (Channel::Constant(0.0), Channel::Constant(1.0));
+        let channels = match self.channels {
+            1 => [Channel::Color(0), none, none, one],
+            2 => [Channel::Color(0), Channel::Color(1), none, one],
+            _ => IMAGE,
+        };
+        (encoding, channels)
+    }
 }
 
 /// Why a texture's source file has no [`DdsInfo`].
@@ -126,7 +190,7 @@ pub(crate) enum NotOneValue {
 /// What the engine binds to the empty slot of one shader texture.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EmptySlot {
-    /// The default texture of the slot (`starbreaker_shadergraph::binding::slot_default`).
+    /// The default texture of the slot (`starbreaker_shadergraph::binding::declaration_default`).
     Default(DefaultTexel),
     /// The slot's default texture is not one constant: its file, from the
     /// root of the game data, which the slot reads as an image (WOR-1287).
@@ -207,6 +271,7 @@ fn failed_layer_texture(
         margin: [0.5 / replacement.size.0 as f32, 0.5 / replacement.size.1 as f32],
         volume: None,
         cube: None,
+        grid: None,
         points: None,
         layer: Some(layer.to_owned()),
     };
@@ -245,6 +310,7 @@ fn resolve(
             margin: [0.0, 0.0],
             volume: None,
             cube: None,
+            grid: None,
             points: None,
             layer: layer.map(str::to_owned),
         };
@@ -258,9 +324,10 @@ fn resolve(
                 && text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(PALETTE_DECAL_TEXTURE))
         });
     if palette_decal {
-        // The palette decal textures are one-channel stencil masks with
-        // linear values (R8_UNORM); the encoding is fixed, as the image
-        // differs between objects.
+        // The palette decal textures are stencil masks with linear values. The
+        // encoding and the channels are fixed, as the image differs between
+        // objects: the image has 0 in a channel that its file does not have
+        // (`decomposed::palette_decal`).
         let input = TextureInput {
             unorm: false,
             name: name.clone(),
@@ -270,6 +337,7 @@ fn resolve(
             margin: [0.0, 0.0],
             volume: None,
             cube: None,
+            grid: None,
             points: None,
             layer: layer.map(str::to_owned),
         };
@@ -347,18 +415,10 @@ fn resolve(
         let none = Channel::Constant(0.0);
         (Encoding::Linear, [Channel::Alpha, none, none, none])
     } else if normal {
-        // The exported image stores each of the two channels as
-        // `value * 0.5 + 0.5`. A signed format gives the value; an unsigned
-        // format gives the stored number, and an sRGB file (a specular image
-        // in the slot) its linear value.
-        let encoding = match (info.signed, info.srgb) {
-            (true, _) => Encoding::Signed,
-            (false, true) => Encoding::Srgb,
-            (false, false) => Encoding::Linear,
-        };
-        (encoding, IMAGE)
+        // The exported image can have the gloss in its alpha: all its channels.
+        (info.read().0, IMAGE)
     } else {
-        (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, IMAGE)
+        info.read()
     };
     // The images of one texture differ in size between the materials of a
     // variant, so the shared graph has no margin for a clamp sampler.
@@ -366,11 +426,15 @@ fn resolve(
     // A repacked normal/gloss image needs channel-level proof: the main
     // file header does not establish the range of its attached alpha.
     let input =
-        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, points: None, layer };
+        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, cube: None, grid: None, points: None, layer };
     out.inputs.insert(name.clone(), input);
     out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);
 }
+
+/// The field of a submaterial record with the texture slots of its cover
+/// ([`SubMaterial::cover`]).
+pub(crate) const COVER_SLOTS: &str = "cover_texture_slots";
 
 /// The textures of the material with the sidecar record `record`.
 /// `info(source path)` gives the format of a texture's source file, or why
@@ -401,6 +465,15 @@ pub(crate) fn material_textures(
             resolve(&mut out, name, Some(layer_name), table.family == "HardSurface", rule, slots(layer), info, &mut layer_slot);
         }
     }
+    // The cover of another material: its slots are not declarations of the
+    // shader, as those of a layer.
+    if let (Some(cover), Some(slots)) = (&table.cover, record.get(COVER_SLOTS).and_then(|v| v.as_array())) {
+        for (name, rule) in &cover.textures {
+            resolve(&mut out, name.clone(), None, false, rule, Some(slots), info, &mut |_| {
+                EmptySlot::Unknown("a texture of the cover material has no engine slot".to_owned())
+            });
+        }
+    }
     // A layer that the material does not have and that takes the default
     // layer: the engine finds no texture of it and reads the image index 0,
     // as for an empty slot of a layer (WOR-1421). Each slot is then empty.
@@ -416,7 +489,7 @@ pub(crate) fn material_textures(
 }
 
 /// Bind the engine's default textures ([`Table::missing_layer_file`]) in the
-/// slots of each layer of `sub` whose file is not in the archive.
+/// slots of each of the [`default_block_layers`] of `sub`.
 /// `texel(file)` reads an engine texture as one constant.
 pub(crate) fn missing_layer_files(
     out: &mut MaterialTextures,
@@ -425,7 +498,7 @@ pub(crate) fn missing_layer_files(
     texel: &mut dyn FnMut(&str) -> Result<DefaultTexel, NotOneValue>,
 ) {
     let Some(engine) = &table.missing_layer_file else { return };
-    for layer in sub.layers.iter().filter(|l| l.file_missing) {
+    for layer in default_block_layers(sub, engine) {
         for (suffix, file) in &engine.textures {
             let name = format!("{}_{suffix}", layer.name);
             // The table's assumed value of the empty slot gives way.

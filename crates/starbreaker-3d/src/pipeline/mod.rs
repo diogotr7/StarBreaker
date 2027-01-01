@@ -27,7 +27,7 @@ thread_local! {
 use self::textures::*;
 pub(crate) use self::textures::{cached_load, decode_png, encode_png, is_srgb_png, srgb_byte};
 pub(crate) use self::textures::{
-    PngCache, RoughnessCache, encode_png_rgba, is_normal_map, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding, has_png_color_encoding,
+    PngCache, RoughnessCache, encode_png_rgba, is_normal_map, is_one_channel, load_diffuse_texture, load_red_texture, load_material_textures, load_normal_texture, tag_png_color_encoding, has_png_color_encoding,
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
     pack_perceptual_roughness_as_metallic_roughness_png, png_cache_key, take_cached_load_keyed,
 };
@@ -80,6 +80,9 @@ pub(crate) use vehicle_lights::load_owner_light_ports;
 mod light_catalogue;
 pub use light_catalogue::{EntityLight, LightCatalogue, entity_light_catalogue};
 pub(crate) use light_catalogue::collect_entity_lights;
+mod model_library;
+pub use model_library::{ModelLibrary, export_models};
+pub(crate) use model_library::model_materials;
 pub(crate) mod animation_sources;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
@@ -235,6 +238,23 @@ pub struct ExportOptions {
     /// outfit form of a character package (WOR-1984).
     #[serde(skip)]
     pub reuse_existing_sidecars: bool,
+    /// Decomposed exports of the models of a planet: the air that their materials have in front of them, and the unit of its scene.
+    #[serde(skip)]
+    pub object_air: Option<ObjectAir>,
+}
+
+/// The air of a planet for the materials of the objects on it (`starbreaker_nodes::Library::put_behind_air`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectAir {
+    /// Export-root-relative path of the image of `air`, which has no path itself.
+    pub image: String,
+    /// The same for the map of the low fog of `air`, if it has that.
+    pub fog_map: Option<String>,
+    pub air: starbreaker_nodes::AirInside<'static>,
+    /// Metres in one Blender unit of the scene that places the objects. Their own file is in metres.
+    pub meters_per_unit: f64,
+    /// The width of a texel of the game's shadow map, in pixels of the picture (`starbreaker_nodes::Library::add_shadow_gap`).
+    pub shadow_texel: f64,
 }
 
 impl Default for ExportOptions {
@@ -265,6 +285,7 @@ impl Default for ExportOptions {
             decomposed_output_root: None,
             shader_graphs: false,
             reuse_existing_sidecars: false,
+            object_air: None,
         }
     }
 }
@@ -629,7 +650,6 @@ pub fn socpaks_to_decomposed_blend_reusing_assets<F>(
 where
     F: FnMut(SocpakExportProgress),
 {
-    use crate::decomposed::DecomposedInput;
     use crate::socpak;
 
     check_socpak_decomposed_options(opts)?;
@@ -706,8 +726,17 @@ where
         children.len(),
         anim_children_start.elapsed().as_secs_f32()
     );
-    let input = DecomposedInput {
-        entity_name: export_name.to_string(),
+    let input = placements_input(export_name, children, interiors);
+
+    write_decomposed_export_blend(
+        db, p4k, input, opts, None, existing_asset_paths, None, existing_asset_loader,
+    )
+}
+
+/// The input of a package with no root mesh: its content is the `children` and the `interiors`.
+fn placements_input(name: &str, children: Vec<crate::types::EntityPayload>, interiors: LoadedInteriors) -> crate::decomposed::DecomposedInput {
+    crate::decomposed::DecomposedInput {
+        entity_name: name.to_string(),
         geometry_path: String::new(),
         material_path: String::new(),
         assembly_kind: None,
@@ -731,11 +760,7 @@ where
         landing: None,
         vehicle_length: None,
         character: None,
-    };
-
-    write_decomposed_export_blend(
-        db, p4k, input, opts, None, existing_asset_paths, None, existing_asset_loader,
-    )
+    }
 }
 
 /// Socpak packages are decomposed exports; the mesh format is the caller's (`Blend` native assets, or `Glb` mesh

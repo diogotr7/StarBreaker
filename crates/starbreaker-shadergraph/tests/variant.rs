@@ -818,6 +818,29 @@ fn a_packed_word_read_by_its_bits_in_integer_logic_is_a_constant() {
     assert_eq!(run(&v), [0.25]);
 }
 
+/// `(asuint(word) & mask) != 0 ? a : b`: a flag bit of a packed word is a
+/// constant too (the planet switch `g_PlanetParams.x & 1`, WOR-4771).
+#[test]
+fn a_flag_bit_of_a_packed_word_is_a_constant() {
+    for (mask, word) in [(1, 1), (8, 0x3C00_0008)] {
+        let mut g = Graph::new();
+        let float = g.leaf(Kind::F, "cb.word");
+        let bits = g.op(ScalarOp::F2Bits, &[float]);
+        let (mask, zero) = (g.int(mask), g.int(0));
+        let flag = g.op(ScalarOp::BAnd, &[bits, mask]);
+        let set = g.op(ScalarOp::INe, &[flag, zero]);
+        let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+        let out = g.select(set, a, b);
+        let mut t = Table::default();
+        t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+        t.packed_words.push("cb.word");
+        t.words.insert("cb.word", word);
+        assert_eq!(run(&specialize(&g, &[out], &t).unwrap()), [0.25]);
+        t.words.insert("cb.word", 0);
+        assert_eq!(run(&specialize(&g, &[out], &t).unwrap()), [0.5]);
+    }
+}
+
 /// `(word & 8) != 0 ? a : b` with a half float in the high bits: only the
 /// flag bit is a constant, so the materials share the key whatever the half.
 #[test]

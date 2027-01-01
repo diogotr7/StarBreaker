@@ -13,12 +13,18 @@
     "%_RT_DISSOLVE",
     "%_RT_EMISSIVE"
   ],
+  "placed_build": {
+    "runtime_flag": "%_RT_MASSIVE_INSTANCING_ATTR",
+    "not_flag": "%DISABLE_SEASON",
+    "why": "engine: the shader that the game draws the plants of a planet with. Its vertex shader makes the season and the health of each plant (GetHealthAndSeason of the family). The build for one object has health 1 and compiles the colours of a dying plant away. With the defaults of object_values this build gives the same season and health as that one"
+  },
   "alpha_test_flag": "%_RT_ALPHATEST",
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": [
     "CB_PER_VIEW_COMMON."
   ],
+  "packed_color": {"flag": "%WIND_BENDING_VEGETATION", "parameter": "PackedVertexData", "why": "SharedVS of the family: with the flag and the parameter it puts the ambient occlusion of UnpackVertColorForWindBending (include ModificatorVT) in the alpha of the vertex colour. The parameter is 0 in the shader if the material does not have it"},
   "still_uniforms": {
     "PER_MATERIAL.Wind_": "assumed: the export writes the mesh unbent, with no wind. The vertex stage (WIND_BENDING_VEGETATION) moves a vertex with these parameters, so with the material's values the position of the pixel input is not that of the exported mesh (WOR-4054).",
     "PER_MATERIAL.FloatOnSurfaceModifier": "assumed: the export writes the mesh at rest, not moved by the water. The vertex stage (%FLOAT_OCEAN_SURFACE of the include ModificatorVT) scales the displacement of the water with it, so with the material's value the position of the pixel input is not that of the exported mesh (WOR-4424).",
@@ -34,6 +40,19 @@
   "instance_words": {
     "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.instanceFlags": {
       "word": 3
+    },
+    "cbMassiveInstancing.MassiveInstancing[*].matInfo.y": {
+      "word": 0
+    },
+    "cbMassiveInstancing.MassiveInstancing[*].matInfo.w": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 16,
+          "width": 16
+        }
+      ]
     },
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
       "word": 0,
@@ -267,6 +286,23 @@
         "value": 1.0,
         "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot5, the slot of DetailMap (Vegetation has no DetailTiling parameter; with %DETAIL_MAPPING it samples the detail map at baseTC * DetailTiling.xy * DetailTilingMultiplier). Illum fills it the same way from its detail slot TexSlot6."
       }
+    }
+  },
+  "object_values": {
+    "object_number": {
+      "field": {"word": "cbMassiveInstancing.MassiveInstancing[*].matInfo.w", "shift": 0, "width": 16, "read": "half"},
+      "default": [127.5],
+      "why": "engine: the shader moves the season by RandomSeasonOffsetRange * (number / 255 - 0.5), and the build for one object does not move it: that is the number 127.5. A plant of a planet has max(1, seed & 255) of the object (WOR-4780)"
+    },
+    "season_offset": {
+      "field": {"word": "cbMassiveInstancing.MassiveInstancing[*].matInfo.y", "shift": 8, "width": 8, "read": "unorm"},
+      "default": [1.5],
+      "why": "engine: the shader moves the season by InputSeasonOffsetRange * (offset - 0.5) (GetSeasonOffset of the include FXConstantDefs: .z of UnpackUint4 of CIGMathLib, which has the highest byte first), and the build for one object by InputSeasonOffsetRange: that is the offset 1.5"
+    },
+    "health": {
+      "field": {"word": "cbMassiveInstancing.MassiveInstancing[*].matInfo.y", "shift": 16, "width": 8, "read": "unorm"},
+      "default": [1.0],
+      "why": "engine: the health of the build for one object (GetHealth of the include FXConstantDefs: .y of UnpackUint4)"
     }
   },
   "instance_floats": {

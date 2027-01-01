@@ -278,6 +278,174 @@ export function onSocpakExportProgress(
   });
 }
 
+/** A star, planet or moon with the bodies that go around it. */
+export interface PlanetBody {
+  id: string;
+  name: string;
+  /** "star", "planet" or "moon"; null when the game data does not say. */
+  kind: string | null;
+  /** Why the body cannot be exported. */
+  blocked: string | null;
+  /** Whether the user can choose an area of it. */
+  has_areas: boolean;
+  children: PlanetBody[];
+}
+
+export interface PlanetSystem {
+  id: string;
+  bodies: PlanetBody[];
+}
+
+export interface PlanetExportDone {
+  /** Ids of the bodies that have a package now. */
+  exported: string[];
+  /** "<id>: <cause>" of each body that failed. */
+  errors: string[];
+}
+
+/** Every star system of the game data as a tree. */
+export async function planetList(): Promise<PlanetSystem[]> {
+  return invoke<PlanetSystem[]>("planet_list");
+}
+
+/** One area of a planet or moon: the numbers of `starbreaker planet export --at --width --detail`, in degrees and metres. */
+export interface PlanetArea {
+  latitude: number;
+  longitude: number;
+  width: number;
+  /** Metres between two points; null for the finest detail that fits. */
+  detail: number | null;
+}
+
+/** The objects of an area: the options `--objects` and `--ground-cover-width`, in metres. */
+export interface PlanetObjects {
+  rocks: boolean;
+  trees: boolean;
+  plants: boolean;
+  /** Of the square with ground cover; null for the whole area, 0 for none. */
+  ground_cover_width: number | null;
+}
+
+/** An area to export with its objects. */
+export interface ChosenArea extends PlanetArea {
+  objects: PlanetObjects;
+}
+
+export interface PlanetPlace {
+  name: string;
+  /** Tells places with one name apart. */
+  entity: string;
+  latitude: number;
+  longitude: number;
+}
+
+/** Where a player is on a body. */
+export interface PlanetPlayerPlace {
+  /** Id of the body. */
+  body: string;
+  /** Name of the body. */
+  name: string;
+  latitude: number;
+  longitude: number;
+}
+
+/** What the choice of an area needs to know of a body. Lengths are in metres. */
+export interface PlanetAreaBody {
+  radius: number;
+  /** The widest area that it can have. */
+  widest: number;
+  /** What a package with objects does not have. */
+  objects_note: string;
+  places: PlanetPlace[];
+}
+
+/** What the export of an area costs. Lengths are in metres, sizes in bytes. */
+export interface PlanetAreaCost {
+  points: number;
+  /** Between two points. */
+  step: number;
+  /** What the ground of the game has: a smaller step shows nothing new. */
+  finest_step: number;
+  /** Main memory that Blender needs. */
+  memory: number;
+  /** Size of the Blender file. */
+  file: number;
+  /** Why the area cannot be exported. */
+  blocked: string | null;
+}
+
+/** How many objects the export of an area has. If they are blocked, the count stopped early and there are more. */
+export interface PlanetObjectCount {
+  /** The number for each chosen kind, by its name. */
+  kinds: Record<string, number>;
+  objects: number;
+  /** Bytes of main memory that Blender needs for them, with the ground not counted. */
+  memory: number;
+  /** Why they cannot be exported. */
+  blocked: string | null;
+}
+
+// A body that opens waits for the one before it to close.
+let lastAreaCall: Promise<unknown> = Promise.resolve();
+function inOrder<T>(call: () => Promise<T>): Promise<T> {
+  const next = lastAreaCall.then(call, call);
+  lastAreaCall = next;
+  return next;
+}
+
+/** Read the ground of a body. It stays in memory until `planetAreaClose`. */
+export function planetAreaOpen(body: string): Promise<PlanetAreaBody> {
+  return inOrder(() => invoke<PlanetAreaBody>("planet_area_open", { body }));
+}
+
+export function planetAreaClose(): Promise<void> {
+  return inOrder(() => invoke<void>("planet_area_close"));
+}
+
+/** The open body as a PNG: longitude -180 to 180 across, latitude 90 to -90 down. */
+export async function planetAreaGlobe(body: string): Promise<Blob> {
+  return new Blob([await invoke<ArrayBuffer>("planet_area_globe", { body })], { type: "image/png" });
+}
+
+/** An area of the open body from above as a PNG, north at the top. */
+export async function planetAreaPreview(body: string, area: PlanetArea): Promise<Blob> {
+  return new Blob([await invoke<ArrayBuffer>("planet_area_preview", { body, area })], { type: "image/png" });
+}
+
+export async function planetAreaCost(body: string, area: PlanetArea): Promise<PlanetAreaCost> {
+  return invoke<PlanetAreaCost>("planet_area_cost", { body, area });
+}
+
+/** Count the objects of an area of the open body. A new count stops the one before it; null when no kind is chosen. */
+export async function planetAreaObjects(body: string, area: ChosenArea): Promise<PlanetObjectCount | null> {
+  return invoke<PlanetObjectCount | null>("planet_area_objects", { body, area });
+}
+
+/** The place of a player in the position text of the game. It can be on another body than `body`. */
+export async function planetAreaPlayer(body: string, text: string): Promise<PlanetPlayerPlace> {
+  return invoke<PlanetPlayerPlace>("planet_area_player", { body, text });
+}
+
+/** A body of an export job; `area` is null for the whole body. */
+export interface PlanetBodyExport {
+  id: string;
+  area: ChosenArea | null;
+}
+
+/** Export stars, planets and moons. Resolves when the job ends; `cancelExport` stops it. */
+export async function planetExport(bodies: PlanetBodyExport[], outputDir: string): Promise<PlanetExportDone> {
+  return invoke<PlanetExportDone>("planet_export", { bodies, outputDir });
+}
+
+/** Listen for the progress of `planetExport`. */
+export function onPlanetExportProgress(
+  callback: (progress: ExportProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<ExportProgress>("planet-export-progress", (event) => {
+    callback(event.payload);
+  });
+}
+
 /** Listen for export progress events. */
 export function onExportProgress(
   callback: (progress: ExportProgress) => void,

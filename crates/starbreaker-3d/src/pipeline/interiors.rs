@@ -53,6 +53,8 @@ pub(crate) struct InteriorCgfEntry {
     pub animation_controller: Option<crate::animation::AnimationControllerSource>,
     pub cgf_path: String,
     pub material_path: Option<String>,
+    /// What covers the materials that take a cover ([`crate::shader_graph::takes_cover`]).
+    pub cover: Option<std::sync::Arc<mtl::SubMaterial>>,
     pub name: String,
 }
 
@@ -349,6 +351,7 @@ fn remove_root_geometry_duplicate_interior_placements(
                 animation_controller: entry.animation_controller.clone(),
                 cgf_path: entry.cgf_path.clone(),
                 material_path: entry.material_path.clone(),
+                cover: entry.cover.clone(),
                 name: entry.name.clone(),
             });
         }
@@ -703,6 +706,7 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
                     animation_controller: entry.animation_controller.clone(),
                     cgf_path: entry.cgf_path.clone(),
                     material_path: entry.material_path.clone(),
+                    cover: entry.cover.clone(),
                     name: entry.name.clone(),
                 });
                 index_by_key.insert(key, index);
@@ -1023,6 +1027,7 @@ impl InteriorEntries {
                     animation_controller: animation_controller(),
                     cgf_path: cgf_path.to_string(),
                     material_path,
+                    cover: None,
                     name: name.to_string(),
                 });
                 unique_cgfs.len() - 1
@@ -1597,7 +1602,12 @@ pub(crate) fn load_interior_mesh_asset(
         png_cache,
         false,
     ) {
-        Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
+        Ok((mesh, mut mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
+            if let (Some(mtl), Some(cover)) = (&mut mtl, &entry.cover) {
+                for material in mtl.materials.iter_mut().filter(|material| crate::shader_graph::takes_cover(material)) {
+                    material.cover = Some(cover.clone());
+                }
+            }
             // A decomposed asset writes the NMC rig of a CGA, so baking it here
             // would apply those transforms twice.
             let mesh = if interior_keeps_rig(opts, &entry.cgf_path) {
@@ -2197,12 +2207,14 @@ pub(super) mod tests {
                     animation_controller: None,
                     cgf_path: "Data/Objects/Ships/Test/root.cga".to_string(),
                     material_path: None,
+                    cover: None,
                     name: "root".to_string(),
                 },
                 InteriorCgfEntry {
                     animation_controller: None,
                     cgf_path: "Data/Objects/Ships/Test/door.cga".to_string(),
                     material_path: None,
+                    cover: None,
                     name: "door".to_string(),
                 },
             ],

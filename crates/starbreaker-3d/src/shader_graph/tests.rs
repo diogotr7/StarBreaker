@@ -608,7 +608,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Result<DdsInfo, NoFormat> {
-    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, average: None })
+    Ok(DdsInfo { unorm: false, channels: 4, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), cube: false, pictures: 1, average: None })
 }
 
 #[test]
@@ -647,6 +647,81 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!(t.sizes["MacroMap"], ("tex/macro.tif".len() as u32, 4));
     // A texture with no file and no assumed value has no size.
     assert!(!t.sizes.contains_key("Base_Height"));
+}
+
+/// The exported image of a file of one channel is grey, but the sampler of the
+/// game gives 0 for green and blue: `UnpackHeightDistributionMap` reads the
+/// range of a height from green (WOR-4758).
+#[test]
+fn a_file_of_one_or_two_channels_gives_zero_for_the_others() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let mut record = record();
+    record["layer_manifest"][0]["texture_slots"][2] = slot("TexSlot3", "height", "tex/paint_displ.tif", Some("Data/tex/paint_displ_TEX0.png"));
+    let channels = |count: u8| {
+        let mut info = |path: &str| info(path).map(|i| DdsInfo { channels: if path.contains("displ") { count } else { i.channels }, ..i });
+        textures_no_slot(&table, &record, &mut info).inputs["Base_Height"].channels.clone()
+    };
+    let (none, one) = (Channel::Constant(0.0), Channel::Constant(1.0));
+    assert_eq!(channels(1), [Channel::Color(0), none.clone(), none.clone(), one.clone()]);
+    assert_eq!(channels(2), [Channel::Color(0), Channel::Color(1), none, one]);
+    assert_eq!(channels(4), [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+}
+
+/// The header of a texture file: its DXGI format, or the bits and the masks
+/// (red, green, blue, alpha) of an uncompressed file with no DXGI format.
+fn header(dxgi: Option<u32>, bits: u32, masks: [u32; 4]) -> DdsInfo {
+    let mut bytes = vec![0u8; 4 + 124 + 20];
+    let mut word = |at: usize, value: u32| bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    word(0, u32::from_le_bytes(*b"DDS "));
+    for (at, value) in [(4, 124), (12, 4), (16, 4), (28, 1), (76, 32), (88, bits)] {
+        word(at, value);
+    }
+    for (index, mask) in masks.into_iter().enumerate() {
+        word(92 + index * 4, mask);
+    }
+    if let Some(format) = dxgi {
+        word(84, u32::from_le_bytes(*b"DX10"));
+        word(128, format);
+    }
+    DdsInfo::of(&starbreaker_dds::DdsFile::headers_only(&bytes).unwrap())
+}
+
+/// The masks of the stencil colours 2 and 3 are the green and blue of
+/// `StencilMap`: 0 in the game for an R8 file (WOR-4852).
+#[test]
+fn an_uncompressed_file_has_the_channels_of_its_format() {
+    for (what, dxgi, bits, masks, channels) in [
+        ("R8", Some(61), 0, [0; 4], 1),
+        ("R8G8", Some(49), 0, [0; 4], 2),
+        ("BC4", Some(80), 0, [0; 4], 1),
+        ("BC5 signed", Some(84), 0, [0; 4], 2),
+        ("R8G8B8A8", Some(28), 0, [0; 4], 4),
+        ("R16 by masks", None, 16, [0xFFFF, 0, 0, 0], 1),
+        ("R16G16 by masks", None, 32, [0xFFFF, 0xFFFF_0000, 0, 0], 2),
+        ("RGB by masks", None, 24, [0xFF_0000, 0xFF00, 0xFF, 0], 4),
+        // Only alpha: not a file of one colour channel.
+        ("A8 by masks", None, 8, [0, 0, 0, 0xFF], 4),
+    ] {
+        assert_eq!(header(dxgi, bits, masks).channels, channels, "{what}");
+    }
+}
+
+/// The exported image stores `(v + 1) / 2`. A detail map with signed values is
+/// in a slot that is no normal slot, and the shader reads `v` (WOR-4852).
+#[test]
+fn a_signed_file_is_read_as_signed_in_each_slot() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    for (role, channels) in [
+        ("height", [Channel::Color(0), Channel::Color(1), Channel::Constant(0.0), Channel::Constant(1.0)]),
+        ("normal_gloss", [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]),
+    ] {
+        let mut record = record();
+        record["layer_manifest"][0]["texture_slots"][2] = slot("TexSlot3", role, "tex/gravel_ddn.tif", Some("Data/tex/gravel_ddn_TEX0.png"));
+        let mut info = |path: &str| if path.contains("gravel") { Ok(header(Some(84), 0, [0; 4])) } else { info(path) };
+        let t = textures_no_slot(&table, &record, &mut info);
+        let detail = &t.inputs["Base_Height"];
+        assert_eq!((detail.encoding, &detail.channels), (Encoding::Signed, &channels), "{role}");
+    }
 }
 
 /// The encoding is that of the file, not of the slot: the sampler gives the
@@ -943,7 +1018,7 @@ fn the_binding_table_of_a_family_is_found_without_case() {
     // material file names `HologramCIG` as `Hologramcig` (WOR-1124).
     let (p4k, dir) = game_and_root("table-case", b"not a shader cache");
     let graphs = super::ShaderGraphs::for_export(&p4k, None, 0).unwrap();
-    let table = graphs.shared.table("Hologramcig").unwrap();
+    let table = graphs.shared.table(&crate::mtl::SubMaterial { shader: "Hologramcig".into(), ..hull() }).unwrap();
     assert_eq!(graphs.shared.tables[table].family, "HologramCIG");
     std::fs::remove_dir_all(dir).ok();
 }
@@ -958,7 +1033,7 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     unknown.public_params[0].value = "0.5".into();
     let record = serde_json::json!({"submaterial_name": "hull"});
     // An earlier export to the same root made the graph of `known`.
-    let table = graphs.shared.table(&known.shader).unwrap();
+    let table = graphs.shared.table(&known).unwrap();
     let request = request_hash(&record, &format!("{known:?}"), &graphs.contexts[table]);
     let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
     let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![], reduced_generation_key: None };
@@ -1015,7 +1090,7 @@ fn staged_packages_share_the_live_shader_graph_index() {
     let index_relative = format!("{}/{}", super::GRAPH_DIR, super::INDEX_FILE);
     let export_package = |package: &str, sub: &crate::mtl::SubMaterial| {
         let mut graphs = super::ShaderGraphs::for_decomposed_export(&p4k, &opts).unwrap();
-        let table = graphs.shared.table(&sub.shader).unwrap();
+        let table = graphs.shared.table(sub).unwrap();
         let record = serde_json::json!({"submaterial_name": "hull"});
         let request = request_hash(&record, &format!("{sub:?}"), &graphs.contexts[table]);
         let graph = serde_json::json!({"variant_key": package, "values": {}, "textures": {}});
@@ -1337,7 +1412,7 @@ fn a_lit_material_without_a_forward_blend_is_refused() {
     let tables = starbreaker_shadergraph::binding::tables().unwrap();
     let ui = tables.iter().find(|t| t.family == "UIMesh").unwrap();
     let rule = ui.lit.as_ref().expect("UIMesh has a lit rule");
-    let refused = super::translate_spirv(&[], None, Some((rule, &super::MeshBinding::new()))).err().unwrap();
+    let refused = super::translate_spirv(&[], None, Some((rule, &super::MeshBinding::new())), &Default::default()).err().unwrap();
     assert!(refused.contains("without a forward blend"), "{refused}");
 }
 
@@ -1665,7 +1740,7 @@ fn an_always_discarding_forward_shader_needs_no_colour_target() {
     ];
     let spirv: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
     for blend in [Blend::Alpha, Blend::DualSource] {
-        let translated = super::translate_spirv(&spirv, Some(blend), None).unwrap();
+        let translated = super::translate_spirv(&spirv, Some(blend), None, &Default::default()).unwrap();
         let (discard, colour) = translated.roots.split_last().unwrap();
         assert_eq!(translated.graph.const_bits(*discard), Some(1));
         assert_eq!(colour.len(), if blend == Blend::DualSource { 8 } else { 4 });
@@ -1717,7 +1792,7 @@ fn display_screen_live_blank_controls_keep_the_translated_surface() {
     assert_eq!(sub.name, "screen_blank");
     assert_eq!(sub.glow, 0.07);
     let mut graphs = super::ShaderGraphs::open(&p4k, None).unwrap();
-    let table = graphs.shared.table(&sub.shader).unwrap();
+    let table = graphs.shared.table(sub).unwrap();
     let prepared = graphs.prepare(table, sub).unwrap();
     assert_eq!(prepared.selected.colour.entry, "DisplayScreenZPassPS");
     let graph = graphs.material_graph(&p4k, sub).unwrap();

@@ -282,6 +282,8 @@ pub fn write(t: &Tidy, roots: &Roots, parts: &Parts, b: &Bindings, meta: &Meta) 
             transmission: surface.remove("transmission"),
             refraction: surface.remove("refraction"),
             transmittance: surface.remove("transmittance"),
+            translucency: surface.remove("translucency"),
+            grass: surface.remove("grass"),
             coat: surface.remove("coat"),
             hair_tangent: surface.remove("hair_tangent"),
             hair_exponent: surface.remove("hair_exponent"),

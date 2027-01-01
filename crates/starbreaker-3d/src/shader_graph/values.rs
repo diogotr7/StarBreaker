@@ -19,9 +19,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, Table};
+use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, MissingLayerFile, Table};
 
-use crate::mtl::{AuthoredAttribute, AuthoredTexture, PublicParam, SubMaterial};
+use crate::mtl::{AuthoredAttribute, AuthoredTexture, MatLayer, PublicParam, SubMaterial};
 
 /// The defaults of the public parameters of a shader family, for a material
 /// with these generation flags. They come from the shader source in the
@@ -84,10 +84,9 @@ fn tiling(texture: &AuthoredTexture) -> Option<[f32; 2]> {
 /// `GetPerInstanceGlowFactor`). The game sets it on the CPU (LIVE
 /// `StarCitizen.exe`, `SRenderShaderResources::MT_UpdateConstants`, WOR-1466):
 /// 0 without the linked-glow flag `MtlFlags` 0x8000, else 1, or 2 when
-/// `TexSlot1` names a texture. Confidence: medium on the `TexSlot1` part —
-/// WOR-1466 did not confirm that the engine's slot 0 is `TexSlot1`, nor that it
-/// leaves an empty slot empty (a default texture there would make it always 2).
-fn glow_factor(sub: &SubMaterial) -> f32 {
+/// `TexSlot1` names a texture. GPU frames of two stars agree (WOR-4670): the
+/// one with no texture has 1, the one with a `TexSlot1` image has 2.
+pub(crate) fn glow_factor(sub: &SubMaterial) -> f32 {
     if sub.material_flags() & 0x8000 == 0 {
         0.0
     } else if sub.texture_slots.iter().any(|t| t.slot == "TexSlot1" && !t.path.is_empty()) {
@@ -182,14 +181,26 @@ pub(crate) fn material_values_with_flags(
     }
 }
 
-/// Give each layer of `sub` whose file is not in the archive the engine's
-/// default block ([`Table::missing_layer_file`]), under its own attributes.
+/// The layers of `sub` that the engine draws with its default block: those
+/// whose file is not in the archive, and with [`MissingLayerFile::no_path`]
+/// the entries that name no file.
+pub(crate) fn default_block_layers<'a>(sub: &'a SubMaterial, rule: &MissingLayerFile) -> impl Iterator<Item = &'a MatLayer> {
+    let no_path = if rule.no_path { &sub.layers_without_file[..] } else { &[] };
+    sub.layers.iter().filter(|l| l.file_missing).chain(no_path)
+}
+
+/// Give each of the [`default_block_layers`] of `sub` the engine's default
+/// block ([`Table::missing_layer_file`]), under its own attributes.
 pub(crate) fn fill_missing_layer_files(values: &mut MaterialValues, sub: &SubMaterial, table: &Table) {
     let Some(rule) = &table.missing_layer_file else { return };
-    for layer in sub.layers.iter().filter(|l| l.file_missing) {
-        if let Some(own) = values.layers.get_mut(&layer.name) {
-            own.sources.extend(rule.sources.clone());
+    for layer in default_block_layers(sub, rule) {
+        // Another entry of the same name can have a file.
+        if values.layers.get(&layer.name).is_some_and(|known| known.has_material) {
+            continue;
         }
+        let mut sources = rule.sources.clone();
+        attributes("layer", &layer.authored_attributes, &mut sources);
+        values.layers.insert(layer.name.clone(), LayerValues { sources, has_material: false });
     }
 }
 

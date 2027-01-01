@@ -414,7 +414,7 @@ fn inspect(search: String, p4k_path: Option<PathBuf>, bone_weights: bool) -> Res
     );
     for (index, submesh) in skin.submeshes.iter().enumerate() {
         println!(
-            "  submesh[{index}] node_parent={} first_index={} num_indices={} first_vertex={} num_vertices={} center={:?} radius={} unknown0=0x{:08X} unknown1=0x{:08X}",
+            "  submesh[{index}] node_parent={} first_index={} num_indices={} first_vertex={} num_vertices={} center={:?} radius={} uv_density={} surface_area={}",
             submesh.node_parent_index,
             submesh.first_index,
             submesh.num_indices,
@@ -422,8 +422,8 @@ fn inspect(search: String, p4k_path: Option<PathBuf>, bone_weights: bool) -> Res
             submesh.num_vertices,
             submesh.center,
             submesh.radius,
-            submesh.unknown0,
-            submesh.unknown1,
+            submesh.uv_density,
+            submesh.surface_area,
         );
     }
 

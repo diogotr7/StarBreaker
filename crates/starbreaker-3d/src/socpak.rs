@@ -33,8 +33,10 @@ mod light_field_tests;
 #[cfg(test)]
 mod child_manifest_tests;
 mod child_manifest;
-pub(crate) use child_manifest::read_child_socpak_refs;
-use child_manifest::{ChildSocpakRef, merge_child_refs};
+pub(crate) use child_manifest::{ChildSocpakRef, read_child_socpak_refs};
+#[cfg(test)]
+pub(crate) use child_manifest::parse_child_socpak_refs_from_text_xml;
+use child_manifest::merge_child_refs;
 
 pub(crate) mod light_component;
 mod light_clip_box;

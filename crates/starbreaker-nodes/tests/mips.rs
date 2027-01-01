@@ -4,11 +4,12 @@
 //! with the recorded ones, and `mip_chain.rs` the bytes of the files.
 
 use std::io::Cursor;
+use std::mem::discriminant;
 
 use image::{DynamicImage, ImageFormat};
 use rustc_hash::FxHashMap;
 use serde_json::{json, Map, Value};
-use starbreaker_blend::node_tree::SocketValue;
+use starbreaker_blend::node_tree::{NodeTree, SocketValue};
 use starbreaker_blend::PtrAlloc;
 use starbreaker_nodes::{card_refusal, refusal, Library, MaterialInputs};
 use starbreaker_shadergraph::{parse_graph_value, ShaderGraph};
@@ -29,6 +30,14 @@ fn png(image: DynamicImage) -> Vec<u8> {
     file.into_inner()
 }
 
+/// The tree of a material with `graph`. The library then lists the mip groups, as it lists only what a material uses.
+fn material_tree(library: &mut Library, ptrs: &mut PtrAlloc, graph: &ShaderGraph, textures: &FxHashMap<&str, Option<String>>) -> NodeTree {
+    let Value::Object(values) = json!({"Bias": 1.0}) else { unreachable!() };
+    library.material_tree(ptrs, graph, MaterialInputs {
+        values: &values, textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
+    })
+}
+
 #[test]
 fn a_read_at_a_level_uses_the_mip_group_of_its_image() {
     let (graph, mut library, mut ptrs) = (graph(), Library::default(), PtrAlloc::new(0x1000));
@@ -40,10 +49,7 @@ fn a_read_at_a_level_uses_the_mip_group_of_its_image() {
         library.add_mips(&mut ptrs, &graph, &textures, |_| Some(png(DynamicImage::new_rgb8(8, 4)))).unwrap();
     }
 
-    let Value::Object(values) = json!({"Bias": 1.0}) else { unreachable!() };
-    let tree = library.material_tree(&mut ptrs, &graph, MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
-    });
+    let tree = material_tree(&mut library, &mut ptrs, &graph, &textures);
     let mip_groups = library.groups().filter(|group| group.name().starts_with("SB Mip ")).count();
     assert_eq!((mip_groups, library.images().count()), (4, 4 * 4), "four textures, each with its file and three levels");
     let names: Vec<_> = library.images().take(4).map(|image| (&*image.name, &*image.path)).collect();
@@ -62,6 +68,41 @@ fn a_read_at_a_level_uses_the_mip_group_of_its_image() {
     library.write(&mut out).unwrap();
     let files = out.windows(8).filter(|bytes| *bytes == b"\x89PNG\r\n\x1a\n").count();
     assert_eq!(files, 4 * 3, "the mip levels are in the file");
+}
+
+/// The most results of nodes that wait for their last reader at one time, when the nodes run in their order.
+fn most_waiting(tree: &NodeTree) -> usize {
+    let mut last_reader = FxHashMap::default();
+    for (from, (reader, _)) in tree.links() {
+        let last = last_reader.entry(from).or_insert(reader);
+        *last = reader.max(*last);
+    }
+    (0..tree.nodes().len()).map(|now| last_reader.iter().filter(|((node, _), last)| *node <= now && now < **last).count()).max().unwrap()
+}
+
+/// Cycles has 255 places for the results that wait, and a shader that needs more is black. It runs the nodes in their order, and a
+/// link between two types is a node of its own that runs after all others (WOR-5028: the rocks of Nyx I).
+#[test]
+fn a_larger_image_keeps_no_more_results_waiting() {
+    let graph = graph();
+    let textures = textures(&graph);
+    let most = [8, 256].map(|width| {
+        let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));
+        library.add_mips(&mut ptrs, &graph, &textures, |_| Some(png(DynamicImage::new_rgb8(width, width)))).unwrap();
+        material_tree(&mut library, &mut ptrs, &graph, &textures);
+        let tree = &library.groups().find(|group| group.name() == "SB Mip Map.png (stored)").unwrap().tree;
+        for ((from, output), (to, input)) in tree.links() {
+            let (source, reader) = (tree.node_ref(from), tree.node_ref(to));
+            if [source, reader].iter().any(|node| node.idname().starts_with("NodeGroup")) {
+                continue;
+            }
+            assert!(from < to, "node {to} reads the later node {from}");
+            let (made, read) = (source.outputs().nth(output).unwrap().value, reader.inputs().nth(input).unwrap().value);
+            assert_eq!(discriminant(&made), discriminant(&read), "node {to} reads another type from node {from}");
+        }
+        most_waiting(tree)
+    });
+    assert_eq!(most[0], most[1]);
 }
 
 #[test]

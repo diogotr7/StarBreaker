@@ -95,6 +95,307 @@
    ],
    "outputs": [{"identifier": "Result", "name": "Result", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
   },
+  "FunctionNodeRotateVector": {
+   "name": "Rotate Vector",
+   "width": 140.0,
+   "type": 1229,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {
+     "identifier": "Vector",
+     "name": "Vector",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 1,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {"identifier": "Rotation", "name": "Rotation", "idname": "NodeSocketRotation", "type": 14, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRotation", "value_euler": [0.0, 0.0, 0.0]}}
+   ],
+   "outputs": [
+    {
+     "identifier": "Vector",
+     "name": "Vector",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ]
+  },
+  "FunctionNodeSeparateMatrix": {
+   "name": "Separate Matrix",
+   "width": 140.0,
+   "type": 1242,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [{"identifier": "Matrix", "name": "Matrix", "idname": "NodeSocketMatrix", "type": 16, "flag": 64, "limit": 1, "default": null}],
+   "outputs": [
+    {
+     "identifier": "Column 1 Row 1",
+     "name": "Column 1 Row 1",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 1 Row 2",
+     "name": "Column 1 Row 2",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 1 Row 3",
+     "name": "Column 1 Row 3",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 1 Row 4",
+     "name": "Column 1 Row 4",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 2 Row 1",
+     "name": "Column 2 Row 1",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 2 Row 2",
+     "name": "Column 2 Row 2",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 2 Row 3",
+     "name": "Column 2 Row 3",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 2 Row 4",
+     "name": "Column 2 Row 4",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 3 Row 1",
+     "name": "Column 3 Row 1",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 3 Row 2",
+     "name": "Column 3 Row 2",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 3 Row 3",
+     "name": "Column 3 Row 3",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 3 Row 4",
+     "name": "Column 3 Row 4",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 4 Row 1",
+     "name": "Column 4 Row 1",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 4 Row 2",
+     "name": "Column 4 Row 2",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 4 Row 3",
+     "name": "Column 4 Row 3",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Column 4 Row 4",
+     "name": "Column 4 Row 4",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    }
+   ]
+  },
+  "GeometryNodeBoundBox": {
+   "name": "Bounding Box",
+   "width": 140.0,
+   "type": 1042,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Use Radius", "name": "Use Radius", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 1}}
+   ],
+   "outputs": [
+    {"identifier": "Bounding Box", "name": "Bounding Box", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null},
+    {
+     "identifier": "Min",
+     "name": "Min",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {
+     "identifier": "Max",
+     "name": "Max",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ]
+  },
+  "GeometryNodeCameraInfo": {
+   "name": "Camera Info",
+   "width": 140.0,
+   "type": 5073,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [{"identifier": "Camera", "name": "Camera", "idname": "NodeSocketObject", "type": 8, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueObject", "value": null}}],
+   "outputs": [
+    {"identifier": "Projection Matrix", "name": "Projection Matrix", "idname": "NodeSocketMatrix", "type": 16, "flag": 64, "limit": 4095, "default": null},
+    {
+     "identifier": "Focal Length",
+     "name": "Focal Length",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Sensor",
+     "name": "Sensor",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {
+     "identifier": "Shift",
+     "name": "Shift",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {
+     "identifier": "Clip Start",
+     "name": "Clip Start",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {"identifier": "Clip End", "name": "Clip End", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}},
+    {
+     "identifier": "Focus Distance",
+     "name": "Focus Distance",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {"identifier": "Is Orthographic", "name": "Is Orthographic", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}},
+    {
+     "identifier": "Orthographic Scale",
+     "name": "Orthographic Scale",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    }
+   ]
+  },
+  "GeometryNodeCollectionInfo": {
+   "name": "Collection Info",
+   "width": 140.0,
+   "type": 1023,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": {"struct": "NodeGeometryCollectionInfo", "transform_space": 0},
+   "settings": {"transform_space": {"type": "ENUM", "default": "ORIGINAL", "values": {"ORIGINAL": 0, "RELATIVE": 1}}},
+   "inputs": [
+    {"identifier": "Collection", "name": "Collection", "idname": "NodeSocketCollection", "type": 11, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueCollection", "value": null}},
+    {"identifier": "Separate Children", "name": "Separate Children", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}},
+    {"identifier": "Reset Children", "name": "Reset Children", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}
+   ],
+   "outputs": [{"identifier": "Instances", "name": "Instances", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
   "GeometryNodeDeleteGeometry": {
    "name": "Delete Geometry",
    "width": 140.0,
@@ -124,6 +425,26 @@
    },
    "inputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}],
    "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
+  },
+  "GeometryNodeGeometryToInstance": {
+   "name": "Geometry to Instance",
+   "width": 160.0,
+   "type": 1142,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 2112, "limit": 1, "default": null}],
+   "outputs": [{"identifier": "Instances", "name": "Instances", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
+  "GeometryNodeInputActiveCamera": {
+   "name": "Active Camera",
+   "width": 140.0,
+   "type": 2119,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [],
+   "outputs": [{"identifier": "Active Camera", "name": "Active Camera", "idname": "NodeSocketObject", "type": 8, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueObject", "value": null}}]
   },
   "GeometryNodeInputMaterialIndex": {
    "name": "Material Index",
@@ -183,6 +504,62 @@
     }
    ]
   },
+  "GeometryNodeInputPosition": {
+   "name": "Position",
+   "width": 140.0,
+   "type": 1076,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [],
+   "outputs": [
+    {
+     "identifier": "Position",
+     "name": "Position",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ]
+  },
+  "GeometryNodeInstanceOnPoints": {
+   "name": "Instance on Points",
+   "width": 140.0,
+   "type": 1092,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Points", "name": "Points", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Selection", "name": "Selection", "idname": "NodeSocketBool", "type": 4, "flag": 192, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 1}},
+    {"identifier": "Instance", "name": "Instance", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Pick Instance", "name": "Pick Instance", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}},
+    {"identifier": "Instance Index", "name": "Instance Index", "idname": "NodeSocketInt", "type": 6, "flag": 192, "limit": 1, "default": {"struct": "bNodeSocketValueInt", "subtype": 0, "value": 0, "min": -2147483648, "max": 2147483647}},
+    {"identifier": "Rotation", "name": "Rotation", "idname": "NodeSocketRotation", "type": 14, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRotation", "value_euler": [0.0, 0.0, 0.0]}},
+    {
+     "identifier": "Scale",
+     "name": "Scale",
+     "idname": "NodeSocketVectorXYZ",
+     "type": 1,
+     "flag": 64,
+     "limit": 1,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 29, "value": [1.0, 1.0, 1.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ],
+   "outputs": [{"identifier": "Instances", "name": "Instances", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
+  "GeometryNodeIsViewport": {
+   "name": "Is Viewport",
+   "width": 140.0,
+   "type": 1024,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [],
+   "outputs": [{"identifier": "Is Viewport", "name": "Is Viewport", "idname": "NodeSocketBool", "type": 4, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueBoolean", "value": 0}}]
+  },
   "GeometryNodeJoinGeometry": {
    "name": "Join Geometry",
    "width": 140.0,
@@ -192,6 +569,30 @@
    "settings": {},
    "inputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 2112, "limit": 1, "default": null}],
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
+  "GeometryNodeMeshIcoSphere": {
+   "name": "Ico Sphere",
+   "width": 140.0,
+   "type": 1036,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Radius", "name": "Radius", "idname": "NodeSocketFloatDistance", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 65554, "value": 1.0, "min": 0.0, "max": 3.4028235e+38}},
+    {"identifier": "Subdivisions", "name": "Subdivisions", "idname": "NodeSocketInt", "type": 6, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueInt", "subtype": 0, "value": 1, "min": 1, "max": 7}}
+   ],
+   "outputs": [
+    {"identifier": "Mesh", "name": "Mesh", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null},
+    {
+     "identifier": "UV Map",
+     "name": "UV Map",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    }
+   ]
   },
   "GeometryNodeObjectInfo": {
    "name": "Object Info",
@@ -241,6 +642,28 @@
     {"identifier": "Name", "name": "Name", "idname": "NodeSocketString", "type": 7, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueString", "subtype": 0, "value": ""}}
    ],
    "outputs": [{"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 4095, "default": null}]
+  },
+  "GeometryNodeSampleIndex": {
+   "name": "Sample Index",
+   "width": 140.0,
+   "type": 1174,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": {"struct": "NodeGeometrySampleIndex", "data_type": 10, "domain": 0, "clamp": 0},
+   "settings": {
+    "data_type": {
+     "type": "ENUM",
+     "default": "FLOAT",
+     "values": {"FLOAT": 10, "INT": 11, "BOOLEAN": 50, "FLOAT_VECTOR": 48, "FLOAT_COLOR": 47, "QUATERNION": 52, "FLOAT4X4": 20, "STRING": 12, "INT8": 45, "INT16_2D": 22, "INT32_2D": 46, "FLOAT2": 49, "BYTE_COLOR": 17}
+    },
+    "domain": {"type": "ENUM", "default": "POINT", "values": {"POINT": 0, "EDGE": 1, "FACE": 2, "CORNER": 3, "CURVE": 4, "INSTANCE": 5, "LAYER": 6}},
+    "clamp": {"type": "BOOLEAN", "default": false}
+   },
+   "inputs": [
+    {"identifier": "Geometry", "name": "Geometry", "idname": "NodeSocketGeometry", "type": 10, "flag": 64, "limit": 1, "default": null},
+    {"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 192, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}},
+    {"identifier": "Index", "name": "Index", "idname": "NodeSocketInt", "type": 6, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueInt", "subtype": 0, "value": 0, "min": -2147483648, "max": 2147483647}}
+   ],
+   "outputs": [{"identifier": "Value", "name": "Value", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}]
   },
   "GeometryNodeSetMaterial": {
    "name": "Set Material",
@@ -648,6 +1071,28 @@
     {"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRGBA", "value": [1.0, 1.0, 1.0, 1.0]}},
     {"identifier": "Roughness", "name": "Roughness", "idname": "NodeSocketFloatFactor", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 15, "value": 0.0, "min": 0.0, "max": 1.0}},
     {"identifier": "IOR", "name": "IOR", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 1.45, "min": 0.0, "max": 1000.0}},
+    {
+     "identifier": "Normal",
+     "name": "Normal",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 192,
+     "limit": 1,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {"identifier": "Weight", "name": "Weight", "idname": "NodeSocketFloat", "type": 0, "flag": 72, "limit": 1, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
+   ],
+   "outputs": [{"identifier": "BSDF", "name": "BSDF", "idname": "NodeSocketShader", "type": 3, "flag": 64, "limit": 4095, "default": null}]
+  },
+  "ShaderNodeBsdfTranslucent": {
+   "name": "Translucent BSDF",
+   "width": 140.0,
+   "type": 137,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [
+    {"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 1, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.8, 0.8, 0.8, 1.0]}},
     {
      "identifier": "Normal",
      "name": "Normal",
@@ -1419,6 +1864,47 @@
      "limit": 4095,
      "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
     }
+   ]
+  },
+  "ShaderNodeObjectInfo": {
+   "name": "Object Info",
+   "width": 140.0,
+   "type": 167,
+   "custom": [0, 0, 0.0, 0.0],
+   "storage": null,
+   "settings": {},
+   "inputs": [],
+   "outputs": [
+    {
+     "identifier": "Location",
+     "name": "Location",
+     "idname": "NodeSocketVector",
+     "type": 1,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueVector", "subtype": 0, "value": [0.0, 0.0, 0.0, 0.0], "min": -3.4028235e+38, "max": 3.4028235e+38, "dimensions": 3}
+    },
+    {"identifier": "Color", "name": "Color", "idname": "NodeSocketColor", "type": 2, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueRGBA", "value": [0.8, 0.8, 0.8, 1.0]}},
+    {"identifier": "Alpha", "name": "Alpha", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}},
+    {
+     "identifier": "Object Index",
+     "name": "Object Index",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {
+     "identifier": "Material Index",
+     "name": "Material Index",
+     "idname": "NodeSocketFloat",
+     "type": 0,
+     "flag": 64,
+     "limit": 4095,
+     "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}
+    },
+    {"identifier": "Random", "name": "Random", "idname": "NodeSocketFloat", "type": 0, "flag": 64, "limit": 4095, "default": {"struct": "bNodeSocketValueFloat", "subtype": 0, "value": 0.0, "min": -3.4028235e+38, "max": 3.4028235e+38}}
    ]
   },
   "ShaderNodeOutputLight": {

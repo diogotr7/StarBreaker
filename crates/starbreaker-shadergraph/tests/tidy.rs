@@ -15,7 +15,7 @@ use starbreaker_shadergraph::{
 };
 
 fn input(name: &str, class: InputClass) -> GraphInput {
-    GraphInput { name: name.into(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None }
+    GraphInput { name: name.into(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None, default: None }
 }
 
 /// The inputs of every test graph, and the leaf names that read them.
@@ -467,6 +467,21 @@ fn two_leaves_of_one_input_have_one_value_in_the_check() {
     assert!(report.equal(), "{report:?}");
 }
 
+/// `colour` as the G-buffer stores it: the luma, with these weights, and two chroma values.
+fn stored_colour(g: &mut Graph, colour: [NodeId; 3], luma: [f32; 3]) -> [NodeId; 3] {
+    let root = colour.map(|x| g.op(S::Sqrt, &[x]));
+    let weights = luma.map(|k| g.float(k));
+    let y = dot(g, root, weights);
+    let zero = g.float(127.0 / 255.0);
+    let mut chroma = |channel: NodeId, range: f32| {
+        let (difference, range) = (g.op(S::Sub, &[channel, y]), g.float(range));
+        let value = g.op(S::Div, &[difference, range]);
+        let scaled = g.op(S::Mul, &[value, zero]);
+        g.op(S::Add, &[scaled, zero])
+    };
+    [y, chroma(root[2], 1.772), chroma(root[0], 1.402)]
+}
+
 /// The three render targets of a shader that packs `albedo`, `normal`,
 /// `smoothness` and `reflectance`. `luma` are the weights of its reflectance encode.
 fn encode(g: &mut Graph, albedo: [NodeId; 3], normal: [NodeId; 3], smoothness: NodeId, reflectance: [NodeId; 3], luma: [f32; 3]) -> Targets {
@@ -480,17 +495,7 @@ fn encode(g: &mut Graph, albedo: [NodeId; 3], normal: [NodeId; 3], smoothness: N
         let scaled = g.op(S::Mul, &[unit, half]);
         g.op(S::Add, &[scaled, half])
     });
-    let root = reflectance.map(|x| g.op(S::Sqrt, &[x]));
-    let weights = luma.map(|k| g.float(k));
-    let y = dot(g, root, weights);
-    let zero = g.float(127.0 / 255.0);
-    let mut chroma = |channel: NodeId, range: f32| {
-        let (difference, range) = (g.op(S::Sub, &[channel, y]), g.float(range));
-        let value = g.op(S::Div, &[difference, range]);
-        let scaled = g.op(S::Mul, &[value, zero]);
-        g.op(S::Add, &[scaled, zero])
-    };
-    let (cb, cr) = (chroma(root[2], 1.772), chroma(root[0], 1.402));
+    let [y, cb, cr] = stored_colour(g, reflectance, luma);
     let stored = albedo.map(|x| g.op(S::Sqrt, &[x]));
     // Lighting model 0 (dielectric): the reflectance is stored as a colour.
     let dielectric = g.float(0.0);
@@ -834,7 +839,7 @@ fn the_lighting_model_can_be_a_selection_between_constants() {
 /// hold the transmittance colour, which reads the SSS mask (`sssMap`); the
 /// reflectance of model 11 is grey and never reads them. The decode selects
 /// with the same condition, so the branch of model 11 in the chroma of the
-/// metal reflectance is dead: the surface must not read the mask.
+/// metal reflectance is dead: only the light through the sheet reads the mask.
 #[test]
 fn a_value_of_one_lighting_model_drops_what_only_another_model_reads() {
     let mut g = Graph::new();
@@ -853,8 +858,98 @@ fn a_value_of_one_lighting_model_drops_what_only_another_model_reads() {
     let (model_3, model_11) = (g.float(3.0 / 255.0), g.float(11.0 / 255.0));
     targets.normal[3] = g.select(metal, model_3, model_11);
     let (surface, _) = standard(&mut g, &targets).unwrap();
-    let reads_mask = g.live(&surface.roots()).into_iter().any(|n| matches!(&g.node(n).op, Op::Tex(t) if t.image == "sssMap"));
-    assert!(!reads_mask, "the surface reads the SSS mask");
+    let reads_mask = |surface: &Surface| g.live(&surface.roots()).into_iter().any(|n| matches!(&g.node(n).op, Op::Tex(t) if t.image == "sssMap"));
+    assert!(reads_mask(&surface), "the light through the sheet has its colour");
+    assert!(!reads_mask(&Surface { translucency: None, ..surface }), "another surface value reads the SSS mask");
+}
+
+/// The targets of a thin sheet (model 11) with this transmittance: `EncodeGBuffer` in `common`
+/// stores its luma in `bufferB.w` and its chroma where that of the reflectance is.
+fn sheet_targets(g: &mut Graph, transmittance: [NodeId; 3]) -> Targets {
+    let (albedo, normal, smoothness, reflectance) = plain_surface(g);
+    let mut targets = encode(g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [y, cb, cr] = stored_colour(g, transmittance, [0.299, 0.587, 0.114]);
+    (targets.albedo[3], targets.specular[2], targets.specular[3]) = (y, cb, cr);
+    targets.normal[3] = g.float(11.0 / 255.0);
+    targets
+}
+
+#[test]
+fn a_thin_sheet_gives_the_colour_of_the_light_through_it() {
+    let mut g = Graph::new();
+    let [u, v] = floats(&mut g, ["uv.x", "uv.y"]);
+    let transmittance = rgb(read(&mut g, "detail_map", u, v));
+    let mut targets = sheet_targets(&mut g, transmittance);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    // The value before the encode, not the decode.
+    assert_eq!(surface.translucency, Some(transmittance));
+    assert_eq!((surface.transmittance, surface.coat, surface.cloth), (None, None, None));
+    let (out, report) = run(&g, &surface);
+    assert!(out.outputs.translucency.is_some());
+    assert!(report.equal(), "{report:?}");
+
+    // `TransmittanceColor` 0: no light goes through.
+    let encoded = targets.albedo[3];
+    targets.albedo[3] = g.float(0.0);
+    assert_eq!(standard(&mut g, &targets).unwrap().0.translucency, None);
+    // The game lights no other model from behind.
+    targets.albedo[3] = encoded;
+    for model in [0.0, 3.0, 5.0, 6.0, 9.0] {
+        targets.normal[3] = g.float(model / 255.0);
+        assert_eq!(standard(&mut g, &targets).unwrap().0.translucency, None, "model {model}");
+    }
+}
+
+/// `Illum` with `%TRANSMITTANCE_LIGHTING` writes metal where the reflectance is high.
+#[test]
+fn no_light_goes_through_the_metal_pixels_of_a_sheet() {
+    let mut g = Graph::new();
+    let [u, v, x] = floats(&mut g, ["uv.x", "uv.y", "wear"]);
+    let transmittance = rgb(read(&mut g, "detail_map", u, v));
+    let mut targets = sheet_targets(&mut g, transmittance);
+    let half = g.float(0.5);
+    let is_metal = g.op(S::FGt, &[x, half]);
+    let metal = g.float(3.0 / 255.0);
+    targets.normal[3] = g.select(is_metal, metal, targets.normal[3]);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    let roots = surface.translucency.expect("the light through the sheet");
+    struct At(f32);
+    impl starbreaker_shadergraph::graph::Inputs for At {
+        fn leaf(&mut self, _: Kind, _: &str) -> u32 {
+            self.0.to_bits()
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            [0.25, 0.5, 0.125, 1.0]
+        }
+    }
+    for (wear, want) in [(0.25f32, [0.25f32, 0.5, 0.125]), (0.75, [0.0; 3])] {
+        for (got, want) in g.evaluate(&roots, &mut At(wear)).into_iter().map(f32::from_bits).zip(want) {
+            assert!((got - want).abs() < 2e-3, "wear {wear}: {got} {want}");
+        }
+    }
+}
+
+/// Lighting model 6 (grass): the deferred pass makes the reflectance from the albedo
+/// (`GetApproxVegSpec` in `common`), by the share of the grass lighting in `bufferB.w`.
+/// `Vegetation` writes the share 1.
+#[test]
+fn grass_shines_in_a_paler_tone_of_its_own_colour() {
+    let mut g = Graph::new();
+    let mut targets = skin_targets(&mut g, [0.04; 3], 0.5);
+    targets.normal[3] = g.float(6.0 / 255.0);
+    targets.albedo = [0.4f32, 0.5, 0.1, 1.0].map(|x| g.float(x));
+    // The albedo is 0.16, 0.25, 0.01: a fifth of the way to 0.25.
+    let blade = [0.178f32, 0.25, 0.058];
+    for share in [1.0f32, 0.5, 0.0] {
+        targets.albedo[3] = g.float(share);
+        let (surface, _) = standard(&mut g, &targets).unwrap();
+        assert_eq!(surface.translucency, None);
+        assert_eq!(surface.grass.map(|x| f32::from_bits(g.const_bits(x).unwrap())), (share > 0.0).then_some(share));
+        for (got, blade) in g.evaluate(&surface.reflectance.unwrap(), &mut Named(HashMap::new())).into_iter().map(f32::from_bits).zip(blade) {
+            let want = 0.04 + (blade - 0.04) * share;
+            assert!((got - want).abs() < 1e-4, "share {share}: {got} {want}");
+        }
+    }
 }
 
 #[test]
@@ -1080,7 +1175,7 @@ fn a_clear_coat_surface_gives_its_coat_amount_and_a_colour_reflectance() {
     assert_eq!((forms.reflectance, surface.reflectance), (Form::BeforeEncode, Some(reflectance)));
     let (out, _) = run(&g, &surface);
     assert!(out.outputs.coat.is_some());
-    // Model 6 is above clear coat: a grey reflectance, and no coat.
+    // Model 6 is above clear coat: the stored colour is not its reflectance, and no coat.
     targets.normal[3] = g.float(6.0 / 255.0);
     let (surface, _) = standard(&mut g, &targets).unwrap();
     assert_eq!(surface.coat, None);

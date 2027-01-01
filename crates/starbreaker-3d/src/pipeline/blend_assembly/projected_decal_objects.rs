@@ -242,10 +242,13 @@ impl Maker<'_> {
             location: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0; 3],
+            turns_with: 0,
             // The object under it casts the same shadow.
             hidden_from: HIDE_SHADOW | hidden,
+            index: 0,
             wire: false,
             properties,
+            followers: Vec::new(),
         };
         let ptr = object.write(self.ptrs, &mut self.made.blocks);
         self.made.objects.push((ptr, instance.is_interior));
@@ -367,9 +370,12 @@ fn write_empty(paints: &[FoundDecals], index: usize, ptrs: &mut PtrAlloc, out: &
         location: frame.location,
         rotation: frame.rotation,
         scale: frame.scale,
+        turns_with: 0,
         hidden_from: 0,
+        index: 0,
         wire: false,
         properties,
+        followers: Vec::new(),
     };
     empty.write(ptrs, out)
 }

@@ -224,8 +224,8 @@ impl Record {
         self.put(path, &[element.layout.name], &element.data)
     }
 
-    /// The bytes, for a block of more than one struct.
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
+    /// The bytes, for a caller that writes the block itself.
+    pub fn into_bytes(self) -> Vec<u8> {
         self.data
     }
 

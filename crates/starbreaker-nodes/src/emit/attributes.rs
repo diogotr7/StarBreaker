@@ -6,11 +6,20 @@
 use starbreaker_blend::node_tree::{SocketRef, SocketValue};
 use starbreaker_shadergraph::MeshAttribute;
 
-use super::{number, uv_layer, Body, Setting, CAMERA, GEOMETRY, V_FLIP};
+use super::{number, uv_layer, Body, Setting, View, GEOMETRY, V_FLIP};
 use crate::builder::Constant;
 
 /// The exporter writes the mesh colour with this name.
 pub const COLOR_ATTRIBUTE: &str = "Color";
+/// The exporter writes the unpacked vertex colour of a plant with these names (`mesh_steps.rs`).
+pub const UNPACKED_COLOR_ATTRIBUTE: &str = "starbreaker_unpacked_color";
+pub const UNPACKED_COLOR_ALPHA_ATTRIBUTE: &str = "starbreaker_unpacked_color_alpha";
+/// The exporter writes these into the box of a model that is a grid of pictures (`picture_box.rs`): the point from the centre of
+/// the box and the size of the box, both in the axes of the game's model, and those axes in the axes of the Blender object: the
+/// exporter turns a mesh when it places it.
+pub const BOX_POINT_ATTRIBUTE: &str = "starbreaker_box_point";
+pub const BOX_SIZE_ATTRIBUTE: &str = "starbreaker_box_size";
+pub const BOX_AXIS_ATTRIBUTES: [&str; 3] = ["starbreaker_box_x", "starbreaker_box_y", "starbreaker_box_z"];
 pub const VERTEX_COLOR: &str = "ShaderNodeVertexColor";
 
 impl Body<'_, '_> {
@@ -38,6 +47,22 @@ impl Body<'_, '_> {
             }
             MeshAttribute::UvPixelX => self.uv_pixel(0),
             MeshAttribute::UvPixelY => self.uv_pixel(1),
+            MeshAttribute::UnpackedColor => {
+                let node = self.attribute_node("Unpacked Colour", "GEOMETRY", UNPACKED_COLOR_ATTRIBUTE);
+                self.builder.output(node, "Vector")
+            }
+            MeshAttribute::UnpackedColorAlpha => {
+                let node = self.attribute_node("Unpacked Colour Alpha", "GEOMETRY", UNPACKED_COLOR_ALPHA_ATTRIBUTE);
+                self.builder.output(node, "Fac")
+            }
+            MeshAttribute::BoxPoint => {
+                let node = self.attribute_node("Point In The Box", "GEOMETRY", BOX_POINT_ATTRIBUTE);
+                self.builder.output(node, "Vector")
+            }
+            MeshAttribute::BoxSize => {
+                let node = self.attribute_node("Size Of The Box", "GEOMETRY", BOX_SIZE_ATTRIBUTE);
+                self.builder.output(node, "Vector")
+            }
             step => self.step(step),
         };
         self.attributes.push((attribute, socket));
@@ -84,10 +109,10 @@ impl Body<'_, '_> {
         (node, 0)
     }
 
-    /// The position from the camera, in world axes.
+    /// The position from the camera, in world axes and in metres.
     fn position(&mut self) -> SocketRef {
         let incoming = self.shared_output(GEOMETRY, "Incoming");
-        let distance = self.shared_output(CAMERA, "View Distance");
+        let distance = self.view(View::Distance);
         let node = self.vector_node("SCALE", 2, "Position From Camera");
         self.builder.link(incoming, (node, 0));
         let factor = self.math("MULTIPLY", &[distance.into(), number(-1.0)], "");

@@ -1,16 +1,21 @@
 //! `.blend` → [`Summary`], read with `starbreaker_blend::reader` at the
 //! offsets the writers use: mesh objects (local meshes, or linked mesh stubs
-//! followed into their library files through `resolve`), their attributes,
+//! followed into their library files through `resolve`), their attributes
+//! (positions with the decal offset modifier of the object applied),
 //! vertex groups + `MDeformVert` weights, shape keys; armature bones (the
 //! ones some mesh is weighted to); and actions from every file read (clip
 //! name = action name without `_shapes`; key frames → seconds at the
 //! scene's frame rate).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use starbreaker_blend::MODIFIER_TYPE_DISPLACE;
+use starbreaker_blend::mesh_file::StoredMesh;
+use starbreaker_blend::projected_decals::{Displace, Modifiers};
 use starbreaker_blend::reader::{BlendFile, Block, cstr, f32_at, i16_at, i32_at, ptr_at};
 
-use super::{Channel, MeshSummary, Summary, insert_unique, normalize_name, position_hash};
+use super::{Channel, MeshSummary, Summary, insert_unique, normalize_name};
 
 const ATTR_TYPE_FLOAT2: i16 = 6;
 const ATTR_TYPE_BYTE_COLOR: i16 = 9;
@@ -36,25 +41,38 @@ fn string_at(file: &BlendFile, ptr: u64) -> String {
     file.block(ptr).map(|b| cstr(b.data, 0, b.data.len()).to_string()).unwrap_or_default()
 }
 
-fn mesh_summary(file: &BlendFile, me: Block<'_>) -> MeshSummary {
+/// The decal offset modifier of an object, if the render uses it: its strength and the name of its vertex group.
+fn decal_offset(file: &BlendFile, object: &[u8]) -> Option<(f32, String)> {
+    const RENDER: i32 = 2;
+    let modifiers = file.list(object, 656);
+    let displace = modifiers.iter().find(|m| i32_at(m.data, 16) == MODIFIER_TYPE_DISPLACE && i32_at(m.data, 20) & RENDER != 0)?;
+    Some((f32_at(displace.data, 280), cstr(displace.data, 288, 64).to_string()))
+}
+
+/// The vertices of a mesh as the render shows them: a `.glb` has no modifier, so it holds the lifted ones (WOR-4819).
+fn shown_positions(file: &BlendFile, me: Block<'_>, offset: &Option<(f32, String)>) -> Result<Vec<[f32; 3]>, String> {
+    let StoredMesh { mesh, group_names, .. } = StoredMesh::read_at(file, me.old_ptr)?;
+    let displace = offset.as_ref().map(|(strength, name)| Displace {
+        strength: *strength,
+        group: group_names.iter().position(|group| group == name).map(|group| group as u32),
+    });
+    Ok(Modifiers { displace, ..Default::default() }.shape(Arc::new(mesh))?.1)
+}
+
+fn mesh_summary(file: &BlendFile, me: Block<'_>, offset: &Option<(f32, String)>) -> Result<MeshSummary, String> {
     let d = me.data;
     let mut m = MeshSummary {
         vertices: i32_at(d, 432).max(0) as usize,
         triangles: i32_at(d, 440).max(0) as usize,
         material_slots: i16_at(d, 1618).max(0) as usize,
+        positions: shown_positions(file, me, offset)?,
         ..Default::default()
     };
     if let Some(attrs) = file.block(ptr_at(d, 456)) {
         for a in attrs.data.chunks_exact(24).take(i32_at(d, 464).max(0) as usize) {
             let name = string_at(file, ptr_at(a, 0));
             let (kind, domain) = (i16_at(a, 8), a[10]);
-            let raw = file.block(ptr_at(a, 16)).and_then(|arr| file.block(ptr_at(arr.data, 0)));
             match name.as_str() {
-                "position" => {
-                    if let Some(raw) = raw {
-                        m.positions = position_hash(raw.data.chunks_exact(12).map(|c| [f32_at(c, 0), f32_at(c, 4), f32_at(c, 8)]));
-                    }
-                }
                 "custom_normal" => m.normals = true,
                 _ if kind == ATTR_TYPE_FLOAT2 && domain == ATTR_DOMAIN_CORNER => m.uv_sets += 1,
                 _ if kind == ATTR_TYPE_BYTE_COLOR => m.colors = true,
@@ -81,7 +99,7 @@ fn mesh_summary(file: &BlendFile, me: Block<'_>) -> MeshSummary {
         morphs.sort();
         m.morphs = morphs;
     }
-    m
+    Ok(m)
 }
 
 fn bones(file: &BlendFile, list_owner: &[u8], off: usize, out: &mut HashMap<String, [f32; 3]>) {
@@ -145,19 +163,21 @@ pub fn from_blend(bytes: &[u8], path: &str, resolve: &dyn Fn(&str) -> Option<Vec
         match i16_at(object.data, 416) {
             1 => {
                 let Some(data) = file.block(data_ptr) else { continue };
+                let offset = decal_offset(&file, object.data);
                 let mesh = if &data.code == b"ME\0\0" {
-                    Some(mesh_summary(&file, data))
+                    Some(mesh_summary(&file, data, &offset)?)
                 } else {
                     // A linked mesh stub: find the mesh in its library.
                     let lib_path = file.block(ptr_at(data.data, 24)).map(|li| join(base_dir, cstr(li.data, 408, 1024)));
-                    lib_path.and_then(|lib_path| {
+                    let summary = lib_path.and_then(|lib_path| {
                         if !libraries.contains_key(&lib_path) {
                             let lib = BlendFile::parse(&resolve(&lib_path)?).ok()?;
                             libraries.insert(lib_path.clone(), lib);
                         }
                         let lib = &libraries[&lib_path];
-                        lib.ids(b"ME").find(|me| me.id_name() == data.id_name()).map(|me| mesh_summary(lib, me))
-                    })
+                        lib.ids(b"ME").find(|me| me.id_name() == data.id_name()).map(|me| mesh_summary(lib, me, &offset))
+                    });
+                    summary.transpose()?
                 };
                 match mesh {
                     Some(mesh) => insert_unique(&mut summary.meshes, normalize_name(object.id_name()), mesh),

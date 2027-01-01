@@ -49,7 +49,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-32";
+pub const TRANSLATOR_VERSION: &str = "tidy-35";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +115,12 @@ pub struct Surface {
     /// The transmittance of skin and teeth (lighting model 9 and 10): the
     /// value that the G-buffer stores in `bufferC.z`.
     pub transmittance: Option<NodeId>,
+    /// The colour of the light that goes through a thin sheet (lighting model 11): the
+    /// transmittance that the G-buffer stores, without the albedo.
+    pub translucency: Option<[NodeId; 3]>,
+    /// The share of the grass lighting (lighting model 6): the value that the G-buffer
+    /// stores in `bufferB.w`.
+    pub grass: Option<NodeId>,
     /// The clear coat amount (lighting model 5): the value that the G-buffer
     /// stores in `bufferB.w`.
     pub coat: Option<NodeId>,
@@ -131,7 +137,7 @@ pub struct Surface {
 
 impl Surface {
     /// Each value with its name, in the order of the contract document.
-    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 19] {
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 21] {
         let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
         let s = |x: &Option<NodeId>| x.iter().copied().collect();
         [
@@ -147,6 +153,8 @@ impl Surface {
             ("transmission", v(&self.transmission)),
             ("refraction", v(&self.refraction)),
             ("transmittance", s(&self.transmittance)),
+            ("translucency", v(&self.translucency)),
+            ("grass", s(&self.grass)),
             ("coat", s(&self.coat)),
             ("hair_tangent", v(&self.hair_tangent)),
             ("hair_exponent", s(&self.hair_exponent)),
@@ -188,6 +196,8 @@ impl Surface {
         let transmission = self.transmission.map(|_| [take(), take(), take()]);
         let refraction = self.refraction.map(|_| [take(), take(), take()]);
         let transmittance = self.transmittance.map(|_| take());
+        let translucency = self.translucency.map(|_| [take(), take(), take()]);
+        let grass = self.grass.map(|_| take());
         let coat = self.coat.map(|_| take());
         let hair_tangent = self.hair_tangent.map(|_| [take(), take(), take()]);
         let hair_exponent = self.hair_exponent.map(|_| take());
@@ -197,7 +207,7 @@ impl Surface {
         let hair_colour_secondary = self.hair_colour_secondary.map(|_| [take(), take(), take()]);
         Ok(Surface {
             albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission, refraction, transmittance,
-            coat, hair_tangent, hair_exponent, hair_colour, hair_tangent_secondary, hair_exponent_secondary, hair_colour_secondary,
+            translucency, grass, coat, hair_tangent, hair_exponent, hair_colour, hair_tangent_secondary, hair_exponent_secondary, hair_colour_secondary,
         })
     }
 }

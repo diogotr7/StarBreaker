@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
-use starbreaker_shadergraph::reads::{Channel, TextureInput, VIEW_DITHER, plain_reads};
+use starbreaker_shadergraph::reads::{Channel, PictureGrid, TextureInput, VIEW_DITHER, plain_reads};
 use starbreaker_shadergraph::{Encoding, Error, InputClass};
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
@@ -25,6 +25,7 @@ fn texture(name: &str) -> TextureInput {
         margin: [0.0, 0.0],
         volume: None,
         cube: None,
+        grid: None,
         points: None,
         layer: None,
     }
@@ -67,7 +68,10 @@ impl Images<'_> {
         let size = match (self.textures[name].volume, self.textures[name].cube) {
             (Some([w, h, d]), _) => [(w * d) as i64, h as i64],
             (None, Some(face)) => [face as i64, face as i64 * 6],
-            (None, None) => self.size,
+            (None, None) => match self.textures[name].grid {
+                Some(PictureGrid { picture: [w, h], columns, rows }) => [(w * columns) as i64, (h * rows) as i64],
+                None => self.size,
+            },
         };
         bilinear(name, size, u, v)
     }
@@ -258,6 +262,28 @@ fn a_volume_texture_is_two_reads_of_its_atlas_and_a_mix() {
         let (before, after, seen) = case.both(&[("u", u), ("v", v), ("w", w)]);
         assert_near(&before, &after);
         assert_eq!(seen.len(), 2, "two reads of the atlas");
+    }
+}
+
+/// A read of picture `k` of an array: one read at its place in the grid, by the
+/// row and then the column, that no filter mixes with the next picture.
+#[test]
+fn an_array_of_pictures_is_one_read_in_the_place_of_the_picture() {
+    let grid = PictureGrid { picture: [4, 8], columns: 3, rows: 2 };
+    let mut g = Graph::new();
+    let point = ["u", "v", "k"].map(|name| g.leaf(Kind::F, name));
+    let tree = g.tex(read("Tree", "wrap", 3), &point, None);
+    let roots = vec![g.tex_channel(tree, 0)];
+    let case = Case { g, roots, textures: BTreeMap::from([("Tree".to_owned(), TextureInput { grid: Some(grid), ..texture("Tree") })]) };
+    for (k, column, row) in [(0.0, 0.0, 0.0), (2.0, 2.0, 0.0), (3.0, 0.0, 1.0), (5.0, 2.0, 1.0), (4.4, 1.0, 1.0), (9.0, 2.0, 1.0)] {
+        for (u, v) in [(0.5, 0.25), (0.0, 1.0), (1.0, 0.0)] {
+            let mut exported = Exported(Images { leaves: &[("u", u), ("v", v), ("k", k)], textures: &case.textures, size: [1, 1], seen: Vec::new() });
+            let (plain, roots) = plain_reads(&case.g, &case.roots, &case.textures, &[], &[]).unwrap();
+            plain.evaluate(&roots, &mut exported);
+            let (inside_u, inside_v) = (f32::clamp(u, 0.125, 0.875), f32::clamp(v, 0.0625, 0.9375));
+            let [(_, seen)] = &exported.0.seen[..] else { panic!("{:?}", exported.0.seen) };
+            assert_near(seen, &[(column + inside_u) / 3.0, (row + inside_v) / 2.0]);
+        }
     }
 }
 

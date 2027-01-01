@@ -14,7 +14,7 @@ Within that export root:
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
 - `Packages/<package name>/shader_graphs.json` and `Data/ShaderGraphs/...` are written only with the shader graph option (see [Shader Graphs](#shader-graphs)).
-- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. An engine asset that a material names (`engineassets/...`) is in the game data at `Engine/EngineAssets/...`; it is exported, and named in `source_path`, at `Data/Engine/EngineAssets/...`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
+- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. An engine asset that a material names (`engineassets/...`) is in the game data at `Engine/EngineAssets/...`; it is exported, and named in `source_path`, at `Data/Engine/EngineAssets/...`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files. The scene of each `.blend` has the render views `left` and `right` of a new Blender file: without them Blender 5.3.1 crashes when the compositor of a 3D view reads an image (WOR-5033).
 - exporting another ship to the same root reuses matching `Data/...` assets instead of duplicating category-specific copies.
 
 ## Scene Manifest
@@ -167,9 +167,10 @@ sub-directory, so they are not system skies.
   system container's placement of the star container times the entity `Pos`.
   This is the same frame as the sky `world`.
 - The star is a point light. The direction toward the star from a viewer at
-  `p` (system space) is `normalize(position - p)`. The star of each current
-  system is at the system origin, so a fixed "star to origin" direction does
-  not exist; the consumer computes the direction from the viewer position.
+  `p` (system space) is `normalize(position - p)`. The stars of Pyro and Nyx
+  are at the system origin, that of Stanton is 3.2e9 m away from it
+  (WOR-4670). There is no fixed direction to the star; the consumer computes
+  it from the viewer position.
 - `color` is the linear RGB of `lightColor` (sRGB8 / 255, then sRGB to linear).
 - `params` is the full `SunLightComponentParams`: the entity's delta on top of
   the DataCore class record, so fields the entity omits keep the record value.
@@ -179,10 +180,12 @@ sub-directory, so they are not system skies.
 - Capture check (`reference/in-game/*/space/star_light.txt`, Pyro, viewer at
   (-2e10, -2.5e10, -1.2e10) m): `SunDir` equals `normalize(position - p)` to
   1e-6, `SunBulbSize` equals `radius`, and the `SunColor` channel ratios equal
-  `color` to 1e-4. The captured intensity (1.1853 at 3.419e10 m) lies between
-  a linear (1.174) and a Catmull-Rom (1.1925) reading of the authored curve,
-  so the engine's curve shape is not fixed by this one point. The index gives
-  the authored curve, not an evaluated intensity.
+  `color` to 1e-4.
+- The brightness at a viewer is the authored curve with straight lines between
+  its points. Its distance starts at the surface of the star, so it is
+  `length(position - p) - radius`. Two captures agree with this to 1e-3
+  (WOR-4650); one is Pyro above, 1.1853 at 3.419e10 m from the centre. The index
+  gives the authored curve, not an evaluated intensity.
 - Progress (WOR-2494): the command writes `skybox: finding the system skies`,
   then `skybox: <done>/<count> baking the <system> sky` before each sky, to
   stderr. The index goes to stdout. The Blender add-on's Export System Skies
@@ -555,7 +558,10 @@ The change that raises the number also adds it to `SCENE_VERSIONS` and to `valid
 - `children[]`: one scene instance per attached child entity (below)
 - `interiors[]`: interior containers (below)
 - `assembly_kind` and `weapon_assembly`, only for FPS weapon packages
-  (`assembly_kind = "fps_weapon"`)
+  (`assembly_kind = "fps_weapon"`). Character packages have
+  `assembly_kind = "character"`, planet packages `"planet"`, star packages `"star"`
+- `planet`, only in planet packages, see [Planet packages](#planet-packages)
+- `star`, only in star packages, see [Star packages](#star-packages)
 - `controls.engine_glow`, only when at least one engine-glow target exists
   (below)
 
@@ -676,7 +682,7 @@ longest side of the vehicle's `maxBoundingBoxSize` is under 16 m (WOR-3419,
 WOR-3691).
 A vehicle with no box keeps 5 mm. Interior and loadout objects get 1 mm.
 A bundled `.glb` has no modifier: its decal vertices are written at their lifted place, by the same rule
-(WOR-4819, `glb_decal_lift.rs`).
+(WOR-4819, `glb_decal_lift.rs`). So has the `.glb` of a character, with the smaller lift below (WOR-4888).
 
 An object of a character (body, clothes, items) gets at most 0.5 % of the thinnest side of its mesh, times the
 scale of the object, and at most 0.5 mm (WOR-4073). The add-on puts the same limit on each item that it links, so
@@ -790,7 +796,7 @@ when the scene has no such property, so the scene always has all of them, as cus
 `crates/starbreaker-nodes/src/scene_value.rs`):
 
 - `starbreaker_game_match`: 0.
-- `starbreaker_season`: 0.
+- `starbreaker_season`: 0. In the package of an area of the ground of a planet it is the season of the export, see `--season` there.
 - `starbreaker_adapted_luminance`: 0.18, and `starbreaker_mean_log_luminance`: its log2, the engine at exposure 1.
 
 They belong to the scene of the file. An object that is appended or linked into another scene reads the values of that
@@ -1978,6 +1984,7 @@ Each `*.materials.json` sidecar preserves:
 - structured `texture_transform` objects derived from authored `TexMod` blocks when texture UV animation or tiling metadata is present
 - public params as structured JSON values where simple coercion is safe
 - layer manifests including source material paths, authored layer attrs, `Submtl`-selected resolved layer-material metadata, palette routing, UV tiling, resolved layer snapshots, per-layer semantic `texture_slots`, and exported layer texture references
+- `cover_texture_slots` (optional, per submaterial): the texture slots of the material that covers this one (soil, sand or snow on a rock, see [Placed objects](#placed-objects)), in the form of `texture_slots`. Only a submaterial that takes a cover has it
 - authored material-set metadata such as root attributes and root-level `PublicParams`
 - authored submaterial attributes exactly as read from the `.mtl`
 - authored per-texture metadata, including nested child blocks such as `TexMod`
@@ -2670,6 +2677,55 @@ attributes (WOR-1221):
   `missing_data` cause. Whether a game mesh has such a material and no
   second UV set has not been checked. The `.glb` format does not carry the
   steps.
+
+### Unpacked vertex colour (shader-graph contract version 15)
+
+A plant can pack several values in the bits of its vertex colour. The game
+unpacks them in the vertex shader, and the pixel gets their mean between the
+vertices. The mean of the packed colour gives other values, so a `.blend` mesh
+asset carries the unpacked values of each vertex, in the point domain:
+
+| Attribute | Type | Value |
+| --- | --- | --- |
+| `starbreaker_unpacked_color` | `FLOAT_VECTOR` | The height of blend layer 1 (bits 2 to 5 of blue, over 15), of blend layer 2 (bits 1 to 4 of green, over 15), and the ambient occlusion (bits 5 to 7 of alpha, over 7). |
+| `starbreaker_unpacked_color_alpha` | `FLOAT` | The displacement mask (bit 1 of blue). |
+
+A mesh asset has them when it has a vertex colour and a submesh whose
+submaterial the `packed_color` rule of a binding table names: `Organic` with
+`%ORGANIC_WIND_BENDING`, and `Vegetation` with `%WIND_BENDING_VEGETATION` and the
+parameter `PackedVertexData`. A graph that reads them for another material is
+refused. A mesh asset of an earlier export to the same root that lacks them is
+written again. The colour itself stays in `Color`.
+
+### Box of pictures (shader-graph contract version 18)
+
+A material with the rule `pictures` of a binding table (`Vegetation` with `%OCTAHEDRAL_HEMI`) draws a grid of pictures of the object, one for
+each direction. The mesh in the game is one face. Its vertex shader reads only the box of the mesh and turns the face to the viewer.
+The `.blend` mesh asset has that box (8 vertices, 12 triangles, each side looks out) in place of the face, with these attributes
+in the point domain. The pictures are in the axes of the game's model, and the exporter turns the mesh of a model that it places, so the
+mesh says where those axes are:
+
+| Attribute | Type | Value |
+| --- | --- | --- |
+| `starbreaker_box_point` | `FLOAT_VECTOR` | The vertex from the centre of the box, in metres. |
+| `starbreaker_box_size` | `FLOAT_VECTOR` | The size of the box, the same at each vertex. |
+| `starbreaker_box_x`, `starbreaker_box_y`, `starbreaker_box_z` | `FLOAT_VECTOR` | The axes of the game's model in the axes of the mesh, length 1, the same at each vertex. The two values above are along them. |
+
+The box is that of the packed positions of the mesh (`MeshInvBounds` of the shader). The material draws only the side where a ray comes
+in. The image of a texture array has the pictures in one grid, along each row from the top left, with the name `<texture>_atlas.png`.
+
+The pictures are as the game has them. Some materials draw the plant smaller than its full model (`OctImpostorCaptureScale` below 1), and the
+pictures of a bare tree have few of its twigs. Two pictures can show at the same time between two directions, as in the game.
+
+Known difference: where the normal in a picture points away from the viewer, Cycles leaves out the light of the sky from behind the side of the
+box. These points are too dark. The light of the sun is right there.
+
+### UV density
+
+A mesh with a first UV set and a submesh whose submaterial takes a cover (`cover` in the table of its shader family) has the point attribute
+`starbreaker_uv_density` (`FLOAT`): the area of the first UV set on one square metre of the submesh, in the mesh's own units. It is
+0 where a submesh has no area. A material works out from it which size of its textures the camera needs
+([Smaller textures far away](#smaller-textures-far-away)). A reused mesh asset without it is written again.
 
 ### UV metric (shader-graph contract version 12)
 
@@ -3511,6 +3567,1162 @@ It prints one JSON object on stdout and exits with 0 or 1:
 | `export_root`, `scene` | As in the call |
 | `files.written` | The paths that were written, relative to the root |
 | `errors` | `[{code, message}]`, empty when `ok` |
+
+## Planet packages
+
+`starbreaker planet export <body> <output> [--p4k <Data.p4k>]` writes the package of one body, a
+planet, a moon or a gas giant: the sphere, its surface as seen from space, its air, its clouds, the light of its star and the sky
+of its system (WOR-4650, WOR-4664, WOR-4665, WOR-4666, WOR-4738).
+`<body>` is the id in the first column of `starbreaker planet list`, for example `stanton2b`. `scene.blend` opens
+and renders in Blender with no add-on. The add-on does not load these packages.
+
+It is not a model of the ground: there is no relief, and no city light yet. A sea of ice or water is there, and the clouds as one flat layer.
+With `--at` and `--width` the command writes another package, with the real ground of one area, see [Area of the ground](#area-of-the-ground).
+
+### Files
+
+| Path | Content |
+| --- | --- |
+| `Packages/<body>/scene.blend` | The scene. It refers to its images with paths relative to itself, so the export root can move. |
+| `Packages/<body>/scene.json` | The numbers behind the scene, in metres. |
+| `Packages/<body>/palettes.json`, `liveries.json` | The usual envelopes, with empty lists. |
+| `Data/<climate map>.exr` | Rock bodies. The climate map, 32-bit float, linear. Red and green are its two values. |
+| `Data/<container>.near_colors_mip0.exr`, `…mip1.exr` | Rock bodies. Mips 0 and 1 of the far colour table, 32-bit float, already linear. The name is from before WOR-4742, when they had the near table. |
+| `Data/<height map>.exr` | Bodies with a sea. The global height map, 32-bit float, linear, 0 to 1 in red. |
+| `Data/<container>.sea_snow.png` | Bodies with a frozen sea. How much of the ice is under snow, 8-bit grey, linear, 4096 × 2048, see [Sea](#sea). |
+| `Data/<cloud map>.exr` | Gas giants. The global cloud map, 32-bit float, linear. Red and green are its two values. |
+| `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
+| `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
+| `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
+| `Data/<container>.air_inside.exr` | The package of an area, and that of a body with clouds. The light at each height of the air, for a camera inside it, for the sun on all that stands in the air and for the clouds as a volume, 32-bit float, linear, see [Air](#air). |
+| `Data/<container>.air_sky.exr` | The package of an area only. The light of the sky on flat ground at each height of the air, 32-bit float, linear, see [Air](#air). |
+| `Data/<fog map>.exr` | The package of an area on a body with low fog. The global map of that fog, 32-bit float, linear, see [Air](#air), "The low fog". Red and green are its two values. |
+| `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map as the game reads it, see [Clouds](#clouds). |
+| `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
+| `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
+| `Data/<container>.cloud_property.png`, `…cloud_still.png`, `…cloud_types.png` | Bodies with clouds (`cloud_still.png`: only those with a stencil or a type offset map). The maps of the clouds as a volume, 8-bit, linear, see [Clouds as a volume](#clouds-as-a-volume). |
+| `Data/<noise>.slices.png` | Bodies with clouds. The shape noise and the erosion noise, 8-bit, linear, beside their path in the game data. Bodies with the same noise share the file. |
+| `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
+| `Data/<colour chart>.chart.exr` | The colour chart of the game at the camera, 1024 × 32, 32-bit float, linear, see [Display](#display). |
+
+The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
+[Path Rules](#path-rules).
+
+The colour tables are sRGB with 8 bits in the game, and the game makes them linear before it filters
+them. Cycles filters an 8-bit sRGB image first and makes it linear after that, which gives other colours
+between two entries. For that reason the exporter writes linear float images.
+
+### `scene.json`
+
+The frame is that of each package, `version` 2, with `assembly_kind: "planet"`. `children` and `interiors`
+are empty, the paths in `root_entity` are `null`, and `world` is always there. The record `planet` has the
+rest. All lengths are in metres.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `system`, `container` | Name of the body, name of its star system, path of its container. |
+| `tech` | Version of the planet data in the container, `"V4"` or `"V5"`. |
+| `radius` | Radius of the sphere. |
+| `blender_meters_per_unit` | Metres in one unit of `scene.blend` (1000). |
+| `position`, `rotation` | Centre of the body and its rotation (quaternion `w, x, y, z`) in the axes of the star system. |
+| `axes` | Unit vectors in the body's own axes: `north`, `map_center` (centre of the climate map) and `map_right` (three quarters of the way to its right edge). |
+| `surface.material`, `surface.shader` | The terrain material and its shader. |
+| `surface.specular`, `surface.smoothness` | Reflectance of that material (linear), and the smoothness of the far view, always 0. |
+| `surface.climate_map` | Rock bodies only. `source`, the game file, and `image`, the exported one. |
+| `surface.near_colors` | Rock bodies only. The two images of the **far** colour table, mip 0 first. |
+| `surface.cloud_map`, `surface.tint_gradient` | Gas giants only, in place of the two above. Each has `source` and `image`. |
+| `surface.sea` | Bodies with a sea only, see [Sea](#sea). |
+| `surface.sea.material`, `surface.sea.level` | The ocean material. The sea is where the height map is under `level`. |
+| `surface.sea.height_map` | `source`, the game file, `image`, the exported one, and `scale`, the metres between the values 0 and 1. |
+| `surface.sea.water` | A sea of water only. `shore_albedo` is the colour of the water where its depth is 0, `albedo` that of deep water, both linear. `full_depth` is the depth from which on it has the colour `albedo`. |
+| `surface.sea.snow_share` | A frozen sea only. `source`, the mask that the rule starts from, and `image`, the exported one. |
+| `surface.sea.ice`, `surface.sea.snow` | A frozen sea only. `albedo`, `specular` (reflectance) and `smoothness` of the two, linear. `ice.albedo_under_snow` is the albedo that the ice goes to where some snow lies on it. |
+| `air.ground_radius` | The radius that the heights of the air and of the clouds start from: `radius` + `OceanRadius` of the game data, also for a body with no sea. The ground that you see can be over it. |
+| `air.top_radius` | Radius of the top of the air. |
+| `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
+| `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
+| `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
+| `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air, see [Air](#air). |
+| `air.sky` | The package of an area only: the light of the sky at each height, see [Air](#air). |
+| `air.sun_glow` | The package of an area only: the glow around the sun, see [Air](#air), "The glow around the sun". `intensity` and `g` are of the game data, `height_scale` is in metres. |
+| `air.ground_fog` | The package of an area on a body with low fog only, see [Air](#air), "The low fog". `source` and `image` are its map, `lowest_top` and `highest_top` the heights of its top in metres over `air.ground_radius` where red is 0 and 1. `dims_sun`: the fog takes light from the sun, which is so on a body with clouds. `dims_sky`: the fog changes the light of the sky on all that is under it, which is so where `atmoParams.ExtendedLightPass` is on. |
+| `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
+| `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
+| `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
+| `clouds.wind` | How the wind moves the clouds, see [Clouds](#clouds), "Cloud time". `null` for clouds that do not move. |
+| `clouds.wind.speed` | `WindSpeed` of the game data, in kilometres per hour. The clouds move with a sixth of it. |
+| `clouds.wind.turns_per_second` | What each second adds to the shift of the property map, as a part of a turn. Under 0 for a `speed` over 0. |
+| `clouds.wind.noise_ratio` | `ShapeNoiseWindSpeedRatio`: the shape noise turns by this part of the turn of the property map. |
+| `clouds.layer`, `clouds.tint` | The two images. `tint` is `null` for a body with no tint gradient. |
+| `clouds.bottom_height`, `clouds.top_height` | The heights of the layer over `air.ground_radius`, from the game data. |
+| `clouds.radius`, `clouds.light_radius` | The distance from the centre at which the flat layer is, and the one that most of its light comes from. |
+| `clouds.cover` | The part of the body that the clouds hide, seen from straight above. |
+| `clouds.scatter`, `clouds.extinction` | For each kilometre of the game, red, green and blue. |
+| `clouds.octaves` | `game_data`, the number in the data, `drawn`, the number that the package uses, and `attenuation`, the factor on the depth to the sun from one octave to the next. |
+| `clouds.forward_through` | The part of the forward light that the cloud around a point lets through, red, green and blue. |
+| `clouds.light_tint` | The tint of the light of the clouds: `InscatterTint` of the air. |
+| `clouds.air` | The three images of the air over the clouds. |
+| `clouds.volume` | The images and values to draw the clouds as a volume, see [Clouds as a volume](#clouds-as-a-volume). The materials of `<body> Clouds First` and `Clouds Rest` in `scene.blend` have the same. |
+| `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
+| `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
+| `sun.angular_diameter` | Of the star as seen from the body, in radians. |
+| `sun.color`, `sun.brightness` | Linear colour, and the factor on it at this distance. |
+| `sun.curve_covers_distance` | `false` when the body is outside the brightness curve of the star; see below. |
+| `sun.altitude_factor` | The factor of the body on `brightness` at the height of the camera; 1 on most bodies, see [Sun, world and camera](#sun-world-and-camera). |
+| `sun.lamp_strength` | Strength of the Blender sun lamp: π × `brightness` × `altitude_factor`. |
+| `sun.disc` | Only in the package of an area: the `object` that shows the sun, its `light` as linear RGB without the image, and the `image` or `null`, as `surface.light` and `surface.image` of a [star package](#star-packages). |
+| `display` | How the scene is shown, see [Display](#display). |
+| `display.default` | The display that the file opens with: `"game"`. |
+| `display.chart` | `source`, the game file, and `image`, the exported one. `entity`, `container`, `priority` and `radius` say where the chart comes from; `entity` is `null` for the chart of the engine. |
+| `display.light_on_ground` | Luminance of the light at the place for the camera and the sun of the package, in the unit of the game: one half of the light meter. |
+| `area` | The package of an area only, see [Area of the ground](#area-of-the-ground). |
+| `camera` | `position`, `target` and `up` from the centre of the body in the axes of the star system; `lens_mm`, `sensor_width_mm`, `resolution` in pixels, `clip_start`, `clip_end`. |
+
+### Units and axes
+
+- `scene.blend` is in kilometres: one unit is 1000 m, and the scene's unit scale says so. In metres the
+  numbers would be too large for the single precision of Blender.
+- The centre of the body is the origin. The axes of the scene are those of the star system, so the sky needs
+  no rotation. The body object has the rotation that the system file gives it. A moon is placed in the
+  container of its planet; its place and rotation are the product of both.
+- To put a ship in the scene, scale it by 0.001 and keep the **ship** near the origin: move the body and the camera, not the ship.
+  At 3000 units from the origin single precision breaks the ship into pieces (WOR-4651, M50). Its own lamps need their power
+  × 10⁻⁶ and their radius × 10⁻³: Blender does not scale these with the object.
+- In its own axes the body has its north at +Z. A direction `n` from its centre reads the climate map at
+  `u = 0.5 + atan2(-n.y, -n.x) / 2π` and `v = 0.5 - asin(n.z) / π`, with `v` from the top row. The left and
+  right edges of the map meet at +X.
+
+### Surface
+
+The rule is that of the game's far view (shader `PlanetTerrain`), the same for tech 4 and 5:
+
+1. Read the climate map at (`u`, `v`), with linear filtering. The map repeats at its edges.
+2. Its red value is the column and its green value the row of the far colour table, see below.
+3. Read mip 0 and mip 1 of the table there, each with linear filtering, clamped at the edges. The mean of
+   the two, in linear colour, is the albedo.
+4. The reflectance is `surface.specular`, the smoothness 0.
+
+The far colour table is not in the planet data: the game makes it, and so does the exporter (WOR-4742). It starts as
+the near table (`nearColorGlossLUT`). `objectPresetLUT` gives each entry an object preset, an `.opr` file. Where the
+`color` of that file has an alpha over 0, the entry is that colour: from far away the plants and rocks hide the ground.
+Each next mip is the mean of 4 texels, taken of the sRGB bytes. The game drops the fraction each time it makes a byte.
+All mips of microTech and Daymar are equal to the tables in GPU frames. Six bodies have such presets: `ellis3`, `pyro5c`,
+`pyro6`, `stanton1`, `stanton3b` and `stanton4`. The others keep the near table.
+
+A gas giant (`stanton2`, `pyro5`) has another rule in the same shader. In place of the steps 1 to 3:
+
+1. Read the cloud map at (`u`, `v`), with linear filtering. The map repeats at its edges.
+2. Its green value is the place on the tint gradient, from left to right.
+3. Read the first row of the gradient there, with linear filtering, clamped at the ends. That is the albedo.
+
+The gradient of both bodies is stored linear, not sRGB, and the game reads it that way (checked in a GPU frame).
+
+A body with a sea has the sea on this ground, see [Sea](#sea).
+
+The mesh is a sphere of 256 × 128 faces with smooth normals. The nodes work out `u` and `v` from the place on
+the sphere and not from a UV map, so there is no seam and no error at the poles. The flat faces move a
+shaded point by less than 0.0002 of the radius along the view.
+
+### Sea
+
+Four bodies have a frozen sea: `stanton2c`, `stanton4`, `stanton4c` and `pyro6`. Nine have a sea of water: `stanton1`, `stanton4b`, `pyro2`,
+`pyro3`, `pyro4`, `pyro5d`, `pyro5e`, `nyx1` and `ellis3` (which has no package, see [Refused bodies](#refused-bodies)). The game data say
+which it is, and the game draws the two with different shaders.
+
+**Where it is.** The game (shader `PlanetTerrain`, `QueryTerrainHeight`) puts the ground at (height map − negative offset) × height scale
+over the radius, and the sea at the radius plus its own offset. So the sea is where the height map is under
+
+`level` = negative offset + sea offset / height scale
+
+which is 0.25 on microTech. The game reads the height at texel `u` × width with no shift of half a texel. An image
+in Blender has that shift, so the nodes move the address by half a texel.
+
+**Ice.** The rule is that of the shader `FrozenOcean` from far. The dark parts are bare ice, not open water. The light parts are snow on the ice.
+
+1. *m* is the snow mask at (`u`, `v`), *noise* a noise of random values with `SnowMaskNoiseIteration` octaves, and *small* the mean of the image in `TexSlot12`.
+2. The share of snow *S* is a smooth step of *m* × (*noise* + 0.05 × *small* + *m*), from `SnowMaskThreshold` − `SnowMaskFalloff` to `SnowMaskThreshold` + `SnowMaskFalloff`.
+   The exporter works this out and writes it as `snow_share`.
+3. The ice is `ice.albedo` × (1 − *S*) + `ice.albedo_under_snow` × *S*. The albedo of the sea is ice × (1 − *S*) + `snow.albedo` × *S*.
+4. Reflectance and smoothness go from the ice to the snow with *S*.
+
+All colours and numbers come from the ocean material and its images. The cracks, the small waves and the gloss map are gone in the shader
+at more than a kilometre, so the package has none.
+
+From orbit the game does not stream the mask in: it has only the levels of the `.dds` file and of its first numbered part. In a GPU frame of
+microTech the mask of 2048 × 2048 is bound with 32 × 32. The exporter reads that level. With the full mask about half of the sea would be dark.
+
+**Water.** The rule is that of the shader `PlanetOcean` from far, where the water is flat. Only the sun lights it. Its light depends on the line of sight:
+
+1. The depth is (`level` − height) × `height_map.scale`. The colour goes in a straight line from `shore_albedo` at the depth 0 to `albedo` at `full_depth`.
+2. *c* is the cosine between the line of sight and the way to the sun. The phase is 0.64 / (4π × (1 − 0.6 *c*)²): the water is
+   16 times brighter against the sun than with the sun behind the viewer. This is the formula of the shader source; the frame proves it only with
+   the sun behind the camera, see [Known differences from the game](#known-differences-from-the-game).
+3. *F* = 0.027 + 0.973 × (1 − cosine between up and the way to the viewer)⁵.
+4. The light from the water is sun × cosine of the sun × colour × phase / 0.3 × (1 − *F*).
+5. The glint of the sun on the water is a GGX lobe with the smoothness 0.84 and the reflectance 0.027, times *F*. The lobe has its own Fresnel, that of the
+   half vector, so the Fresnel counts two times, as in the game.
+
+The sun is the light after its way through the air, as on the ground, and the air comes on top. The light of the sky does not light the water: the game has none there from orbit.
+In the package of an area it does, see [From inside the air](#air).
+The numbers are constants of the shader. The two colours and the depth are `WaterShorelineTintColor`, `Diffuse` and `ShorelineDistanceFalloff` of the ocean material.
+
+The material has a diffuse and a glossy node for this next to the ground. Three empties, `<body> Sun X`, `Sun Y` and `Sun Z`, turn with the lamp as the shell of
+the air does: the material finds the way to the sun with them. Turn the lamp, and the water follows. Keep them with the body when you copy it to another scene.
+
+### Air
+
+The air is a formula of the line of sight and the place of the sun, not a volume. The exporter works out the light
+and writes it to three small images; the materials only read them. So there is no noise, and the air is also right in
+EEVEE.
+
+- The object `<body> Air` is a sphere with the radius `air.top_radius`. It is a child of the body, so it moves and
+  scales with it. A Copy Rotation constraint turns its +Z to the sun lamp: turn the lamp, and the air follows.
+- Its material adds the light of the air to the picture behind it, and takes away what the air does not let through.
+  It gives no shadow, but in the package of an area it dims the sun ([From inside the air](#air)). In the package of a whole body it shows only its outer side, to every kind of ray (WOR-4802): the ground and the sea get no light from
+  it, and what a ship in orbit reflects has the air in it.
+- The material of the body has the colour of the sun after its way through the air, and gives back the light of the
+  sky as emission. In the package of an area that is so in EEVEE only.
+
+**The rule** is that of the game's `PlanetAtmospherics` shaders. `atmoParams` of the container has the heights and
+coefficients. The game makes each body a planet of 6360 km: the heights start at `air.ground_radius` and are scaled
+with it, the coefficients per kilometre are not. So the air of a body stays the same when all its lengths change by one
+factor. The ground that you see stays at `radius`, and has the sun and the sky of its height in the air.
+Light that is scattered one time is summed along each line of sight. All further scatters are one number for each
+height and height of the sun, equal from all sides. `crates/starbreaker-3d/src/planet/air.rs` has all steps.
+
+On a body with `Radiometry.UseSolarIrradiance` (`pyro1`, `pyro4`, `pyro5`, `pyro5d`, `pyro5e`, `pyro5f`, `stanton2`, `stanton3`) the sunlight in the air has the colour
+`air.sun_color`: 0.98267, 1.23360, 1.27465. It counts for the light that is scattered one time and many times, for the sun on the ground and for the sun on the clouds, not for the
+light of the night. The three numbers are the spectrum of the sun at 680, 550 and 440 nm (1.474, 1.8504, 1.91198) divided by 1.5. That spectrum is a table in the program of the game, the one of
+the public code of Bruneton; the numbers are not in `Data.p4k`. They were seen in one GPU frame only, that of `stanton2` (WOR-4878). Those of `stanton1` and `stanton4`, with the switch off,
+have 1, 1, 1. That the other seven bodies have the same colour as `stanton2` is not seen in a frame.
+
+With `UnifiedRaymarching.UseNewMultiscatterLut` on, that number is `first / (1 - part)`: the light after one scatter and from the ground, and the part of an even light
+that the air scatters to that point. **With the switch off** (`ellis3`, `pyro5`, `pyro5a` to `pyro5d`, `pyro5f`, `pyro6`, `stanton2`, and all moons of Stanton but `stanton1b`) the game
+adds the light order by order and stops after 4 orders. The ground gives light back in each order, so this counts most where `AvgGroundReflectance` is over 1 (8 on `stanton2` and `pyro5`).
+The ground that is seen directly is not in that number, only its light after a scatter in the air. The light of the sky on the ground is then the sum of the same orders, not made from that number.
+On `stanton2` the numbers of the package are 1.007, 1.008 and 1.009 of the table in a GPU frame (red, green and blue, mean of the day side), and the light of the sky 1.01, 1.03 and 1.04.
+With `first / (1 - part)` they were 0.90, 0.73, 0.91 and 0.88, 0.73, 0.82. That the game adds 4 orders is seen on that body only: it is not in the data, and 3 or 5 orders are more than 30 % off there.
+`crates/starbreaker-3d/src/planet/air/orders.rs` has the steps.
+
+On a body with clouds and `UseNewMultiscatterLut` (`nyx1`, `pyro1` to `pyro4`, `stanton1`, `stanton1b`, `stanton3`, `stanton4`) that number has a mean
+cloud layer in it, the same all around the body (`AtmosphereLuts` of `volCloudParams`). It has less light under the clouds, most of all less blue, and more light
+over them. The air in front of the viewer and the clouds use it. The light of the sky on the ground does not, as in the game.
+`crates/starbreaker-3d/src/planet/air/clouded.rs` has the steps. The extinction of that layer is `Beta` × `BetaScale` / `Albedo`. A GPU frame of `stanton4` agrees with it;
+for the other two layouts of the data (`BetaEx`, and `BetaExScale` in place of `Albedo`) the formula is not seen in a frame.
+
+**The images.** `rayleigh` and `mie` are 512 × 128: 64 heights of the sun, one time for each of 8 angles between the
+line of sight and the sun around the up direction. From the bottom, 64 rows are lines of sight that hit the ground and
+64 rows are those that pass it. The light of the air is `rayleigh` × the Rayleigh phase + `mie` × the phase of
+Cornette and Shanks, times colour and strength of the lamp. `light` is 128 × 48, three bands of 16 equal lines, from the top: what the air lets
+through for each line of sight, the sun on the ground (with `air.sun_color` and the soft edge of the day, see below) and the light of the sky on the ground for each height of the
+sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact place of each texel.
+
+**From inside the air** (the package of an area, WOR-4767). A camera inside can see a point at any distance, so there is no finished
+sum to read. The nodes do the same sum themselves, in 12 steps from the camera to the point, with no noise. The group `SB Air In Front`
+gives the light of that air and what it lets through. The inner side of `<body> Air` shows the sky with it. The materials of `<body>` and `<body> Area` show the haze
+with it: they add the light, and take away what the air does not let through. A camera outside the air sees what the package of a whole body
+shows. Only what the camera sees directly has this air: a reflection of the sky is the even light of the next paragraph.
+
+**The shadow of the clouds in that air** (WOR-5026). On a body with clouds the sky, the ground and the clouds have the air of the group `SB Air In Front With Shadow` or
+`SB Air On Way With Shadow` in Cycles. At a point of the air, *d* is the cloud depth from there to the sun, at most 11.5: the largest of the three numbers of `clouds.extinction` × the density of
+[Clouds as a volume](#clouds-as-a-volume) × the way. *T* = exp(−*d*), and *m* is the sine of the height of the sun, 0 to 1. Then, as in the game:
+
+1. The sunlight that the air scatters one time, Rayleigh and Mie, is multiplied by *T*. The light of the night is not.
+2. The light that is scattered many times gets sun × *m* × clamp(*F* − *T*, 0, 1) / 2π on top, with *F* = (2 + 3*m* + (2 − 3*m*) × exp(−0.75 *d*)) / (4 + 3 *d* *m*).
+
+For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from a random place in it in 32 steps, with the noise at the level of 1 km of the game. Its change stands for that of all steps, so this
+part has noise. From the middle of the step the clear sky had hard edges where low fog changes the length of a step (WOR-5108). Fewer steps jump over clouds at a low sun, and the air in their shadow is then too bright: 8 steps gave twice the light of the game at 6 degrees (WOR-5077). What the air lets through does not change. A way to the sun in each step has no room in Cycles.
+Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: Cycles has room for 255 numbers in a material. With it an
+area of microTech needs at most 113, and its clouds 109. Without it the ground and the clouds need more than 255: Cycles then draws nothing, and only the log says so ("out of SVM stack space").
+The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
+shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, where a camera in the air sees no clouds, for a camera outside the air, and in the air in front of placed objects.
+
+**The low fog** (WOR-5030). 15 bodies have a fog near the ground (`groundFogParams`: `nyx1`, `pyro1`, `pyro3`, `pyro4`, `pyro5a`, `pyro5b`, `pyro5d`, `pyro5e`, `pyro5f`, `pyro6`, `stanton1`, `stanton1b`,
+`stanton2b`, `stanton3`, `stanton4`). In the package of an area it is in the air of each step above, in the group `SB Ground Fog`. A map of the whole body (`air.ground_fog`) says how high its top is (red) and how much of it there is (green).
+It has a Rayleigh and a Mie part. With *h* the depth under the top, *L* the `GradientLength` and *n* = `GradientScale` × *L* (at most 10), the density of a part is green × (2^(*n* × clamp(*h* / *L*, 0, 1)) − 1) / (2^*n* − 1). Heights are
+real kilometres, and the coefficients are per kilometre of the planet of 6360 km, as for the air. As in the game:
+
+1. The fog scatters and absorbs light as the air does: its Rayleigh part with the same phase, and its Mie part with its own `G`. It does not scatter the light of the night.
+2. The light that is scattered many times gets weaker under the fog: × exp(−√(3*a*(*a* + *s*))) / (1 + 0.75 *s*). *a* is what the fog straight over the point absorbs, and *s* what it scatters, × (1 − `G`) for the Mie part.
+3. On a body with clouds the fog is in the shadow of the clouds: the depth of the fog to the sun is added to *d* of the paragraph before this one. That depth is the fog straight over the point divided by the sine of the height of
+   the sun, which counts as at least 0.05. So the sunlight on the ground and on all that stands there is dimmed too. On a body with no clouds (`pyro5a` to `pyro6` and `stanton2b` in the list) the fog takes nothing from the sun.
+4. On `nyx1` the sun takes a part of the fog away by day: `Dissipation.Scale` × 2^−(2^(−`Slope` × (*e* + `Bias`))) less green. *e* is the cosine between up and the sun after a turn of `PhaseShift` × 360° around the axis of the body.
+
+5. Where `atmoParams.ExtendedLightPass` is on (only `nyx1`), the fog changes the light of the sky on all that is under it (WOR-5092). For each colour, *s* is what the fog straight over the place scatters, *d* the same with × (1 − `G`) for the Mie part, and *a*
+   what it absorbs. With *K* = √(3*a*(*a* + *d*)) and *x* = exp(−*K*) the sky gets through by *t* = 2*x* / (1 + *x*² + (0.75 *d* + 1.75 *a*) × (1 − *x*²) / *K*). On a body with clouds the sun that the fog scatters down comes on top:
+   sun × *m* × clamp((*T* − *b*) × *t* × (1 + 0.75 *d*), 0, 1) × `InscatterTint`, with the sun over the fog, *m* the sine of its height (0 to 1), *b* = exp(−*s* / max(*m*, 0.05)) and *T* = (2 + 3*m* + (2 − 3*m*) × *b*) / (4 + 3 *d*).
+   It is in the light of the sky wherever the package reads `air.sky`: with `clouds_3d` 0, in EEVEE, on water and in what a surface reflects. With the clouds on, the ray for the light from all around goes through the fog itself.
+
+**The steps in the fog** (WOR-5092). On a body with low fog each of the 12 steps also has a most length. Step *j* (from 0) ends where the air and the fog in it have an optical depth of 0.15 × 1.4^*j*, and the last one goes to
+the end of the way. Without that a step in thick fog is many optical depths long, and the light comes from its start and not from its middle, where the nodes look. At the start of the step *e* is the extinction there and *g* how much it
+grows for each length of the way, and the most length is 2*c* / (*e* + √(*e*² + 2*gc*)) for the depth *c*, all in green. A step that starts over the fog goes at least to its top, and no step is longer than *c* by the air alone.
+A step that leaves the fog ends at the top over its start, but it keeps at least a fifth of its length without a limit (1/(12 − *j*) where that is more), and the last one all of it: the top in the map can get higher along the way, and without that part all steps end
+in the first kilometres. Where the limit is not reached, the steps are those of a body with no fog, whose nodes did not change. Here each step starts where the one before it ends (`Start After`), so **the chain must stay, with and without clouds**.
+
+The fog follows the sun lamp, as the air does. A camera outside the air sees none of it. The materials of placed objects have it with the turn of the body that the package has: if you turn `<body>`, their fog does not follow.
+If you turn `<body> Clouds`, the fog in the sky, in front of the ground and in front of the clouds turns with it, because that air has the axes of the clouds. The sun on the ground keeps the fog of the body.
+
+**The glow around the sun** (WOR-5078). In the package of an area the sky has the glow that the air pass of the game adds to each pixel with nothing but sky in it: `SunDisc` of `atmoParams`,
+`air.sun_glow` in the record. It is min(lamp × *through* × `intensity` × exp(−*h* / `height_scale`) × *phase*, 128) × the tint of the air. *phase* is that of Cornette and Shanks with the `g` of the glow,
+*through* what the air lets through on that line, and *h* the height of the camera over `air.ground_radius`. That is the rule in the GPU frames of `stanton4` (0.9 to 32 km), `stanton2b` and `nyx1`.
+At a height of some `height_scale` nothing is left of it, so the package of a whole body has none.
+
+- The inner side of `<body> Air` has it (node `Sky With Glow`), so it follows the lamp and the camera, the clouds dim it and the ground hides it. Only what the camera sees directly has it.
+- It ends at the edge of the disc, half of `sun.angular_diameter` from its centre: the star is an object for the game and not sky.
+
+**The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
+the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
+the shell gets them for the place where it starts, with its height in the air (WOR-4995): a mountain has more sun and a darker sky than the land under it.
+
+- A ray for the light from all around finds, on a body with no clouds, the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- On a body with clouds, and while `clouds_3d` is 1, that ray finds **the sky as a camera sees it** (WOR-5073): the air of `air.inside` with the shadow of the clouds in it, and the clouds as a volume in front.
+  So snow under clouds gets their white light and not the blue of a clear sky. With `clouds_3d` 0 it finds `air.sky`, as on a body with no clouds.
+- A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`, and what the soft edge of the day takes, see below. So this shell casts a shadow; that of a whole body does not.
+- On a body with clouds, and while `clouds_3d` is 1, that ray also loses **what the volume of the clouds takes on its way to the sun** (WOR-5082), in 32 steps with the noise at the level of 1 km of the game.
+  `<body> Clouds`, the flat layer, lets such a ray through. It has no small holes, and let through only 0.66 and 0.77 of the sun of the game on the ground near the camera in two frames of microTech. With `clouds_3d` 0 it still gives the shadow.
+- A ray that starts outside the air gets no light on its way out and loses nothing there.
+
+Turn the lamp, and both follow. No other material needs a change: do not add the two to one. The materials of `<body>` and `<body> Area` have a second output for
+Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, from the same two images, and the objects have neither.
+The two lower bands of `air.light` are for the package of a whole body: no material of an area reads them.
+
+**The soft edge of the day** (WOR-5082). For the light on a surface the game takes the sun as a disc that the horizon covers in part (`ComputeSunDiscFraction`), with the angular radius `atmoParams.Shading.SunAngularRadius` of the
+body, *R*. That is not the size of the sun that you see: it is 1 on `ellis3`, `pyro3`, `stanton2a`, `stanton3b` and `stanton4`, 0.15 on `stanton1b`, 0.1 on `pyro2` and 0.05 on all others. With the sine *h* of the height of the sun, a place at
+*r* radii of `air.ground_radius` and *e* = 1 / *r*, the part of the sun is smoothstep(−*eR*, *eR*, *h* + √(1 − *e*²)). On the ground of microTech that is 0.5 at the horizon, 0.84 at 30 degrees and 1 only straight above.
+On a body with 0.05 it is 1 from 3 degrees up. It is in the sun on the ground in `air.light`, in what the shell of an area lets through, in the ground in EEVEE, and in the lit ground of `planet.display.light_on_ground`.
+It is not in `air.inside`: the sunlight in the air and on the clouds does not have it. Six GPU frames of microTech and one of Hurston have this factor within 1 %, two of them from space. The one exception is the ground under 2 km from the camera in one frame: 0.60 by this rule and 0.64 in the frame.
+
+To water, and to what a surface reflects, comes the even light of the sky, `air.sky`, also on a body with clouds. That was not compared with the game.
+
+The game does the same with a picture of all directions around the camera (a light probe), which takes the place of its sky light on the ground. It makes that picture from time to time, so
+it can be older than the frame. In one frame of microTech the numbers fit a picture from before the shadow of the clouds was there (nobody saw the game make it): from above it was 1.35 (red), 1.23 (green)
+and 1.08 (blue) times as bright as in a frame 7.5 minutes later. The package has no such delay.
+The table for many times scattered light in `air.inside` has the clouds in the air, and that of `air.sky` has not. So also at a clear place of a body with clouds the light from all around is a little less blue than `air.sky`:
+on flat ground 0.060, 0.097, 0.122 and not 0.061, 0.111, 0.179 on microTech.
+
+`air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
+and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
+`crates/starbreaker-nodes/src/planet_air_inside.rs` has the exact place of each texel. `air.sky` is 128 × 64, one band with the same columns and rows: the light
+of the sky on flat ground, without the clouds in the air. Heights are in the air of the game, whose ground has a radius of 6360 km: on `nyx1` a place at 1741 m
+is at 11.07 km there.
+
+Light for a sun of 1 in front of the air, red, green and blue, on `nyx1` at 1741 m, in a GPU frame and in the package:
+
+| | Sun | Sky |
+| --- | --- | --- |
+| Game | 0.741, 0.557, 0.365 | 0.120, 0.167, 0.322 |
+| Package, at the height of the place | 0.743, 0.557, 0.366 | 0.121, 0.168, 0.325 |
+| At height 0 | 0.659, 0.455, 0.265 | 0.165, 0.209, 0.359 |
+
+**Limits**
+
+- In the package of a whole body the camera must be outside the air. From the inside the shell shows nothing.
+- The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`), and in the package of an area in the
+  node before `Sky On All` in that of the air. Change them there too when you change the lamp.
+- An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
+  own material needs the group `SB Air In Front`. The [objects of an area](#objects-of-an-area) have it, a ship that you add does not.
+- EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
+  too bright or too dark: it reads a smaller copy of the images there.
+
+### Clouds
+
+Eleven bodies with a package have clouds: `nyx1`, `pyro1` to `pyro5`, `stanton1`, `stanton1b`, `stanton2`, `stanton3` and `stanton4`. The game draws them as a volume
+(`PlanetVolumetricClouds` shaders, `volCloudParams` of the container). The package has them as a volume for the camera in Cycles, see [Clouds as a volume](#clouds-as-a-volume),
+and as one flat layer for all else, which the rest of this section is about. No pattern is made up: all of it
+comes from the maps and the noise of the game.
+
+**Use**
+
+- The object `<body> Clouds` is a sphere around the air and a child of the body. **Its rotation around Z moves the clouds** over the ground. Their light and their shadow follow.
+- It is in the collection `<body> Clouds`. **The check box of that collection** takes the clouds out of the view and the render.
+- The air of a body with clouds is in the collection `<body> Air`, **which must stay above `<body> Clouds` in the outliner**. EEVEE draws objects with the same centre in that order,
+  and with the air last the clouds of a gas giant are gone.
+- Three empties, `<body> Clouds Sun X`, `Sun Y` and `Sun Z`, are its children and turn with the lamp. The material finds the way to the sun with them, as for the water.
+
+**Which state it shows.** In the game the clouds of `nyx1`, `pyro1`, `pyro3`, `pyro4`, `stanton1`, `stanton1b`, `stanton3` and `stanton4` change while it runs: the wind moves the
+property map, and a stencil map and a type map that stay at their place change it. The package shows the start: the maps of the game files with no drift.
+No sun and no weather come into it: the wind map is empty on each body. `ellis3`, `pyro2`, `pyro5` and `stanton2` have clouds that do not change.
+
+**The size of the property map.** For a body whose clouds change (`changes_in_game`) the game makes its own copy of the property map with 2048 x 1024 texels (`GlobalPropertyMapGenCS`). A file of
+2048 x 2048 loses half of its rows: each pair becomes its mean. The package does the same before the stencil and the type offset, in `clouds.exr` and in `clouds.volume.property_map`.
+This is seen in GPU frames of microTech and Hurston. ArcCorp and Pyro I have a file of 1024 x 1024 and no frame shows their copy: the package leaves such a file as it is.
+Clouds that do not change, such as those of Crusader, use the file as it is.
+
+**Cloud time.** The clouds at *t* seconds, where 0 is the start of the game (its engine clock, not the time of day), with *turn* = `clouds.wind.turns_per_second` × *t*:
+
+1. Read the property map at `u` + its own shift + *turn*. The stencil map and the type offset map stay at their place. `clouds.exr` already has the stencil in it, so to turn that image is only close.
+2. Read the shape noise at the point turned around the north axis by 360° × (the shift of the file + `clouds.wind.noise_ratio` × *turn*), counterclockwise seen from the north. The erosion noise does not turn with the time.
+
+`turns_per_second` = −(`WindSpeed` / 3.6 / 6) / (2π × (`air.ground_radius` + `clouds.top_height`)), 8.33 metres per second for microTech. The shader gets the finished shift,
+`GlobalPropertyMapUOffset`: the 6 is in no shader and in no setting of the clouds. It is measured in 5 GPU frames of microTech and Hurston, up to 574 seconds. Only Hurston has a shift in its file, 0.3.
+A fixed wind also leans both noises. It does not depend on the time, see [Clouds as a volume](#clouds-as-a-volume), step 4.
+
+In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Drivers in the materials of the clouds read it: give it keyframes, and the clouds move.
+The volume follows the two steps above. The flat layer turns as a whole, which is only close.
+The add-on shows it in its panel, with buttons that move it and a button for a keyframe. It writes only this property.
+
+**Flat or 3D.** Two custom properties of `<body> Clouds` say what a camera in Cycles sees:
+
+| Property | For a camera | Start | 1 | 0 |
+|---|---|---|---|---|
+| `clouds_3d` | in the air | 1 | the volume | no clouds, no shadow of them in the air, and no light from them on the ground: the flat layer shows nothing from inside, but gives its shadow on the ground. Much faster |
+| `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
+
+**The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
+
+1. The property map at (`u` + its own shift, `v`) gives a type, a place on the tint gradient and a cover. The type offset map is added to the type, and the stencil map is a factor on the cover.
+2. The type map has a column for each type and a row for each depth: density, shape, kind of noise and occlusion.
+3. The shape noise and the erosion noise cut into the density. They are read at the level that belongs to the size of a texel, where they are almost even.
+4. `clouds.exr` has in red the sum of the density × the length of the step (*D*), in green that of the absorption at thin places (`EdgeAlbedoControl`, *G*), and in blue the mean occlusion (*AO*).
+   The occlusion at a point is *o* / (*o* + (1 − *o*) × `Strength` × (1 + (*shaped* − 1) × `LocalInfluence`) × cover), where *o* is that of the type map and *shaped* the density before the erosion.
+   `Strength` and `LocalInfluence` come from `Ao`. A file with no `Ao` has 5 and 0.5, the numbers that the game uses for microTech. With no cloud the occlusion is 1.
+   Lengths are kilometres of the game, which makes each body a planet of 6360 km.
+
+**The light.** A `way` is the length of a line through the layer in thicknesses *h* (in radii of the layer): (2 + *h*) / (√(*m*² + 2*h* + *h*²) + *m*), where *m* is the cosine between the line and up.
+
+1. The depth to the viewer is *V* = (extinction × *D* + *G*) × way to the viewer, that to the sun *S* = the largest of the three extinctions × *D* × way to the sun: one number for the three colours, `BetaExShadow` of the game. The clouds let exp(−*V*) through.
+2. With mean(*x*) = (1 − exp(−*x*)) / *x*, each octave *i* gives cⁱ × (*b* × mean(*V* + aⁱ*S*) × *T*^(aⁱ) + (*f* − *b*) × mean(*V* + (aⁱ + 1) *S*) × *N* × *T*^(aⁱ + 1)). *f* and *b* are the phases of Henyey and
+   Greenstein for `FwdEccentricity` and `BwdEccentricity` times eⁱ. c and e are `OctaveContribution` and `OctaveEccentricityAttenuation`, a is the larger one of `OctaveAttenuation` and c. *T* is what the air lets
+   through from the sun. With `UseSunlightOctaveAttenuation` off (`nyx1`) both powers of *T* are 1.
+   *N* is `clouds.forward_through`: exp(−(extinction × density + edge absorption) × `LocalAsymmetryEstimateUnitLength`), a mean over the body.
+3. The light is scatter × *D* × way × (sum of the octaves × `air.sun_color` × lamp + *AO* × mean(*V*) × even light) × tint × `clouds.light_tint`. *T* and the even light, which the air scatters many times, are those at `clouds.light_radius`.
+
+The shell is around the air, so its light has the air in front of the clouds in it. The images `cloud_air_*` are made and read as those of the [air](#air), with the
+ground at `clouds.light_radius`. The two lower bands of `cloud_air_light` are *T*, without `air.sun_color`, and the even light there, with it. The clouds give shadow: a ray to the sun is
+dimmed by exp(−the largest extinction × *D* × its way), the same in each colour and with no *G*, as in the shadow map of the game (`PlanetVolumetricCloudsShadowGen`).
+
+**Limits**
+
+- The camera must be outside the shell of the flat layer. From the inside it shows nothing. The volume works from each place.
+- **microTech** next to a GPU frame of the game (Cycles, same camera and sun): the clouds are at the same places. The light of the package against that of the game, red, green and blue:
+  in the thickest clouds (the game lets less than 2 % through) 1.14, 1.12, 1.06; at 2 to 10 % 1.01, 1.03, 1.05; at 10 to 30 % 1.05, 1.02, 1.02. Nothing in the rule is fitted to that frame.
+  In the thickest clouds the flat layer is the cause: the same rule in a volume, with the even light of air with no clouds, gave 0.96, 0.97 and 1.03 for the light of the clouds.
+- **Hurston** next to a GPU frame, in the same way: in the thickest clouds 0.98, 1.01, 1.02; at 2 to 10 % 0.87, 0.91, 0.94; at 10 to 30 % 0.85, 0.88, 0.90; the whole lit disc 0.95, 0.99, 1.00.
+- **Crusader** next to a GPU frame, in the same way: the bands are at the same places, and the whole lit disc has 1.06, 1.02 and 1.03 of the light of the game. Nearly all of that disc is thick cloud.
+  With the sun low (cosine 0.1 to 0.3) it is 1.00, 1.09 and 1.05, with the sun high (over 0.6) 1.07, 1.01 and 1.02. The game has more small detail.
+  Before `air.sun_color` (WOR-4880) and the 4 orders of scattered light (WOR-4881, see [Air](#air)) it was 0.91, 0.65 and 0.79, with the colour alone 0.89, 0.80 and 1.00: too red, with too little green.
+  The flat layer explains the rest: by calculation it has about 1.11, 1.04 and 1.03 of the light of a volume there (WOR-4878).
+  An older screenshot has blue-green clouds. That is not their colour: the screen still had the display table and the exposure of deep space (WOR-4761).
+- `BetaEx` and `BetaExShadow` were read from GPU frames of three bodies (WOR-4761). `BetaEx` is `Beta` / 0.9 for each colour: 0.333, 1 and 1 on `stanton2`, 0.667, 0.778 and 0.889 on `stanton1`.
+  `BetaExShadow` is the largest of the three: 1 and 0.889. On `stanton4` all are 0.556. It counts only where the clouds have a colour (`stanton1`, `stanton2`, `pyro5`).
+- The rule for a is seen on one body: for microTech, with an `OctaveAttenuation` of 0.25 and an `OctaveContribution` of 1, the game uses 1. `nyx1` has the same two numbers. On all other bodies both are 0.5, so the rule changes nothing there.
+- That the two powers of *T* are 1 with `UseSunlightOctaveAttenuation` off is not seen in a frame. Only `nyx1` has it off.
+- *N* is one number for the body. On microTech one number for each texel changes the light by less than 0.5 %. The spread is largest on `pyro4`: 0.59 to 0.93 around 0.71.
+- `stanton2`, `pyro2`, `pyro5` and `ellis3` have no `Albedo` in their data. The package takes 0.9, the value in each file that has it, for each colour.
+  A GPU frame of `stanton2` has it too; the other three were not seen in a frame.
+- The stencil and the type offset turn with the shell. In the game they stay at their place while the wind moves the property map.
+- Not in the package: relief and shadow of one cloud on another, and the factors that the game has only for the shadow (`OpticalDepthControl` and `Strength`).
+- The strength and colour of the lamp are numbers in this material too (`Air Light` and `Cloud Light`).
+
+### Clouds as a volume
+
+`clouds.volume` of `scene.json` has what a material needs to go through the clouds step by step, as the game does. The rule is that of `crates/starbreaker-3d/src/planet/clouds.rs`.
+The images are PNG files with 8 bits. Each channel is a linear number, **alpha too: it is not an opacity**. Rows count from the top.
+
+| Key | What it is |
+|---|---|
+| `property_map` | By longitude and latitude, it repeats. Red: type, green: place on the tint gradient, blue: cover. The stencil is not in it. Its size is that of "The size of the property map" above. |
+| `still_map` | By longitude and latitude, it repeats. Red: type offset, green: stencil. `null`: 0 and 1. |
+| `type_map` | The type across, the depth in the layer down, held at its edges. Red: density, green: shape, blue: kind of noise, alpha: occlusion. |
+| `tint_gradient` | EXR, linear: its first row is the colour by the place on the gradient. `null` for a body with no tint. |
+| `shape_noise`, `erosion_noise` | `image`, `size` (width and height), `slices_across`, `levels` (`side`, and `top`: its first row), `tiles` (repeats for each kilometre of the game), `level_bias`, `range` (what 0 and 1 stand for). |
+| `game_kilometres` | Kilometres of the game in one metre of the body: 6360 / `air.ground_radius`. |
+| `shift` | The shift of the file: `GlobalPropertyMapUOffset`, a part of a turn. |
+| `improved_shaping` | `UseImprovedCloudShaping`. If it is off, the cover is 1 and only red of the shape noise counts. |
+| `shape_control`, `erosion`, `detail` | `ShapeFactorControl`, `ErosionScale`, and `DetailedDensityBlendInScale` and `…Bias`. |
+| `lean` | `turns`: the turn of both noises at the top, a part of a turn. `scale`, `bias`: `ShapeImpactScale` and `ShapeImpactBias`. |
+| `edge`, `occlusion` | `EdgeAlbedoControl` and `Ao`, for each kilometre of the game. |
+| `extinction_to_sun` | The largest of the three numbers of `clouds.extinction`. |
+| `sun_map` | How the game keeps the sunlight in the clouds, see "The depth to the sun" below. `weight`: `OpticalDensityWeight`. `deepest`: −ln(`FullShadowTransmittanceThreshold`). `to_ground`: the body has a low fog. `near`: `LocalShadows` with its `steps`, its `length` in metres and its `growth` (`Nonlinearity`), or `null` where it is off. |
+| `local_length` | `LocalAsymmetryEstimateUnitLength`, in metres. |
+| `phases` | The numbers of the octaves as the package uses them. `air_octaves` is `UseSunlightOctaveAttenuation`. |
+
+Scatter, extinction, heights and the tint of the light are in `clouds` itself, for every body, also those with a coloured extinction (`stanton1`, `stanton2`, `pyro5`).
+
+**The image of a noise.** Each level is a cube with `side` texels. Its slices are in cells of `side` + 2 texels, `slices_across` in a row, from the row `top`. The cell of slice *z* has that slice in red and green and slice
+*z* + 1 in blue and alpha; the slice after the last is the first. Around each cell is a border of one texel from its other side, so a linear filter repeats.
+To read the noise at (*x*, *y*, *z*), each from 0 to 1 for one repeat: with *d* = *z* × `side` − 0.5, read the cell of slice ⌊*d*⌋ modulo `side` at 1 + *x* × `side` across and 1 + *y* × `side` down, in texels from its corner,
+and mix red and green with blue and alpha by *d* − ⌊*d*⌋. A noise with one channel has it two times.
+
+**The density** at the point *p*, in kilometres of the game from the centre, with the depth *d* from 0 at the top of the layer to 1 at the bottom:
+
+1. Read `property_map` at `u` + `shift` + *turn*, see "Cloud time" above, and `still_map` at `u`. The type is red + type offset, the cover is blue × stencil.
+2. Read `type_map` at (type, *d*): density × cover = *g*, *shape*, *kind*, *o*.
+3. *low* = 1 − clamp(*g* × `shape_control` × (1 − *shape*)). With *low* = 1 there is no cloud.
+4. **The lean.** *q* = *p* turned around the north axis by 360° × `lean.turns`. *e* = the direction of the mix of *p* and *q*, with the length of *p*. The part of *q* is clamp(`lean.bias` + `lean.scale` × *shape*) × (1 − *d*).
+5. Read the shape noise at `tiles` × (*e* turned by 360° × (`shift` + `clouds.wind.noise_ratio` × *turn*)). Put each channel into `range`, clamp it, and mix them by *kind*: *n*. *shaped* = clamp((*n* − *low*) / (1 − *low*)).
+6. Read the erosion noise at `tiles` × *e*, in red: *w*. *cut* = `erosion` × mix(1 − *w*, *w*, *kind*). The density is clamp((*shaped* − *cut*) / (1 − *cut*)) × mix(*g*, 1, clamp(`detail.bias` + `detail.scale` × *shape*)).
+
+The level of a noise for a length *l* between two pixels, in kilometres of the game, is log₂(*l* × `tiles` × `side` of the first level) + `level_bias`. The occlusion is that of "The layer", step 4.
+
+`lean.turns` = −`MaxOffset` / (2π × (`air.ground_radius` + `clouds.top_height`)). The game binds this turn in GPU frames of microTech (−10 / 1012 radians), Hurston (−5 / 1015) and Crusader (−35 / 7618), which has no wind.
+It was not seen for a wind under 0, which only ArcCorp has.
+On microTech it moves nothing: its part is over 0 only for a shape value under 0.2, and each cloud of its type map has more. Pyro I and Pyro IV have the `MaxOffset` 0.
+
+**The depth to the sun** of a point in the clouds (WOR-5097, WOR-5100). The game keeps the sunlight along each ray of the sun in a map, as only 4 cosine waves. So the light is smeared along the ray, and a cloud **behind** a point darkens that point too.
+The exact depth gives the clouds themselves 1.2 to 1.4 times the light of the game with the sun 6 degrees over the horizon. Lengths are kilometres of the game, along the ray of the sun that goes through the point:
+
+1. The waves start at the first cloud of the ray. They end at the ground if the ray meets it and `to_ground` is on, because the low fog counts as cloud there. If not they end at the last cloud of the ray. The case of a body with no low fog (`stanton2`, `pyro2`, `pyro5`, `ellis3`) is not
+   compared with the game.
+2. *t*(*x*) = exp(−*depth* / `weight`), with the depth from the sun to the part *x* of the way from that start to that end: the largest of the three numbers of `clouds.extinction` × the density × the way.
+3. *c*ₖ = 2 × the mean of (*t*(*x*) − 1) × cos(*k*π*x*) over that way, for *k* = 0 to 3. The value at *n* is *v* = 1 + (*c*₀ / 2 + Σ *c*ₖ cos(*k*π*n*)) × clamp(*n* / 0.01).
+4. *n* is the place that is `near.length` nearer to the sun than the point, held from 0 to 1. The depth of the map is −`weight` × ln(*v*), from 0 to `deepest`. With no cloud, or with *n* = 0, it is 0.
+5. On top comes the real depth of the last `near.length`, in `near.steps` steps. Their edges are at (2^(`near.growth` × part) − 1) / (2^`near.growth` − 1) of it, and each reads the density in its middle.
+
+`near.length` in kilometres of the game is that in the file × `game_kilometres`: GPU frames of `stanton1`, `stanton2` and `stanton4` have it. `pyro2` also has a running mean of the density along the ray
+(`OpticalDensityMovingExponentialAverageWeight` 0.3), which the package does not have.
+
+**In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_sun.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
+The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
+Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship, and for the rays that bring the light from all around to a surface in the air.
+Reflections and EEVEE have the flat layer, and so has the shadow in the package of a whole body. In an area the volume gives the shadow on surfaces in the air, see [Air](#air).
+
+| Object | What it is | Pass index | Material | It draws for a camera |
+|---|---|---|---|---|
+| `<body> Clouds Inner` | a sphere at the bottom of the layer | 1 | `<body> Clouds First` | under the layer, with its back faces |
+| `<body> Clouds Dome` | a ball around the active camera: 20 m, or two times its clip start if that is more | 2 | `<body> Clouds First` | in the layer, with its back faces |
+| `<body> Clouds Top` | a sphere around the layer | 3 | `<body> Clouds First` | over the layer and in the air, with its front faces |
+| `<body> Clouds Rest` | the same, 3 m further out | 3 | `<body> Clouds Rest` | at any place, with its back faces: the clouds behind the last object |
+| `<body> Clouds Space` | a sphere around the air | 4 | `<body> Clouds First` | outside the air, with its front faces, if `clouds_3d_space` is 1 |
+
+- The materials tell the meshes apart by the **pass index** of the object: do not change it.
+- All five are off for shadow and glossy rays, `Clouds Dome` and `Clouds Space` also for diffuse rays, and all five **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
+  Ground, plants, rocks and ships stay on.
+  Blender 5.2.6 and 5.3.1 have that switch and 5.1.2 does not, so these clouds need Blender 5.2 or newer.
+- **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
+  `Clouds Rest` as the instance attribute `starbreaker_cloud_camera`, and the radius of the dome as `starbreaker_cloud_dome`. A ray that starts in the layer at another place has no dome, and `Clouds Rest` draws all of its clouds.
+- A camera within the gap between a flat face and the exact sphere has the dome, so no height is without clouds.
+- There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. Each step waits for all
+  that the one before it keeps (`Edge After Step`). **Keep that if you change the nodes**: without it Cycles has no room for the numbers of 32 steps, draws no clouds, and only the log says so ("out of SVM stack space").
+- Two of the steps, picked at random by what they add to the picture, get the light of the sun. For the depth to the sun the group `SB Cloud To Sun` makes the 4 waves for that point, with no map: 32 steps from the top of the layer to
+  the point and 8 behind it, with the noise at the level of 2 km of the game, and then the steps near the point. Each of these steps waits for the one before it too (`Starts After`).
+- The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
+  The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.
+- A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
+  in Blender's settings: it reads the sharpest level, which needs more samples.
+- Limits: an object that is nearer than the dome has no cloud in front of it. The camera of an area of 4 km has a clip start of 55 m, so there that is 110 m: set a smaller clip start for a flight through the clouds. Far glass or a far leaf in the layer: the ground behind it has only the cloud up to the glass. In a view that is not through the camera, from in the layer,
+  objects and ground have no cloud in front of them; the sky is right.
+
+### Placed objects
+
+`planet export` writes them for an area with `--objects`, see [Objects of an area](#objects-of-an-area). A package without them is as above.
+
+- Each kind is one object: `<body> Rocks`, `<body> Trees`, `<body> Plants` and `<body> Other Objects` (icebergs, piles of snow, junk). Its mesh has one point for each placed object and
+  no face. A kind with no object is not in the file.
+- The points are in metres from the location of that object, which stands near them, in the axes of the body: `starbreaker_rotation` too.
+  The object has the turn from these axes to those of the scene, and the scale 0.001. So the
+  points keep single precision over an area, not over the body.
+- Three point attributes: `starbreaker_rotation` (quaternion), `starbreaker_size` (a factor) and `starbreaker_model` (the number
+  of the model, from 0). A material can read them with the type `Instancer` of the Attribute node.
+- A point also has each value of the table "Values of the object" in `docs/shader-graph-contract.md`, as `starbreaker_<name>`:
+  the colour and the gloss of the soil and of the bedrock, the up direction in the axes of the scene, and how the cover lies on
+  the object (WOR-4758). The game takes them from the climate at the point that spawned the object, so all objects of a point
+  have the same. A place with no cover has 0 for the values of the cover, and its material does not read them.
+  `starbreaker_object_number` is the number of the object itself, 1 to 255, as the game makes it (WOR-4780): a plant takes its
+  tint by it, so two plants of a model can have different colours. `starbreaker_season_offset` (127 / 255) and
+  `starbreaker_health` (1 for the ground cover, 0 for all other objects) move the season of a plant and mix in the colours of a
+  dying one, as the game writes them on microTech (WOR-4833).
+- On a body of tech `V5` a point has the same names, but the game makes the values by another rule (WOR-4877), and there are two more:
+  - `starbreaker_bedrock_color` is the tint of the point: a mix of the soil and the rock colour of the global maps, by the kind of rock
+    and the random number of the point. Only a point that spawned a rock has one, and then its plants have it too. Else it is white.
+    `starbreaker_ground_color_srgb` is the same tint. `starbreaker_ground_color` is the colour of the soil at the object. Both gloss
+    values are 0.5.
+  - The cover is that of the image that the ground has at the point. An object that bends to the ground has the cover of bare rock.
+  - `starbreaker_object_number` is from 0 to 255 and not a whole number: 255 times a random part from the place of the object.
+  - `starbreaker_health` is from 0 to 1, 1 is healthy. A rock has none and gets 0 (WOR-4896).
+  - `starbreaker_place_season` is how far the season of the place is from that of the calendar, in years. `starbreaker_season_offset`
+    is that number plus 0.5, the form that the material of a plant reads.
+  - `starbreaker_ground_height` is the height of the ground at the point, in metres over the radius of the body.
+- The modifier `StarBreaker Placed Objects` puts the models on the points. It has no random node and no `Distribute Points` node.
+  An object far from the camera gets a simpler model, see [Simpler models far away](#simpler-models-far-away).
+- What covers a rock (soil, sand, snow) has textures, so it is not a value: the same rock on two of them is two models. They have
+  one mesh, and each has its own material sidecar, `<material>_cover_<digest>_TEX<mip>.materials.json`, where the digest is
+  that of the textures of the cover. A model whose materials take no cover is one model everywhere.
+- The models are objects of the `scene.blend` of another package, linked from there, so each is stored one time. The collection
+  `<body> Models` has a child collection for each model and is not in the scene. `Collection Info` sorts by name, so the name of
+  a child starts with the number of its model.
+- The viewport shows the box of each model, the render shows the model. To see the models in the viewport, mute the node
+  `Is Viewport`.
+- Such a scene has the see-through limit of every package, 1024 (`transparent_max_bounces` of Cycles). With a low limit, such
+  as the 32 of older packages, thick grass has black patches when the camera is low (WOR-4971).
+
+#### Simpler models far away
+
+The game has up to 5 simpler models for a model (`<model>_lod1.cgf` and on) and shows one of them from a distance on. The package has them, and
+the modifier picks one for each object while Blender runs (WOR-4924). It reads the active camera of the scene, so the models follow a camera that
+moves, turns its lens or has an animation. The points have no distance in them. The choice is the same in the viewport and in the render.
+
+- **Switch.** The input `Simpler Models Far Away` of the modifier is on in a new package. Off: each object shows its full model at every distance. Each of
+  the kinds has its own modifier, so its own switch.
+- **Rule** (WOR-4923). Level n starts at `from[n] × size × zoom` metres, with zoom = 1 / tan(half of the vertical angle of view). An object has the last level
+  that has started. `from[n]` = the number of the game's file (chunk `LODDistance` of the full model) × the ratio of the preset
+  (`nLodRatio`, tech `V5`: `LODRatio`) / 100 × `w_Scattering_LODRatioScale` × 1080 / (2 × `e_LodFaceAreaTargetSize`). The two settings are those of
+  the highest quality in the files `sys_spec_*.cfg` of the game. The 1080 is the height of the picture that the game counts with, not that of the render.
+- **Distance.** From the camera to the nearest point of a box for `V4` rocks and trees (the box around the turned model, in the axes of the body), to the
+  place of the object for `V4` ground cover, and to the sphere around the box of the model for all objects of tech `V5`.
+- The change is sudden. The game blends the two models for a moment.
+- **Pictures.** The last level of some trees is one face that turns to the camera, with a picture of the tree for each direction (shader flag
+  `%OCTAHEDRAL_HEMI`). In the package it is the box of the tree, and its material finds the picture for each ray, see
+  [Box of pictures](#box-of-pictures-shader-graph-contract-version-18). A shadow shows the picture that the light sees.
+- **Cards.** The last levels of other trees are some flat cards that stand across each other, each with a picture of the tree. In the game a card
+  nearer to a point than the bias of the shadow map gives no shadow there. The material of such a card lets a shadow ray through that is shorter than
+  `texel × (tan 18° + 1.5 × tan(angle between the normal of the card and the sun))` (WOR-5057, WOR-5060; node `Shadow Gap`). A texel is
+  `e_ShadowTexelWidthInPixels` (`[default]` of `sys_spec_ShadowMaps.cfg`: 3) pixels of the picture at that distance, so the gap grows with the
+  distance and is 0 with no camera. 1.5 and 18° are start values in the program. The mesh says what a card is (`starbreaker-3d/src/picture_cards.rs`),
+  and the placeholder material of its slot in the mesh file has the property `starbreaker_picture_cards`. Leaves, grass and small plants have exact shadows.
+- **Light on cards** (WOR-5061). The game lights a card by the normal in its texture, `max(0, N·L)`, also when the sun is behind the flat card. The material
+  has the two shaders of grass, but their shares of the colour follow the sun (`starbreaker_to_sun`). When the sun and the normal are on two sides of the
+  card, the shader on the side of the sun, with the normal `M`, has the share `max(0, N·L) / (M·L)`, which is at most 1. The other one has the rest of the
+  light of an even sky, a share from 0.75 to 2. Else, and with no attribute, the shares are those of grass. `use_bump_map_correction` is off. The light
+  that comes through a card (`translucency`) still comes only from the side from which the normal leans away.
+  Limit: the shares know only the sun. The light of a lamp that you add is right on the side of the cards that the camera sees. When the lamp is
+  behind the cards, some leaves are about 3 times too bright and others stay dark (WOR-5057).
+  Limit: the mirrored sunlight (WOR-5095). The game gives it to every leaf with `N·L > 0`, but Cycles only to a card whose sunny side the camera sees,
+  and there about 1.5 times as strong. The game then dims sunlit leaves with a shadow that it looks up in the depth image
+  (`ScreenSpaceShadowsPS`, 0.25 for each hit on a plant), which a material cannot do. So where the cards of a tree cross against the sun, a card with
+  its sunny side to the camera has a line that is too strong. Both halves of the rule belong together: the mirrored light on both sides without that
+  shadow makes the line too strong on all trees. No mirrored light at all puts the line near the game's (a render of the microTech forest frame:
+  from 3.6 to 1.7 times the leaves beside it, game 1.8), but it is not a rule of the game, and all cards of that render get 6 to 9 % darker.
+- A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
+- `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
+  have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
+- The table is the mesh of the object `<body> Model Levels`, which is not in the scene. It has one point for each full model, in the order of the numbers:
+
+| Attribute | Meaning |
+| --- | --- |
+| `starbreaker_first_level` | The number of the first simpler model. The next ones follow it. |
+| `starbreaker_level_1_from` to `starbreaker_level_5_from` | `from[n]` in the unit of the points (metres). Infinity: there is no such level. |
+| `starbreaker_box_center`, `starbreaker_box_half` | The box of the model in its own axes. Half of 0: the distance is to a point. |
+| `starbreaker_radius` | The radius of the sphere, for size 1. 0: no sphere. |
+
+A package from before has no table and no switch, and opens as before.
+
+#### Smaller textures far away
+
+The game reads smaller sizes of a texture far from the camera. Blender reads the full image at any distance. Snow, sand and soil lie on a rock by
+the slope of its small bumps, so each far pixel was a mix of snow and rock: grey, where the rock of the game is white (WOR-4925).
+
+- **Which materials.** Each material of the package with the models that takes a cover (`cover` in the table of its shader family), with or without one.
+  All others, and all materials of other packages, read the full image.
+- **Which textures.** Each one that the first UV set moves over an area. Its node is the group `SB Mip <image>` with an image node for each size, not an Image
+  Texture node. The smaller sizes are packed PNG files in the `scene.blend` of the models (`starbreaker-nodes/src/mip_chain.rs`). A
+  texture whose file cannot be read this way stays full, and the export says so.
+- **Rule** (`starbreaker-nodes/src/far_texture.rs`). `level = log2(size × pixel × √density × repeats)`, not below 0: one texel is as large as one pixel.
+  `size` is the width of the exported image, `pixel` the length of one pixel of the picture on the surface in the metres of the model, `density` the
+  [UV density](#uv-density) and `repeats` how often the material repeats the texture. The game's graphics card does this: the shader reads with no
+  bias and with 16 times anisotropic filtering, which takes the short side of the pixel. The game loads one size more than that (WOR-4923), so
+  what it loads does not limit the picture.
+- **Repeats** come from the graph and the values of the material. Where the graph multiplies them by a value of the object, as the layers of a rock by
+  its `size`, the level follows that value of each object. A texture whose repeats change with the object in another way stays full, and the export says so.
+- The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
+  the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
+- **Order of the nodes in `SB Mip <image>`.** The smallest size first, and each image just before its mix, which is one of colours. Cycles runs the nodes in this
+  order and has 255 places for the results that wait. With all images first, a rock with full images needs more, and Cycles draws it black (WOR-5028).
+- **Distance.** That of each point. The game takes one distance for the object.
+- `planet export` writes the full image (`_TEX0`), so the sizes start with that of the game. In a package from before WOR-5028 (`_TEX2`) they start at a quarter of it.
+- A scene with no camera, and a panorama, read the full images.
+
+### Sun, world and camera
+
+- The light is one sun lamp with the direction, colour, strength and angular diameter of the record. The
+  brightness comes from the curve of the star, see
+  [System skybox index](#system-skybox-index-dataskyboxesjson). The game's diffuse light is albedo × light with no division by π;
+  Blender divides by π, so the lamp has π × `brightness`. Where the lamp stands has no effect.
+- On a body with `SunIntensityByAltitude` on (`nyx1` only) the sun gets brighter on the way down. With `S` the luminance of the light of the star
+  (weights 0.2126729, 0.7151522, 0.072175), the luminance is `Intensity × (S / Intensity)^t`, with
+  `t = clamp((height − LowAltitude) / (HighAltitude − LowAltitude), 0, 1)` and the height of the camera over the sphere in kilometres. The colour stays.
+  `sun.altitude_factor` is that luminance divided by `S`. The lamp, the air and the clouds all have it. It agrees with 13 heights in the game to 0.01 % (WOR-5001).
+  The package has the sun for its own camera: it does not change when you move the camera in Blender.
+- The world is the sky of the star system, with the strength of the `world` record.
+- The camera is a choice, not game data: a 50 mm lens on a 36 mm sensor, 1920 × 1080, the disc on 80 % of the
+  height, as far north as the sun and 45° to the east of it, so that day and night both show. It sees from
+  1 % of its height above the ground to twice the distance to the far side of the body.
+
+### Display
+
+`scene.blend` shows the scene as the game shows it (WOR-5002): a compositor tree with the light meter, the exposure, the local exposure, the colour chart
+and the curve of the game, and the view transform `Standard` for the sRGB scale of the screen. `docs/game-tone-map-and-exposure.md` has the rules. The compositor is on for
+renders and for the 3D views in the rendered mode.
+
+- **The scene around it.** Renders go through the compositor (`use_compositing` is on). The scene has the render views `left` and `right` of a new Blender file: without them
+  Blender 5.3 crashes when a 3D view reads the image of the chart.
+- **One switch.** The compositor tree `Display` has a Switch node `Game Display or AgX`. On, the default, is the display of the game. Off is the AgX view of a new Blender
+  file, equal to it within 0.01 of 255. No other setting changes: with the switch off the scene keeps the view transform `Standard`, because the tree takes its effect back.
+- **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
+  `display.light_on_ground`, the input `Light On Ground` of the node `Game Display`. In the scene it follows the lamp `Sun` when you turn it or change its
+  strength (WOR-5079). It does **not** follow the colour of the lamp, and it stays the number for the camera of the package when you move or turn the camera.
+- **How it follows the lamp.** A driver gives `(a + b * x + c * y + d * (x * x - y * y) + e * 2 * x * y) * strength`, where `(x, y, z)` is the way to the sun. `a` to `e` are the
+  custom properties `meter_light`, `meter_light_x`, `meter_light_y`, `meter_light_xx_yy` and `meter_light_xy` of `Sun`; each has a driver with a curve over `z`, the sine of the
+  height of the sun. It has no Python call, so it needs no add-on and works with scripts turned off. At the sun of the package it gives `display.light_on_ground`; at another sun it is within 1 % of the rule below.
+  `Sun` must keep the scale 1. A package from before WOR-5079 has the fixed number. To type in a number of your own, delete the driver of the input first.
+- **Light on the ground** (WOR-5032, `crates/starbreaker-3d/src/planet/light_meter.rs`). The game measures a small ball in the scene, and the side to the camera counts more.
+  Of a light from the direction `l` it takes the part `1/4 + c·l / 6`, where `c` is the way from the scene to the camera: 1/12 to 5/12. For an area the lights are the sun
+  through the air at the height of the camera, and the ground and the sky on all sides of the camera. The ground has its hills and its far colours, in the
+  sun and the light of the sky. For a whole body it is only the sun: the body itself is less than 1 % of the light there. A package from before WOR-5032 has
+  sun / 4 + the light of the sky, and sun / 4 for a whole body.
+- **The 3D view.** Through the camera a 3D view shows the display only inside the camera frame. The 3D view shows plants as plain white boxes (WOR-4696), and these boxes also
+  change the exposure there.
+- **The Auto Exposure button of the add-on** reads `Light On Ground` from this tree for its own meter. It turns the display on and sets the exposure of the view to 0, so
+  that the scene has one exposure (WOR-5018). The add-on finds the tree by the input `Light On Ground` and the label `Game Display or AgX`: a change of these names changes `runtime/view_exposure.py` too.
+- **Chart.** The entities of the game with a `ColorGradientComponentParams` name the charts, each with a `priority` and a `radius` in metres around its container. The package has the one of the
+  highest priority whose radius holds the camera: first those in the container of the body, then those in the container of the star. When no chart holds the camera it is the
+  one that the program of the game names, `default_hcc.dds`. Stanton has no chart for the system, so the whole bodies there have that one.
+- **Image of the chart.** 32 slices of 32 × 32 side by side. Red goes to the right in a slice, green goes down, and blue goes from slice to slice. The place of a light `c` (0 to 25) is
+  `31 × (1 + log2(c / 25 + 2^−13.5) / 13.5)`. A chart of the newer kind (`_hcc`) is that image in the game data. One of the older kind (`_cch`, 16 × 16 × 16, sRGB) is made into it by
+  the rule of the game's shader `GradingLutGenCS`.
+- The package of a star has no such display: it is shown through AgX, as before.
+- **Tested in Blender 5.3.1 only.** The data of the nodes was recorded in Blender 5.3. Blender 5.1, the oldest that the add-on supports, was not tested.
+
+Not as in the game, or not known:
+
+- The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not. So the disc of the sun in an area can be its brightest pixel.
+  With a light of 16 added to pictures of microTech, the sun at 30, 6 and 1 degrees in a view of 70 degrees, the picture half of the meter moves by 0, 0 and 0.14 stops.
+- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`). Places in the shade of a hill get no sun, which makes its mean 2 to 5 % smaller.
+  The package has the value of a place in the sun, with no objects, no shadows and no air in front of the ground. With the camera and the sun of three frames, package and game:
+  `nyx1` 7.19 and 7.21, `stanton4` 0.450 and 0.427, `stanton2b` 0.501 and 0.514.
+- The game takes a picture of the ground and the sky (a light probe) when you arrive at a place, and it can do that before the ground has its colours. Then the picture of the
+  game is darker than that of the package: in one frame of Nyx I the light is 11.8, and about 9 by our rule (WOR-5048). The package has the light after the ground has loaded.
+- The exposure of the game moves slowly to a new value. The tree has the end value at once.
+- Bloom, lens flares and grain are not there.
+- `stanton1b` has two charts of one priority. The package takes the one with the smaller radius there; what the game does is not known.
+- The exposure from space and on the night side was not compared with a frame.
+
+### Area of the ground
+
+`starbreaker planet export <body> <output> --at <place> --width <km> [--detail <m>]` writes a package with the real height and
+colour of one square area of the ground (WOR-4737). It has the ground only: no buildings, and rocks, trees and plants only with
+`--objects`. A package with no area is as above: nothing in it changes. A body of tech `V5` gives the same package after its own rules, for the
+ground and for the objects.
+
+- `--at` is the name of a place on the star map, such as `"New Babbage"`, or `latitude,longitude` in degrees, such as
+  `36.21,-146.98`. North and east are positive. The longitude 0 is at +X of the body and 90 at +Y.
+- `--width` is the width of the square in kilometres.
+- `--detail` is the distance from one point to the next in metres. Without it the command takes the finest that fits: the larger of
+  the detail of the game's ground tiles and width / 4000. A finer number than that of the tiles is raised to it, for there is nothing more to show.
+  On a body of tech `V5` the images of the rock are the finest: 0.06 to 0.13 m.
+- `--season` is the part of the year in the middle of the area, from 0 to 1. Without it the season is 0. The scene has it as `starbreaker_season`, and the plants of the
+  ground far away have the colours of it (bodies of tech `V5`). It is the season that the game has at the camera: the year of the calendar plus 0 at the north pole to 0.5 at
+  the south pole (`0.25 * (1 - sin(latitude))`). So a place in the area north or south of the middle has a little less or more of it.
+
+The command first prints the points, the memory that Blender needs and the size of the file. `plan_area` in
+`crates/starbreaker-3d/src/planet/ground/area.rs` works them out, and the app can call it too. The command stops, says why and writes nothing when:
+
+- the area has more than 4000 points on a side (16 million points);
+- it is wider than π/4 of the radius of the body;
+- the body is a star or a gas giant, or its ground tiles are not known;
+- the body has no place of that name.
+
+**Package.** `Packages/<body>_<latitude>_<longitude>_<width>km/`, for example `stanton4_36.21_-146.98_10km`, next to the package of the body.
+The images in `Data/` are the same files. The colours of the ground are in the mesh and need no image. The folder also has the three images
+of the ground textures, see "Ground textures".
+
+**Scene**
+
+- The origin is the ground at the centre of the area, or the sea where the ground is under it. +X is east, +Y north and +Z up. One unit is 1000 m as in each planet package.
+- `<body> Area` is the ground: the square, and rings around it. `<body>` is the smooth rest of the sphere, with its centre far under the origin. The
+  two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
+  This package always has the three empties `<body> Sun X`, `Y` and `Z`: the haze over the ground finds the way to the sun with them.
+- `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages). The glow around it is in the [air](#air). The soft ring
+  around it in the [display](#display) of the game is the local exposure: a dark pixel gets some of the light around it.
+  Cycles does not show a lamp to the camera. The disc stands 3 radii of the body from the origin, behind the air and the clouds, and has the `angular_diameter` of the record there. So the
+  materials of the air and the clouds dim and colour it, and the ground hides it. Only the camera sees it: the lamp is the one light of the sun. Its parent,
+  the hidden empty `Sun Disc Turn`, has the rotation of the lamp. A camera whose clip end is nearer than the disc does not show it. It has the light of the star, without `sun.altitude_factor`:
+  what the game does with the disc on such a body (`nyx1`) was not compared with a frame.
+- Each ring has steps two times as wide as the ring inside it. Where two rings meet, the wide faces are cut so that they use all the points of the fine side.
+- The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. It gives the light of the haze, and without the setting
+  Cycles takes each face for a lamp: 10.6 GB of memory and 21 s for a render, in place of 3.1 GB and 7 s (6.2 million points).
+- Up to 22.5° from the centre the ground has its full height and its own colours. From there to 45° both go smoothly over to the flat sphere and its
+  colours from space.
+- The sea is flat, at its own height. The ground under it is not in the mesh.
+
+**Height.** The rule of the game for its ground tiles: the global height map and the local tiles that the climate selects. `ground.rs` has all steps.
+A wide step reads a smaller level of the maps. On a body of tech `V5` more layers come on top (`ground/v5.rs`): the beaches, a middle layer with a
+pattern of some metres, and rock that stands out of the soil by the relief of its images.
+
+**Colour.** The colour tables of the game, with bedrock on steep ground. The colours are in the mesh. Where a step is wider than the pattern of the ground, a
+point has the mean of up to 4 × 4 colours. The game changes the colour with the distance from the camera (WOR-4847), so a point has three colours, and the
+material mixes them with the view distance:
+
+- `Ground Colour Close`: the near table under the ground texture, with only what the texture does to the mean colour. Moss makes the ground
+  green, most other textures change it by less than 10 of 255.
+- `Ground Colour Middle`: the same with the middle table mixed in, which has the colours of plants and stones. It comes in from `MidLUTDist` of the terrain material on
+  (55 m on microTech), and is there in full at 1.5 times that.
+- `Ground Colour`: the near and the middle table with no texture. The texture goes away from 50 to 300 m.
+
+The shares of the middle table and of the texture are means: the game has noise and a pattern there that are finer than the points. A package from before WOR-4847 has
+`Ground Colour` only, with the near table, and stays valid: its material reads that layer.
+
+**Ground textures** (WOR-4946, WOR-4947, bodies of tech `V4`). Nearer than 300 m the ground shows the textures of the game: moss, needles, stones, with their bumps and gloss. The rule was
+measured in WOR-4945:
+
+- All textures lie in one flat mapping from the pole: with `n` as the direction from the centre of the body, the place is `(0.5 + 0.5 * n.xy / (1 + |n.z|)) * repeats`, and
+  the whole numbers do not count. A texture repeats every 2.7 m at the equator and 5.3 m at the poles. As the game does, the material does not hide the repeats.
+- The climate of a point (`Ground Climate`) is a place in the table of the types. The material takes one entry and mixes none. In the last tenth of an entry a random part of the
+  render samples takes the next one. Bedrock has a type of its own.
+- The texture is an overlay on `Ground Colour Bare`, or from `close_to_middle` on on `Ground Colour`, and fades out from 50 to 300 m. `Ground Colour Close` and `Ground Colour Middle`
+  have the mean of the texture already, so the material uses them only for a type that is not in the package: a ring can have one that the area has not.
+- The gloss of the ground is that of `Ground Gloss`: red, and from `close_to_middle` on green. The texture is a detail on it: with `a = (1 - gloss)²`, the bumps have the strength
+  `s = sqrt(part) * a_ground / 0.25`, and the result is `a = sqrt((1 - part) * a_ground² + (s * a_texture)²)`. `part` is 1 to 50 m and 0 from 300 m on. So past 300 m the ground has the gloss
+  of its table and no bumps. Before WOR-4947 it had no gloss at any distance.
+- The normal of the texture lies on the normal of the ground, with its two axes along `u` and `v` of the mapping above. Ice of a sea has no bumps.
+- The material reads the level of the texture whose texel is as large as a pixel of the picture of the active camera.
+
+`ground_textures.png` has the types that the points of the area have, and no others, each at 1024 x 1024 with its smaller levels. That is the size that the game has in
+memory. `ground_bumps.png` has the normal and the gloss of the same textures at the same places: red is the normal along `u` and green that along `v`, as `128 + 127 * n`, and blue is the gloss.
+The height images are not in the package: the game moves the ground by them, by about 1 cm and only nearer than 25 m, and the mesh has a point every few metres. A package from before
+WOR-4946 has none of this and stays valid: its material shows the mean colours. One from before WOR-4947 has the colours and no `bumps`.
+
+A body of tech `V5` has no such tables: its colour comes from its global maps of the soil and of the rock, with the bands of the bare rock, snow and beaches, as the game
+has it from 512 m on. `Ground Colour Close` and `Ground Colour Middle` have that colour. `Ground Colour` also has the plants and the rocks.
+
+**Plants and rocks far away** (WOR-4996, bodies of tech `V5`). Far away the game does not draw the plants and the rocks: the colour of the ground has them in it. The exporter has the rule of
+the game (`objects/v5/far_cover.rs`):
+
+- The colour is that of the plants, the scattered rocks and the loose stones, each times the part of the ground that it covers, and the bare ground in the rest. They lie in four layers by
+  their width: 8 m and more, 2 to 8 m, 0.5 to 2 m, and less. A higher layer hides the lower ones.
+- What grows or lies at a point and how much of it comes from the rule that places the objects, so the far ground has the species of the objects near the camera. Each level of points has its
+  mean, not its single plants. Loose stones have the colour of the bare ground.
+- The colours of a species are those of its `farLUTPath`, or of its `farLUTPathGroundCover` for its ground cover if it has one. The image has two years of 32 colours, row by row: the first is
+  that of a healthy plant and the second that of an ill one. Far away the health comes from the temperature, and from the rain only where it is too dry.
+- Where snow lies or the layer of bare rock shows, there is nothing on the ground.
+- From 160 to 200 m (`to_far`) the material lays them over the ground with its textures. The alpha of `Ground Colour Close` is the part of the ground that one sees between them.
+- The season of these colours is that of the export and is part of the points. A change of `starbreaker_season` in Blender changes the plants that are objects, and not the ground: for another
+  season of the ground, export the area again with `--season`. A material cannot do it: a point would need the cover and the colours of each of its species.
+- A package from before WOR-4996 has the bare ground at every distance and stays valid.
+
+Compared with the game on Nyx I, as the mean colour in 255 steps: the plants on four tiles of 488 m, 0.8 to 2 km from the camera, and the whole colour of the ground from 6 to 12 km and from
+12 to 30 km in two seasons are within 5 of 255. **Not proven:** the ground from 160 to 800 m and from 2 to 6 km, for which there was no good picture of the game, and other bodies.
+
+Not in it: the picture with the small plants that the game puts on the ground from 50 to 200 m from the camera. It depends on how far the game draws each
+species, and the rule for that is not known. So without `--objects` the ground nearer than 160 m has no plants.
+
+**Ground textures of tech `V5`** (WOR-4955). The images of the ground that the game adds nearer: stones, sand, soil, rock and snow, with their bumps and gloss. The rule was measured in
+WOR-4949. It is not that of `V4`:
+
+- The ground has cells of about 2 m (`cells.width`: `radius * 2^-round(log2(radius / 2))`) on the six sides of the cube around the body. On the side with the axis `a`, a place is the two
+  other coordinates divided by `|a|`, times `radius / cells.width`. On the sides -x, +y and -z the first of the two counts the other way (`mirrored`). The middle of a cell gives
+  its image: snow, bare rock, loose rock or soil, by the same rule as the colour.
+- An image lies in the flat mapping of tech `V4`, with `repeats` for the whole. The number of the cell gives two random numbers: they move the image, and turn it by 0, 90, 180 or 270 degrees.
+  Images of the class `sand` are not turned. Where the ground of a cell looks to the side, its image lies on the side, one repeat for each `side_repeat` metres of height.
+- A point is a mix of the four cells around it. The material takes one of them for each sample of the render, with the parts of the mix.
+- An image has no colour of its own. Its blue is the part of rock, which mixes `Ground Colour Stone`, or for the class `rock` `Ground Colour Rock`, into `Ground Colour Bare`. Its green is an
+  overlay on the lightness, and its red changes the hue and the saturation (`hue_shift`, `saturation_shift`). Snow has one colour.
+- Where the alpha of `Ground Colour Rock` is over 0.5, the layer of bare rock shows. If none of the four cells has rock there, the point has the image of rough rock.
+- The images fade out where a pixel of the active camera is from 0.25 to 0.5 of a repeat (`fade`). Farther away, and outside the square of the area, the ground has its plain colour, as in a package
+  from before WOR-4955, which has none of this and stays valid.
+
+`ground_textures.png` and `ground_bumps.png` have the form of those of tech `V4`, with the images that the cells of the area have, and no others. They are in the order of their classes: `sand`, `loose`
+(soil and loose rock), `rock`, `snow`. The images of the class `rock` have the blue 255, and those of `snow` are black. The blue of the bumps is the smoothness of the ground, with the
+roughness of the material in it. `ground_cells.png` has a texel for each cell. Red is the image, or `none` outside the area. Green is the side from which the game looks at the cell: 0 from above, 1
+along `v` of the flat mapping, 2 along `u`. Blue is the image that bare rock has for the four cells from this one on, or `none` when one of them has rock. Not in the package: the height of the images (about
+1 cm), the fringe of the snow, and the bumps of the layer of bare rock.
+
+| Layer of the points | Content |
+| --- | --- |
+| `Ground Colour` | Byte colour, sRGB. Alpha is the share of the colours of the area over that of the body from space: 1 in the area, 0 at the end of the rings. |
+| `Ground Colour Close`, `Ground Colour Middle` | The same for ground closer to the camera. Tech `V5`: the alpha of `Ground Colour Close` is the part of the ground that one sees between the plants and the rocks of `Ground Colour`. |
+| `Ground Colour Bare` | With ground textures only. The near table alone, under the texture. Tech `V5`: the ground without the rock in its images, and without snow. |
+| `Ground Colour Stone` | Ground textures of tech `V5` only. The colour of loose rock. |
+| `Ground Colour Rock` | Ground textures of tech `V5` only. The colour of bare rock. Alpha is how much of the ground around the point is the layer of bare rock. |
+| `Ground Gloss` | With ground textures of tech `V4` only. Byte colour, sRGB, not a colour: red is the gloss of the near table, green the same with the middle table mixed in, which has none. |
+| `Ground Climate` | With ground textures of tech `V4` only. Three numbers: the humidity and the temperature, 0 to 1, and how far the ground is over the edge of bedrock. It is bedrock from 0 on. |
+| `Ground Height` | Bodies with a sea only. The height in the values of the height map, to compare with `surface.sea.level`. |
+
+**Light and camera.** The system file has the body at one hour of its day, and most places are then in the dark. The package turns the body around
+its north axis until it is morning in the area: the sun is 45° of longitude to the east. The sky turns with it. The camera looks at the
+area from the south, 25° down, or steeper where a hill is in the way. Both are choices, not game data.
+
+**The record `area`.** Lengths are in metres.
+
+| Field | Meaning |
+| --- | --- |
+| `object` | Name of the object with the ground. Its mesh is in the body's own axes, from `origin`. The object has the turn to the axes of the scene. |
+| `latitude`, `longitude` | Of the centre, in degrees. |
+| `width`, `step` | Width of the square, and the distance from one point to the next. |
+| `points` | Points of the ground, with those of the rings. |
+| `origin` | Origin of the scene, from the centre of the body in the body's own axes. |
+| `height` | Height of the origin over `radius`. |
+| `axes` | `east`, `north` and `up` of the scene as unit vectors in the body's own axes. |
+| `full_relief_to`, `relief_ends_at` | The two angles from the centre between which the ground goes over to the sphere, in degrees. |
+| `day_turn` | Degrees around the north axis that the body has turned since the hour of the system file. |
+| `sun_direction` | To the sun, in the axes of the scene. |
+| `season` | Not in a package from before WOR-4996. The season of the export, 0 to 1. |
+| `layers` | Names of the layers of the points. |
+| `colors` | Not in a package from before WOR-4847. `close`, `middle` and `far` are the names of the three colour layers. `close_to_middle` and `to_far` are the distances from the camera between which the material goes from `close` to `middle`, and from both to `far`. On a body of tech `V5` `far` has the plants and the rocks, and the alpha of `close` is the ground between them. |
+| `textures` | Only with ground textures. `image` is the file with the colours of all of them, `bumps` that with their normals and gloss, `size` and `levels` are those of each. `types` has for each texture its `source` and `bumps` in the game data and `places`, the first texel of each level from the top left. `table` is the grey image with the number of the type for each climate (`size` entries on a side, humidity to the right, temperature down; `none` is a type that is not in the package), and `bedrock` the number of the one on bedrock, or null. `repeats`: see the mapping above. `fade` is the distance from the camera, in metres, between which they fade out. `layers` has the names of the layers of the colour (`under`) and of the gloss (`gloss`) under them, and of the climate. On a body of tech `V5` `table`, `bedrock` and `gloss` are not there. `cells` is the image with the cells: its `size`, the `width` of a cell in metres, `none`, and its `faces`, the sides of the cube that the area is on. Each has its `axis`, `negative` for its other end, `mirrored`, the number of its `first` cell, its `size` in cells and the `row` of the image where they start. Each of `types` also has its `class`. `side_repeat`, `hue_shift` and `saturation_shift`: see above. `fade` is in repeats, and `layers` also has `stone` and `rock`. |
+
+In this package `camera` has metres from the origin of the scene, in its axes. `position`, `rotation` and `sun.direction` are as in the system
+file, with no `day_turn`.
+
+**Limits**
+
+- The shell of the clouds shows only its outer side. So a camera inside the air sees the haze and the sky, but no clouds.
+- Near a pole a turn around the axis does not make it day: the sun can stay low or under the horizon there.
+- `planet_package_check.py` checks the packages of whole bodies only.
+
+**Compared with the game** (WOR-4737). Two areas 10 km wide with a point each 5 m: Daymar at -5.18, -5.67 and microTech at 36.21, -146.98. Method: a Cycles render with the camera and
+the sun of a GPU frame 1 km above the ground, against the depth and the colour buffer of that frame, on the pixels that are ground in both.
+
+| Distance from the camera | Distance error, median of the absolute value: Daymar / microTech | Colour error, median, of 255: Daymar / microTech |
+| --- | --- | --- |
+| under 1.5 km | 0.21 / 0.25 m | 1.7 / 0.9 |
+| 1.5 to 3 km | 0.4 to 1.1 / 0.4 to 0.8 m | 1.3 to 1.7 / 0.9 to 1.0 |
+| 3 to 10 km | 2.2 to 6.1 / 1.9 to 4.0 m | 1.2 to 1.6 / 1.2 to 1.8 |
+| over 10 km | 18 / 35 to 53 m | 1.1 / 1.0 |
+
+- The colour is the square root of the linear value, as in the buffer of the game. The mean colour of each distance is equal within 0.013 (linear).
+- At the edges of the bedrock the colour can be that of the other side. So the mean error on microTech is 5 to 17 of 255.
+- The lit ground of microTech is 15 to 25 % too bright near the camera. The game has shadows of trees and rocks there and air in front of it; how much comes from what is not measured. On Daymar it is 0 to 11 % off.
+- In views from 1 km, 10 km, a quarter of the radius and 1.5 radii above the ground no edge of the area, of a ring or of the smooth rest shows.
+
+### Objects of an area
+
+`--objects rocks,trees,plants` adds the objects of the game to the package of an area (WOR-4760). It takes one or more of the three words.
+Without it, the package is the one of the chapter above. A body whose ground or object rules are not known is an error.
+
+- `rocks` also has the kind that is no rock and does not grow: icebergs, piles of snow and junk. They are an object of their own in the scene.
+- Each object stands where the game has it, with its size and turn. There is no random scatter and no setting for the density.
+- The game stops drawing small plants and stones far from the camera. The package keeps them at every distance, far away as
+  the simplest model that the game has for them ([Simpler models far away](#simpler-models-far-away)).
+- `--ground-cover-width <km>` is the width of the square in the middle of the area that has ground cover: grass, small stones and saplings. This layer
+  is by far the densest. Without the option it is as wide as the area, and 0 leaves the layer out. The switches count for both layers.
+- **Limits.** At most 5 million objects, and the ground cover at most 50 km wide. Over the limit the command writes nothing. It says
+  the largest width that fits, and the largest ground cover that fits in the area as it is, unless the large objects alone seem too many. The count stops at the limit, so it does not say how many objects there are. It never leaves out a part of the objects.
+  `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
+
+**Package.** The models and their simpler levels are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX0/`, with each texture at the full size of the game: the shader cuts the leaves of a plant at the alpha of a texture, and a smaller one makes a far tree a smooth blob (WOR-5028; before, a quarter of the size, in `models_LOD0_TEX2`). Its files in `Data/` are those of
+each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
+and the object has the turn from the axes of the body to `area.axes`.
+
+**Haze** (WOR-4804). With the camera inside the air, an object has the same air in front of it as the ground at that place. The haze is in the materials of the
+models, because they are in another file. The modifier gives each instance two attributes, in the axes of the scene, from the object `<body> Air`:
+
+| Attribute of the instance | Meaning |
+| --- | --- |
+| `starbreaker_air_center` | The centre of the body, in Blender units. |
+| `starbreaker_to_sun` | The direction to the sun. It follows the sun lamp. |
+
+The group `SB Air In Front Of Object` reads them. A camera ray sees a second copy of the surface (`Behind Air`): what it gives back times what the air lets
+through, plus the light of the air. All other rays see the surface as it was. Without the attributes, as when you open the file of the models itself, there is no
+haze. A copy of a model that you place by hand has none either.
+
+- The light of the sky and the sunlight that the air has dimmed are not in these materials: the shell gives both, see [From inside the air](#air).
+- Each material with haze has the Cycles setting `emission_sampling` `NONE`, as the ground. So an object that gives light itself is no lamp for Cycles.
+- The light through a leaf is a shader beside that surface. It has a second copy for the camera too (`Light Behind Air`), dimmed by the same air.
+- Grass (a graph with the output `grass`) is lit by its normal alone, as in the game. Cycles gives a shader only the light from the side of the face to which its
+  normal leans. So the surface takes the light on the side of the viewer, and a Translucent BSDF (`Light On The Other Side`) the light on the other side (WOR-4993).
+  The one to which the normal does not lean has the normal along the blade and the share `1 - |cos|` of the colour (`cos`: between the normal and the face). Under an
+  even sky that is all the light of the game. From the sun a blade can differ, but the mean over all directions is right. The Cycles setting
+  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both, and the cards of far trees, with other shares.
+- A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
+  `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
+- A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.
+
+**The record `objects`** (in `planet`; only with `--objects`)
+
+| Field | Meaning |
+| --- | --- |
+| `kinds` | The number of objects for each chosen kind: `Rocks`, `Trees`, `Plants`, `Other Objects`. The object in the scene is `<body> <kind>`, and a kind with 0 has none. |
+| `ground_cover_width` | Width of the square with ground cover, in metres. `null`: there is no ground cover. |
+| `models_file` | The `.blend` with the models, from the export root. `null`: no object stands in the area. |
+| `models` | For each model, in the order of the numbers `starbreaker_model`: `geometry` and `material` as the game's preset has them, `cover` (the material that lies on it), `objects`, how many show it, and `levels`: its simpler models, each with `geometry` and `from`, where it starts in metres for size 1 and zoom 1. |
+
+**Not in the package**
+
+- Objects along rivers, and on cliffs and river banks: they need the rivers in the ground.
+- Plants and minerals that players harvest, creatures, and decals.
+
+**Not compared with the game:** coasts, the areas that keep objects away (around outposts) and ice, on bodies of tech `V4` also models with a random lean, and on those of tech `V5` also rocks in snow. They follow the
+game's program. The objects of one forest and of one steep snow slope on microTech were compared one by one (WOR-4746, WOR-4831),
+and so were those of one place on Nyx I (WOR-4841, WOR-4844).
+
+### Refused bodies
+
+The command writes nothing and says why when:
+
+- the body is a gas giant that names no cloud map or no tint gradient;
+- its sea has another shader than the two in [Sea](#sea), or water with the shader flag `%ALLOW_NON_WATER_OPTICS`: that rule is not known;
+- the folder of its star system has no sky, or not exactly one star, or does not place the body one time
+  (`ellis3` in LIVE 4.x: its folder has the body only). The exporter makes up no light.
+
+### Known differences from the game
+
+Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's far view, same camera and same light.
+
+- microTech: the snow has no grey pattern and is about 6 % too bright (linear). The game's table at run time has
+  two flat greys that are not in the near table; their source is not known. With the game's own table the
+  mean colour of the disc is equal to 0.1 %.
+- The lit surface is 2 to 5 % brighter than in the game, most in blue: Blender and the game treat the reflection of a fully
+  rough surface in another way. Without the reflection the light in Blender is equal to albedo × sun × cosine within 0.1 % where the cosine is above 0.4.
+  The game itself is up to 2 % away from that product, also above 0.4: red is a little lower and blue a little higher.
+- At the edge of night the game is darker than the cosine rule in a band of about 5°: 0.66 of it at a cosine of 0.04, 0.94 at 0.15.
+  The cause is not known.
+- Crusader: the mean colour of the disc is equal within 0.3 %. The pattern is up to 1.3 pixels off near the rim of a disc of 690 pixels,
+  because the game's sphere has 2112 flat triangles and ours is rounder.
+- The clouds of a gas giant are a layer of their own, see [Clouds](#clouds). They were not in this comparison.
+  `pyro5` has the same rule but was not compared with a capture.
+- Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
+  point. The game does that too on `nyx1`, 90 km over the ground (WOR-5001); `pyro1` and `pyro2` were not captured. `sun.curve_covers_distance` is `false`.
+- The lights of the cities on the night side are in the near view of the game only, and are not exported.
+
+The low fog, by the shaders and buffers of the game (WOR-5027, WOR-5030):
+
+- The 12 steps against a fine sum (WOR-5092), calculated by the same rule outside Blender, in red, green and blue, with the sun 30° high. Each cell is the mean, the worst view, and the share of the views that are more than 5 % off:
+
+  | Fog | Body | Before the steps had a limit | Now |
+  |---|---|---|---|
+  | Flat, full amount | `stanton1` | 7.2 %, 78 %, 17 % | 0.5 %, 3.1 %, 0 % |
+  | Flat, full amount | the other 13 without `nyx1` | 0.3 to 4.1 %, 39 %, 0 to 25 % | 0.1 to 0.8 %, 8.9 %, 0 to 3.2 % |
+  | Flat, the most that the sun leaves by day | `nyx1` | 18 %, 89 %, 48 % | 0.2 %, 5.2 %, 0.4 % |
+  | Map, full amount | `stanton1`, `stanton1b`, `stanton3`, `stanton4`, `pyro1`, `pyro4` | 0.5 to 2.6 %, 120 %, 0.9 to 12 % | 0.4 to 1.4 %, 12 %, 0.1 to 2.6 % |
+  | Map, by day | `nyx1` | 1.3 %, 140 %, 3.6 % | 0.4 %, 7.4 %, 0.1 % |
+  | Map, full amount (only at night) | `nyx1` | 8.1 %, 191 %, 29 % | 0.4 %, 36 %, 0.4 % |
+
+  Flat: 83 views from the ground to 300 m over the fog, 33 of them near the horizon of the body. Map: about 1300 views (300 on `nyx1` by day) from random places, 10° down to straight up, from the ground to 300 m over the fog. Most views that are still
+  more than 5 % off look steeply up. Just under the top, 0.3 to 20° up, where the slope of the top counts most, at most 0.3 % of the views are more than 5 % off on any body. With its full fog as flat fog, three views in red along the ground of `nyx1` are up to
+  83 % too bright. Their light is less than 1/5000 of the brightest. The nodes themselves were compared with the sum for `nyx1` and `stanton1` in 40 views each, and in 18 views each
+  with a top that slopes up all along the way, as steep as the steepest place in the map: 0.46 for `nyx1`, 0.21 for `stanton4` and 0.16 for `stanton1`. All are within 5 %. With 0.2, which its map does not have, `stanton1` is up to 10 % off.
+- Against a frame of microTech 500 m over its ground air, on the ground 10 km away and more: the fog changes the light × 0.910 / 0.894 / 0.906 (red, green, blue), and in the game × 0.917 / 0.900 / 0.919.
+  That ground is 4 to 8 % too bright with the fog, and 17 to 19 % without it. The sky 1 to 4° over the horizon is 1 to 5 % too bright, and 4 to 13 % without it.
+- `stanton3` can have no package of an area yet, because its ground has the hemisphere mapping. So no package has its fog.
+- On `nyx1` the game has another rule for the light of the sky on the ground (`ExtendedLightPass`). The package has its part for the fog. A frame of the game gives the same light for a clear place: 0.995 to 0.997 of it. No frame has a place under fog, so that part is
+  the shader of the game and not proven by a picture. The parts for the clouds and the rain are not in the package: with the clouds on, the rays see them.
+- `planet.display.light_on_ground` does not have the fog, nor the shadow of the clouds.
+
+The sea of ice, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
+
+- 97.0 % of the pixels of the disc are sea or land as in the game. The others are at the shores: the game adds the height of its local ground tiles,
+  and the package does not have them.
+- On the sea the mean difference to the game is 0.028 for each colour channel, and 0.160 without the sea. The bare ice covers 4.1 % of the sea, in the game 4.7 %.
+- The land in that frame has more colours than the far view that the package shows. The sea does not change it.
+- The other three frozen seas have the same rule and were not compared with a capture.
+- It is not known at which distance the game streams a larger level of the mask in. With it the sea has more bare ice than the package shows.
+
+The sea of water, compared in WOR-4697 and WOR-4724 with one GPU frame of Hurston (`stanton1`), 2,000 km above the ground, same camera and same sun.
+All values are linear. Each number has its method:
+
+- The rule. Method: the rule in numpy, with the sun and the air of the frame, against the colour buffer of the game before and after its sea.
+  The mean error is at most 0.000022 for each channel; the water itself gives 0.0001 to 0.0007 there after the air, the air about 0.1.
+  The sun is behind the camera there: phase / 0.3 is only 0.07 to 0.11.
+- The colour of the water. Method: the colour fitted to the frame against the rule, by depth. With the depth of the game's own tiles it is right within 0.001
+  for each channel from 10 m down. The package has the height map only, which is 25 m deeper (median). So its red is up to 0.004 too high in water 10 to 300 m
+  deep: at 150 to 200 m it is 0.0468, in the game 0.0430.
+- The place. Method: the exported height map at each sea pixel of the frame. 97.6 % of them are sea in the package. The others are at the shores, as for the ice.
+- The light of the water. Method: Blender render (Cycles, 64 samples) of the package with no air and no sky, against the rule in numpy with the sun of the frame.
+  The mean is 0.1 to 0.3 % too bright for each channel, on the 26,988 pixels in clear sun that are more than two pixels from the shore. Both sides use the
+  exported height map, so this shows that the nodes follow the rule. It does not show the error of the colour from the depth, above. Without the
+  water the ground of the sea was there, 30 times too bright in red and 80 times in blue. At the shore a pixel mixes water and bright land, so there the package depends on the exact shore.
+- The picture with air. Method: Blender render of the package against the colour buffer, same pixels. The mean difference is 0.035, 0.027 and 0.018 in red, green and blue, and
+  0.051, 0.033 and 0.022 without the water. The clouds of the game are in it: they shade 41 % of the lit sea in that frame, and the package had none when this was measured.
+- The glint. **Not** compared with the game: the mirror point is not in the frame, and the glint is under 0.00001 there. Method: Blender render of a body that is all
+  water, with no air, against the rule in numpy. The light of the whole glint is right within 3 % with the sun 0 to 100 degrees from the viewer, and 15 % too bright at 130 degrees. Its
+  middle is up to 1.8 times brighter and its edge smaller: the game makes the lobe wider for the size of the sun, and in Blender the lamp has that size.
+- The water seen nearer to the sun. **Not** compared with the game. Method: the same renders against the rule in numpy, where the glint is under 2 % of the water. The
+  package is 0.2 to 0.4 % too dark with the sun 0, 60 and 100 degrees from the viewer (phase / 0.3 from 0.07 to 0.31). At 130 degrees (0.53 to 0.67), where the
+  glint is under 10 %, it is 0.8 to 2.3 % too dark. At 150 degrees the glint covers all the water, so there is no number.
+- EEVEE. Method: both engines, same package and camera. The dark parts, most of them water, are 3 % darker than in Cycles without the air and 2 % brighter with it.
+
+Not proven for a sea of water:
+
+- The water seen against the sun. The frame proves the phase / 0.3 from 0.07 to 0.11, with the sun behind the camera. The rest, up to 1.06, comes from the shader
+  source only (`WaterOptics`, `INSCATTERING_K` = 0.6). The renders above prove that the nodes follow the rule there, not that the game does.
+- The second colour. The shader can mix in `WaterSecondaryColor` and `WaterSecondaryShorelineTintColor` with a weight from the ocean tiles. The weight was 0 on
+  Hurston. Only `nyx1` sets these colours; the package does not use them.
+- Water under about 10 m, where the ground shows through. The package shows the colour of the shore there. On Hurston 1 % of the sea is less than 5 m deep.
+- The density of the water, which sets that limit of 10 m. The package leaves it out. The shader takes the larger of `WaterFogDensityOverride` of the material and the
+  density of the ocean tile. Hurston has the override 25. It is 0 on `stanton4b`, `pyro2`, `pyro3`, `pyro4`, `pyro5d`, `pyro5e` and `ellis3`: there the density of the
+  tile decides, and nobody has read it. So the 10 m are an assumption for these seven, and the ground can show through deeper water.
+- The other bodies have the same rule and were not compared with a capture.
+
+The air, compared in WOR-4664 with the game's near view of microTech, same camera and same light:
+
+- The game's frame has clouds, which shade the ground and the air; the package had none when this was measured. With the sun high (cosine above 0.8)
+  the disc is 3 % too bright in red and green and 8 % in blue, with the differences of the surface above in it. With the sun
+  lower (cosine 0.2 to 0.8) it is 10 to 27 % too bright, most in blue.
+- The rim on the sun side is up to 21 % too dark in red and up to 8 % too bright in blue, of which up to 9 % comes from an
+  offset of a tenth of a pixel between the two cameras. Clouds explain most of it: with
+  three free numbers for their shade the error of the rule in blue goes from 25 % to 9 %.
+- The scale 6360 km / radius was read from the buffers of microTech and Hurston, and both have a radius of 1000 km. The rim of
+  Crusader (7450 km) in a screenshot gets dark with the height as this scale says; a fixed factor of 6.36 is refuted there. Daymar was
+  compared with a screenshot of unknown exposure, which cannot tell the scale.
+- Crusader's disc is too pale with its clouds switched off.
+- The numbers above were measured when light rays from the ground still met the shell of the air, which gave the ground a part of the light of the sky two
+  times. WOR-4802 ended that. Method: Cycles renders (64 samples, half size) of the same view before and after. On the lit disc (cosine of the sun above 0.1, of the
+  viewer above 0.2) the light goes down by 3.6, 4.0 and 2.2 % on microTech, 2.6, 3.0 and 3.1 % on Daymar and 1.0, 0.4 and 0.2 % on Hurston (red, green, blue).
+- After that change and with the cloud layer in the light that the air scatters many times (WOR-4803), with the clouds in the package, the mean light of the lit disc against that of a
+  GPU frame, same camera and same sun, is 1.07, 1.03 and 0.98 on microTech and 0.96, 1.00 and 1.01 on Hurston. Without that layer it was 1.06, 1.04 and 1.11, and 1.21, 1.14 and 1.08.
+  The sea of Hurston alone is 1.03, 1.04 and 1.05 with it, before 1.18, 1.14 and 1.13 (WOR-4830). The frame of Daymar has no air. Against a screenshot with air, with the exposure that fits
+  the mean, the mean error of its disc is 6.1 of 255, as before.
+- EEVEE has no such rays: its picture did not change.
+- Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
+  `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`).
+
+Check a package with `blender_addon/scripts/planet_package_check.py`: move the export root, then open
+`scene.blend` with `--factory-startup`. It compares the camera, the lamp and the images with `scene.json`, and
+the ground colour of each pixel with the rule above.
+
+## Star packages
+
+`starbreaker planet export <star> <output> [--p4k <Data.p4k>]` writes the package of the star of a system
+(WOR-4670). `<star>` is the id of the star in `starbreaker planet list`, for example `stantonstar`. The files,
+the units, the frame of `scene.json`, the world and the lens and clip range of the camera are as in
+[Planet packages](#planet-packages), with these differences:
+
+- `assembly_kind` is `"star"`, and the record is `star`, not `planet`.
+- `scene.blend` has the star and a camera. There is no lamp: the surface of the star gives the light.
+- The camera looks at the star from the −Y side of the system. That is a choice: a star has no day side.
+- The only image beside the sky is that of the material, when it names one: `Data/<image>.exr`, linear.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `system`, `container` | Name of the star, name of its system, path of its container. |
+| `entity` | Name of the entity with the `SunLightComponentParams`. |
+| `radius`, `blender_meters_per_unit` | Radius in metres; metres in one unit of `scene.blend` (1000). |
+| `position`, `rotation` | Centre and rotation (quaternion `w, x, y, z`) in the star system. |
+| `surface.material`, `surface.shader` | The material of the disc and its shader. |
+| `surface.diffuse` | `Diffuse` of the material, linear as written. |
+| `surface.surface_color`, `surface.surface_intensity` | `surfaceColor` as linear RGB, and `surfaceIntensity`. |
+| `surface.glow_factor` | 1, or 2 when the material has an image: the engine's rule for each `Illum` material. |
+| `surface.light` | The product of the four values above: the light of the disc without the image. |
+| `surface.image` | `null`, or `source`, `image` (the exported file), `matrix` and `moves_in_game`. |
+| `camera` | As for a planet. |
+
+### Light of the disc
+
+The game draws the disc as one sphere that only gives light, the same in each direction, so the edge is not darker:
+
+`light = diffuse × image × surface_color × surface_intensity × glow_factor`
+
+A direction `n` from the centre, in the axes of the star, reads the image at `u = 0.5 + atan2(n.y, n.x) / π` and
+`v = 0.5 - asin(n.z) / π`, with `v` from the top row: the image goes round the star two times. The place on the image is
+then `u × matrix[0] + v × matrix[1] + matrix[2]`. The image repeats and has linear filtering.
+
+- Stanton (GPU frame): 18 × (1, 0.905, 0.807), equal to the frame to the precision of its render target. No image.
+- Nyx (GPU frame): 36 × the noise image. Rendered from the camera of the frame, the mean colour is equal within 1.1 %,
+  and the pattern has the same place, size and direction (correlation 0.99 when both are blurred by 4 pixels; the
+  render target of the game has steps of 0.5 to 1 there).
+- The discs of both have the same outline as in the game to one pixel of a radius of 325.
+- Pyro has no image and follows the same rule. It was not compared with a capture.
+- `surfaceColor` is white on all three stars, so no frame shows its effect.
+
+This light is what a camera sees on the disc. It is not the light that a planet gets: that is the curve
+`intensity1` … `intensity4` of the star, which a planet package has in its lamp.
+
+### Known differences from the game
+
+- There is no glow around the disc for a camera in space. No pass of the game draws one there: next to the disc its picture has only the sky. What
+  a player sees there is the bloom and the lens flare that the game's camera adds at the end. Use the Glare node of the
+  compositor for such a look. In the air of a body there is a glow, see [Air](#air).
+- The containers of the stars also place `large_solar_haze` particles. The frames, taken 2.2e9 m and 1.2e10 m from
+  Stanton and 1.16e9 m from Nyx, do not draw them, so they are not exported.
+- The game moves the image of Nyx slowly with time. The package has it as at the game time 0; `moves_in_game` is `true`.
+- The default display of Blender shows the disc white or almost white, because its light is 6 to 36 times white. The
+  game darkens its picture by its automatic exposure; lower the exposure of the scene to see the colour.
+
+The command writes nothing and says why when the material of the star is not such a material (another shader, a flag, a
+`Glow` value, another texture slot, or no linked glow): no capture shows how the game draws it.
+
+Check a package with `blender_addon/scripts/planet_package_check.py`, as for a planet.
 
 ## Character build
 

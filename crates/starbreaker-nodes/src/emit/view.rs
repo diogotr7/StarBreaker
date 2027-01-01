@@ -4,9 +4,11 @@
 //! at the tag `last-material-builder`, which has the reasons. Each one is made one time in a group.
 
 use starbreaker_blend::node_tree::{DriverVariable, SocketRef};
+use starbreaker_shadergraph::bind::{OBJECT_AXES, VIEW_OBJECT};
 use starbreaker_shadergraph::{GraphInput, InputClass, MeshAttribute, ValueType};
 
-use super::{Body, Setting, CAMERA, GEOMETRY};
+use super::attributes::BOX_AXIS_ATTRIBUTES;
+use super::{number, Body, Setting, CAMERA, GEOMETRY};
 use crate::builder::Constant;
 use crate::scene_value::SceneValue;
 
@@ -28,6 +30,10 @@ pub enum View {
     CameraRight,
     /// The game's direction points toward the camera.
     CameraFront,
+    /// The vector from the point to the viewer, in the axes and the lengths of the object.
+    Viewer,
+    /// An axis of the object in the world: 0 to 2.
+    ObjectAxis(u8),
     Time,
     /// The buffer that holds the time in `x`. A graph can read only that, through `separate`.
     TimeBuffer,
@@ -51,12 +57,13 @@ impl View {
             "view_dither" => (Self::Dither, Float),
             "camera_right" => (Self::CameraRight, Vector),
             "CB_PER_VIEW_COMMON.g_CameraFront" => (Self::CameraFront, Vector),
+            VIEW_OBJECT => (Self::Viewer, Vector),
             "time" => (Self::Time, Float),
             "CB_PER_VIEW_COMMON.g_Time" => (Self::TimeBuffer, Vector),
             "season" => (Self::Season, Float),
             "adapted_luminance" => (Self::AdaptedLuminance, Float),
             "mean_log_luminance" => (Self::MeanLogLuminance, Float),
-            _ => return None,
+            name => (Self::ObjectAxis(OBJECT_AXES.iter().position(|axis| *axis == name)? as u8), Vector),
         };
         (input.value_type == Some(value_type)).then_some(view)
     }
@@ -68,14 +75,16 @@ impl Body<'_, '_> {
             return *socket;
         }
         let socket = match view {
-            View::Distance => self.shared_output(CAMERA, "View Distance"),
-            View::Depth => self.shared_output(CAMERA, "View Z Depth"),
+            View::Distance => self.camera_length("View Distance"),
+            View::Depth => self.camera_length("View Z Depth"),
             View::Tangent => self.view_tangent(),
             View::ScreenPosition => self.screen_position(),
             View::Dither => self.dither(),
             View::CameraRight => self.camera_direction("Camera Right", [1.0, 0.0, 0.0]),
             // Blender's camera space has positive depth into the scene.
             View::CameraFront => self.camera_direction("Camera Back", [0.0, 0.0, -1.0]),
+            View::Viewer => self.viewer(),
+            View::ObjectAxis(axis) => self.object_axis(axis),
             View::Time => self.time(),
             View::TimeBuffer => unreachable!("`refusal` lets only `separate` read the time buffer"),
             View::Season => self.scene_value(SceneValue::Season),
@@ -84,6 +93,12 @@ impl Body<'_, '_> {
         };
         self.views.push((view, socket));
         socket
+    }
+
+    /// This length of the Camera Data node, in metres.
+    fn camera_length(&mut self, identifier: &str) -> SocketRef {
+        let length = self.shared_output(CAMERA, identifier);
+        self.library.in_meters(&mut self.builder, length)
     }
 
     /// A direction of the camera, in world axes.
@@ -98,11 +113,11 @@ impl Body<'_, '_> {
         (node, 0)
     }
 
-    /// The vector to the camera, in the tangent frame.
+    /// The vector to the camera, in the tangent frame and in metres.
     fn view_tangent(&mut self) -> SocketRef {
         self.once(CAMERA);
         let incoming = self.shared_output(GEOMETRY, "Incoming");
-        let distance = self.shared_output(CAMERA, "View Distance");
+        let distance = self.view(View::Distance);
         let to_camera = self.scaled(incoming, distance, "To Camera");
         let combine = self.node("ShaderNodeCombineXYZ", "View Vector, tangent frame");
         for (index, axis) in [MeshAttribute::Tangent, MeshAttribute::Bitangent, MeshAttribute::Normal].into_iter().enumerate() {
@@ -115,12 +130,49 @@ impl Body<'_, '_> {
         (combine, 0)
     }
 
+    /// The vector to the viewer in the axes and the lengths of the object. A shadow ray goes from the ground to the light, and
+    /// the game draws a shadow as the light sees the object, so there it is the direction of the ray. The length is that to the
+    /// camera for each kind of ray: a ray has no viewer nearer than the ground around the object.
+    fn viewer(&mut self) -> SocketRef {
+        let incoming = self.shared_output(GEOMETRY, "Incoming");
+        let distance = self.shared_output(CAMERA, "View Distance");
+        let shadow = self.shared_output("ShaderNodeLightPath", "Is Shadow Ray");
+        let side = self.math("MULTIPLY_ADD", &[shadow.into(), number(-2.0), number(1.0)], "Away From The Light");
+        let length = self.math("MULTIPLY", &[distance.into(), side.into()], "");
+        let to_viewer = self.scaled(incoming, length, "To The Viewer");
+        let node = self.transform_node("Viewer, axes of the mesh", "WORLD", "OBJECT");
+        self.builder.link(to_viewer, (node, 0));
+        let combine = self.node("ShaderNodeCombineXYZ", "Viewer, axes of the object");
+        for axis in 0..3 {
+            let direction = self.box_axis(axis);
+            let part = self.dot((node, 0), direction, "");
+            self.builder.link(part, (combine, axis));
+        }
+        (combine, 0)
+    }
+
+    /// An axis of the game's model in the axes of the Blender object.
+    fn box_axis(&mut self, axis: usize) -> SocketRef {
+        let node = self.attribute_node("Axis Of The Box", "GEOMETRY", BOX_AXIS_ATTRIBUTES[axis]);
+        self.builder.output(node, "Vector")
+    }
+
+    /// An axis of the object in the world, length 1 also for an object with a scale.
+    fn object_axis(&mut self, axis: u8) -> SocketRef {
+        let node = self.transform_node("Axis of the object", "OBJECT", "WORLD");
+        let direction = self.box_axis(axis.into());
+        self.builder.link(direction, (node, 0));
+        let unit = self.vector_node("NORMALIZE", 1, "");
+        self.builder.link((node, 0), (unit, 0));
+        (unit, 0)
+    }
+
     /// The game's screen position before its divide by the clip-space w (the depth).
     fn screen_position(&mut self) -> SocketRef {
         self.once(CAMERA);
         let window = self.shared_output("ShaderNodeTexCoord", "Window");
         let flipped = self.multiply_add(window, SCREEN_FLIP, "Screen position");
-        let depth = self.shared_output(CAMERA, "View Z Depth");
+        let depth = self.view(View::Depth);
         self.scaled(flipped, depth, "Screen Position Times Depth")
     }
 

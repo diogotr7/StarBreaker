@@ -4,8 +4,8 @@ Blender has no per-frame auto exposure. The game meters each frame it renders an
 scales it by ``FrameState.exposure`` before the tone map
 (``docs/game-tone-map-and-exposure.md``). Here the same rule runs once, on demand: render
 the current view (the active 3D viewport, or the scene camera), read the linear scene light back from an EXR, meter it with the shared
-``auto_exposure.py`` (the shader compare renders use the same function), and write the
-result to Color Management:
+``auto_exposure.py`` (the shader compare renders use the same function with the numbers of
+game 4.10, the version of their pictures), and write the result to Color Management:
 
 - ``view_settings.exposure`` = ``log2(exposure)`` stops. Blender applies it to the scene
   light before the view transform, where the game applies ``FrameState.exposure``.
@@ -13,10 +13,17 @@ result to Color Management:
   ``HuePreservingShoulder`` is linear below 0.5 and has no built-in Blender view; above 0.5
   Standard clips where the game rolls off.
 
+The scene of a planet package has the display of the game in its compositor
+(``docs/decomposed-export-contract.md``, "Display"). That display works out the exposure by the
+same rule and follows the camera, so there the button turns it on and leaves the view at 0 stops:
+the picture is not exposed twice. The meter takes the light on the ground from the display
+(WOR-5018).
+
 The meter render is small and cheap whatever the scene is set to (``meter_render``, WOR-2602):
 at most ``METER_LONG_SIDE`` pixels on the long side, ``METER_SAMPLES`` samples with the GPU
-denoiser, persistent data so the settle passes reuse one upload, and every viewport drawn by
-Cycles paused to Solid while it runs, so the scene is never on the GPU twice. The metering
+denoiser, no compositor (the meter reads the light of the scene), persistent data so the
+settle passes reuse one upload, and every viewport drawn by Cycles paused to Solid while it
+runs, so the scene is never on the GPU twice. The metering
 is a mean over solid angle, so it does not depend on the pixel count.
 
 Metering also sets the frame's exposure state on the scene (``settle_exposure_state``, WOR-1547):
@@ -37,7 +44,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-from .auto_exposure import Metering, auto_exposure
+from .auto_exposure import ExposureParams, Metering, auto_exposure
 from .constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP
 from .scene_values import set_scene_value
 
@@ -76,20 +83,47 @@ def _render_linear(scene: bpy.types.Scene, directory: Path) -> np.ndarray:
     return rgba.reshape(height, width, 4)[..., :3]
 
 
-def meter_scene(scene: bpy.types.Scene) -> Metering:
+def meter_scene(scene: bpy.types.Scene, params: ExposureParams) -> Metering:
     """Render the scene camera once and meter it the way the engine does."""
     fov = camera_fov_deg(scene)
+    display = _game_display(scene)
+    light = display.inputs[LIGHT_ON_GROUND].default_value if display else None
     with tempfile.TemporaryDirectory() as directory:
-        return auto_exposure(_render_linear(scene, Path(directory)), fov)
+        return auto_exposure(_render_linear(scene, Path(directory)), fov, params, light)
 
 
-def apply_view_exposure(scene: bpy.types.Scene, metering: Metering) -> float:
-    """Set the metered exposure on the view; return it in stops."""
+# The names in the compositor tree of a planet package (crates/starbreaker-nodes/src/display.rs).
+LIGHT_ON_GROUND = "Light On Ground"
+DISPLAY_SWITCH = "Game Display or AgX"
+
+
+def _game_display(scene: bpy.types.Scene) -> bpy.types.Node | None:
+    """The node with the display of the game in the compositor of a planet scene."""
+    tree = scene.compositing_node_group
+    return next((node for node in tree.nodes if LIGHT_ON_GROUND in node.inputs), None) if tree else None
+
+
+def _show_game_display(scene: bpy.types.Scene) -> None:
+    """Turn the display of the game on, for renders and in the 3D views that show ``scene``."""
+    for node in scene.compositing_node_group.nodes:
+        if node.label == DISPLAY_SWITCH:
+            node.inputs["Switch"].default_value = True
+    scene.render.use_compositing = True
+    for space in _views(scene):
+        space.shading.use_compositor = "ALWAYS"
+
+
+def apply_view_exposure(scene: bpy.types.Scene, metering: Metering) -> bool:
+    """Show ``scene`` with the exposure of the game. True: its own display of the game does that,
+    so the view adds nothing. False: the metered exposure is on the view."""
     view = scene.view_settings
     view.view_transform = "Standard"
     view.look = "None"
-    view.exposure = math.log2(metering.exposure)
-    return view.exposure
+    has_display = _game_display(scene) is not None
+    if has_display:
+        _show_game_display(scene)
+    view.exposure = 0.0 if has_display else math.log2(metering.exposure)
+    return has_display
 
 
 def set_exposure_state(scene: bpy.types.Scene, adapted_luminance: float, mean_log_luminance: float) -> None:
@@ -118,15 +152,15 @@ def meter_percentage(width: int, height: int) -> int:
     return min(100, 100 * METER_LONG_SIDE // max(width, height))
 
 
-def _rendered_views():
-    """Every 3D view space drawn by a render engine, in every window."""
+def _views(scene: bpy.types.Scene | None = None):
+    """Every 3D view space in every window, or only in the windows that show ``scene``."""
     wm = bpy.context.window_manager
     for window in wm.windows if wm is not None else ():
+        if scene is not None and window.scene != scene:
+            continue
         for area in window.screen.areas:
             if area.type == "VIEW_3D":
-                for space in area.spaces:
-                    if space.type == "VIEW_3D" and space.shading.type == "RENDERED":
-                        yield space
+                yield from (space for space in area.spaces if space.type == "VIEW_3D")
 
 
 @contextmanager
@@ -139,18 +173,19 @@ def meter_render(scene: bpy.types.Scene) -> Iterator[None]:
     from .render_rule import apply_render_rule
 
     render, cycles = scene.render, scene.cycles
-    saved = (render.resolution_percentage, render.use_persistent_data, cycles.samples,
+    saved = (render.resolution_percentage, render.use_persistent_data, render.use_compositing, cycles.samples,
              cycles.use_denoising, cycles.denoiser, cycles.denoising_use_gpu)
-    paused = list(_rendered_views())
+    paused = [space for space in _views() if space.shading.type == "RENDERED"]
     try:
         for space in paused:
             space.shading.type = "SOLID"
         render.resolution_percentage = meter_percentage(render.resolution_x, render.resolution_y)
         render.use_persistent_data = True
+        render.use_compositing = False
         apply_render_rule(cycles, METER_SAMPLES)
         yield
     finally:
-        (render.resolution_percentage, render.use_persistent_data, cycles.samples,
+        (render.resolution_percentage, render.use_persistent_data, render.use_compositing, cycles.samples,
          cycles.use_denoising, cycles.denoiser, cycles.denoising_use_gpu) = saved
         for space in paused:
             space.shading.type = "RENDERED"
@@ -169,13 +204,13 @@ class SettledExposure:
                 "settled": self.settled, "prepass": self.metering.as_dict()}
 
 
-def settle_exposure_state(scene: bpy.types.Scene) -> SettledExposure:
+def settle_exposure_state(scene: bpy.types.Scene, params: ExposureParams = ExposureParams()) -> SettledExposure:
     """Meter the scene camera, set the exposure state from it, and repeat until it settles."""
     previous = None
     with meter_render(scene):
         for passes in range(1, SETTLE_PASSES + 1):
-            metering = meter_scene(scene)
-            set_exposure_state(scene, metering.adapted_luminance, metering.log_lum_metered)
+            metering = meter_scene(scene, params)
+            set_exposure_state(scene, metering.adapted_luminance, metering.log_lum_avg)
             if previous is not None and abs(math.log2(metering.adapted_luminance / previous)) < SETTLE_STOPS:
                 return SettledExposure(metering, passes, True)
             previous = metering.adapted_luminance

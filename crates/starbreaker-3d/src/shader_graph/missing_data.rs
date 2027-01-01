@@ -250,7 +250,8 @@ impl MissingCause {
             return Some(Self::PerVertexValue);
         }
         // The vertex shaders read a texture for each vertex (WOR-1112: the
-        // planet's ground colour of `%TERRAIN_BLENDING`, run-time state).
+        // planet's ground colour of `%TERRAIN_BLENDING`, run-time state), and
+        // the table has no object value for it (Illum has, WOR-4759).
         if reason.contains(super::select::VERTEX_TEXTURE) {
             return Some(Self::PerVertexValue);
         }

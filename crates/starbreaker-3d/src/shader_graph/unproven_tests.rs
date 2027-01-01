@@ -75,7 +75,7 @@ fn refusal(reads: usize, blend: Option<Blend>) -> Option<String> {
     )
     .unwrap();
     let values = MaterialValues::default();
-    let t = match translate_spirv(&shader(reads), blend, None) {
+    let t = match translate_spirv(&shader(reads), blend, None, &Default::default()) {
         Ok(t) => t,
         Err(why) => return Some(why),
     };
@@ -108,6 +108,6 @@ fn a_loop_into_a_target_that_the_exporter_does_not_take_is_no_refusal() {
 fn a_loop_into_the_colour_of_a_lit_pass_is_refused_before_the_cut() {
     let tables = tables().unwrap();
     let rule = tables.iter().find(|t| t.family == "UIMesh").and_then(|t| t.lit.as_ref()).unwrap();
-    let why = translate_spirv(&shader(0), Some(Blend::Alpha), Some((rule, &MeshBinding::new()))).err();
+    let why = translate_spirv(&shader(0), Some(Blend::Alpha), Some((rule, &MeshBinding::new())), &Default::default()).err();
     assert_eq!(why, Some(format!("not supported: {}", loop_trip_refusal(&["Count"]))));
 }

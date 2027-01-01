@@ -383,9 +383,19 @@ impl DdsFile {
             });
         }
 
-        let pf = &self.header.pixel_format;
         let (w, h) = self.dimensions(mip_level);
-        let data = &self.mip_data[mip_level];
+        self.decode_pixels(&self.mip_data[mip_level], w, h)
+    }
+
+    /// The bytes of one picture at a mip level.
+    pub(crate) fn mip_size(&self, mip_level: usize) -> usize {
+        let header = &self.header;
+        compute_mip_size(&header.pixel_format, self.dxt10_header.as_ref(), header.width, header.height, mip_level)
+    }
+
+    /// `data` in the format of the file, as RGBA8 pixels of a picture of `w` by `h`.
+    pub(crate) fn decode_pixels(&self, data: &[u8], w: u32, h: u32) -> Result<Vec<u8>, DdsError> {
+        let pf = &self.header.pixel_format;
 
         // Uncompressed: FourCC is zero and rgb_bit_count is set
         if pf.four_cc == [0; 4] && self.dxt10_header.is_none() && pf.rgb_bit_count > 0 {
@@ -464,6 +474,49 @@ impl DdsFile {
             }
             AlphaMipFormat::R8Unorm => decode_r8_alpha_mip(data, w, h),
         }
+    }
+
+    /// The two channels of an unsigned BC5 mip as floats from 0 to 1, 2 per pixel, with no
+    /// rounding to 8 bits. Returns `None` when the texture has another format.
+    pub fn decode_bc5_to_float_rg(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
+        self.decode_bc5_floats(mip_level, DxgiFormat::BC5Unorm)
+    }
+
+    /// The same for a signed BC5 mip, such as a normal map: floats from -1 to 1.
+    pub fn decode_signed_bc5_to_float_rg(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
+        self.decode_bc5_floats(mip_level, DxgiFormat::BC5Snorm)
+    }
+
+    /// The channel of an unsigned BC4 mip as floats from 0 to 1, 1 per pixel, with no rounding to 8 bits. Returns
+    /// `None` when the texture has another format.
+    pub fn decode_bc4_to_float(&self, mip_level: usize) -> Result<Option<Vec<f32>>, DdsError> {
+        let mip = self.block_mip(mip_level, DxgiFormat::BC4Unorm)?;
+        Ok(mip.map(|(data, w, h)| crate::decode::decode_bc4_to_float(data, w, h)))
+    }
+
+    fn decode_bc5_floats(&self, mip_level: usize, wanted: DxgiFormat) -> Result<Option<Vec<f32>>, DdsError> {
+        let mip = self.block_mip(mip_level, wanted)?;
+        Ok(mip.map(|(data, w, h)| crate::decode::decode_bc5_to_float_rg(data, w, h, wanted == DxgiFormat::BC5Snorm)))
+    }
+
+    /// The bytes, the width and the height of a mip that has all its blocks, or `None` when the texture is not `wanted`.
+    fn block_mip(&self, mip_level: usize, wanted: DxgiFormat) -> Result<Option<(&[u8], u32, u32)>, DdsError> {
+        if !resolve_format(&self.header.pixel_format, self.dxt10_header.as_ref()).is_ok_and(|format| format == wanted) {
+            return Ok(None);
+        }
+        let data = self.mip_data.get(mip_level).ok_or(DdsError::MipOutOfRange {
+            level: mip_level,
+            max: self.mip_data.len().saturating_sub(1),
+        })?;
+        let (w, h) = self.dimensions(mip_level);
+        let expected = w.div_ceil(4) as usize * h.div_ceil(4) as usize * wanted.block_size();
+        if data.len() < expected {
+            return Err(DdsError::UnsupportedFormat(format!(
+                "{wanted:?} mip {mip_level} has {} bytes; {w}x{h} needs {expected}",
+                data.len()
+            )));
+        }
+        Ok(Some((data, w, h)))
     }
 
     /// Decode a BC6H gobo (projector texture) to float RGB preserving HDR values.
@@ -580,6 +633,21 @@ impl DdsFile {
         let image_flags = { self.header.reserved1 }[CRY_IMAGE_FLAGS_INDEX];
         let marker = { self.header.reserved2 }[CRY_MARKER_INDEX];
         marker == CRY_MARKER && image_flags & CRY_IMAGE_FLAG_SRGB_READ != 0
+    }
+
+    /// The file stores red only (R8, BC4, or an uncompressed format with no
+    /// other mask). A sampler gives 0 for its green and blue, but
+    /// [`Self::decode_rgba`] repeats the red in them.
+    pub fn is_one_channel(&self) -> bool {
+        let pf = &self.header.pixel_format;
+        match &self.dxt10_header {
+            Some(dx10) if { dx10.dxgi_format } == DXGI_R8_UNORM => true,
+            None if { pf.four_cc } == [0; 4] => {
+                let [red, others] = [pf.r_bit_mask, pf.g_bit_mask | pf.b_bit_mask | pf.a_bit_mask];
+                red != 0 && others == 0
+            }
+            dx10 => matches!(resolve_format(pf, dx10.as_ref()), Ok(DxgiFormat::BC4Unorm | DxgiFormat::BC4Snorm)),
+        }
     }
 
     /// The average brightness that the resource compiler wrote in the
@@ -878,6 +946,9 @@ fn decode_dxgi_uncompressed(
     }
 }
 
+/// `DXGI_FORMAT_R8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
+const DXGI_R8_UNORM: u32 = 61;
+
 /// Bytes per pixel for known uncompressed DXGI formats.
 /// Returns `None` for block-compressed or unknown formats.
 fn dxgi_uncompressed_bpp(dxgi_format: u32) -> Option<usize> {
@@ -1058,6 +1129,24 @@ mod tests {
         assert_eq!(with_average(true, 0.0293f32.to_bits()), Some(0.0293));
         assert_eq!(with_average(false, 0.0293f32.to_bits()), None, "no CRYF marker");
         assert_eq!(with_average(true, f32::NAN.to_bits()), None);
+    }
+
+    #[test]
+    fn a_file_with_red_only_is_one_channel() {
+        let dxgi = |format| DdsFile::headers_only(&header_bytes(0, true, Some(format))).unwrap().is_one_channel();
+        assert!([61, 80, 81].into_iter().all(dxgi), "R8, BC4");
+        assert!(![49, 28, 87, 71, 77, 83, 98].into_iter().any(dxgi), "R8G8, RGBA8, BGRA8, BC1, BC3, BC5, BC7");
+        let masks = |[r, g, b, a]: [u32; 4]| {
+            let mut file = DdsFile::headers_only(&header_bytes(0, true, None)).unwrap();
+            let pf = &mut file.header.pixel_format;
+            pf.four_cc = [0; 4];
+            (pf.r_bit_mask, pf.g_bit_mask, pf.b_bit_mask, pf.a_bit_mask) = (r, g, b, a);
+            file.is_one_channel()
+        };
+        assert!(masks([0xff, 0, 0, 0]));
+        assert!(!masks([0xff_0000, 0xff00, 0xff, 0]));
+        assert!(!masks([0, 0, 0, 0xff]), "alpha only");
+        assert!(!DdsFile::headers_only(&header_bytes(0, true, None)).unwrap().is_one_channel(), "DXT1");
     }
 
     #[test]

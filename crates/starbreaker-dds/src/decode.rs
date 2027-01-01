@@ -1,3 +1,6 @@
+//! Decodes block-compressed pixels: [`decode_block_compressed`] to RGBA8, and
+//! [`decode_bc5_to_float_rg`] and [`decode_bc6h_to_float_rgb`] to floats that are not rounded.
+
 use crate::error::DdsError;
 
 /// Block-compressed format variants for decoding.
@@ -119,52 +122,65 @@ fn decode_bc4(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Result<Ve
 /// The block decodes to floats, so each value is rounded once: a byte in between
 /// makes a flat map noisy (WOR-3580).
 fn decode_bc5(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<u8> {
-    let w = width as usize;
-    let h = height as usize;
-    let bw = (w + 3) / 4;
-    let bh = (h + 3) / 4;
-    let mut out = vec![0u8; w * h * 4];
-    let mut block_buf = [0f32; 4 * 4 * 2]; // 4×4 × 2 floats (RG)
-    let pitch = 4 * 2;
+    let mut out = vec![0u8; width as usize * height as usize * 4];
+    for_each_bc5_pixel(data, width, height, is_snorm, |pixel, [r, g]| {
+        // Signed values are [-1..1] already; unsigned ones are [0..1].
+        let (nr, ng) = if is_snorm { (r, g) } else { (r * 2.0 - 1.0, g * 2.0 - 1.0) };
 
-    for by in 0..bh {
-        for bx in 0..bw {
-            let offset = (by * bw + bx) * 16;
-            if offset + 16 > data.len() {
-                break;
-            }
+        // Reconstruct Z from unit normal constraint
+        let nz_sq = 1.0 - nr * nr - ng * ng;
+        let nz = if nz_sq > 0.0 { nz_sq.sqrt() } else { 0.0 };
 
-            bcdec_rs::bc5_float(&data[offset..], &mut block_buf, pitch, is_snorm);
+        // Convert to unsigned [0..255] where 128 = zero (game order, not glTF order)
+        let byte = |value: f32| ((value * 0.5 + 0.5) * 255.0).round() as u8;
+        out[pixel * 4..][..4].copy_from_slice(&[byte(nr), byte(ng), byte(nz), 255]);
+    });
+    out
+}
 
-            for py in 0..4 {
-                for px in 0..4 {
-                    let x = bx * 4 + px;
-                    let y = by * 4 + py;
-                    if x >= w || y >= h {
-                        continue;
-                    }
+/// Decode BC5 to its two stored channels with no rounding, 2 floats per pixel
+/// in row-major order: `[0..1]`, or `[-1..1]` when signed.
+pub fn decode_bc5_to_float_rg(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<f32> {
+    let mut out = vec![0f32; width as usize * height as usize * 2];
+    for_each_bc5_pixel(data, width, height, is_snorm, |pixel, channels| {
+        out[pixel * 2..][..2].copy_from_slice(&channels);
+    });
+    out
+}
 
-                    let bi = (py * 4 + px) * 2;
-                    let (r, g) = (block_buf[bi], block_buf[bi + 1]);
-
-                    // Signed values are [-1..1] already; unsigned ones are [0..1].
-                    let (nr, ng) = if is_snorm { (r, g) } else { (r * 2.0 - 1.0, g * 2.0 - 1.0) };
-
-                    // Reconstruct Z from unit normal constraint
-                    let nz_sq = 1.0 - nr * nr - ng * ng;
-                    let nz = if nz_sq > 0.0 { nz_sq.sqrt() } else { 0.0 };
-
-                    // Convert to unsigned [0..255] where 128 = zero (game order, not glTF order)
-                    let dst = (y * w + x) * 4;
-                    out[dst] = ((nr * 0.5 + 0.5) * 255.0).round() as u8;
-                    out[dst + 1] = ((ng * 0.5 + 0.5) * 255.0).round() as u8;
-                    out[dst + 2] = ((nz * 0.5 + 0.5) * 255.0).round() as u8;
-                    out[dst + 3] = 255;
-                }
+/// Decode unsigned BC4 to its stored channel with no rounding, 1 float `[0..1]` per pixel in row-major order.
+pub fn decode_bc4_to_float(data: &[u8], width: u32, height: u32) -> Vec<f32> {
+    let (w, h) = (width as usize, height as usize);
+    let (bw, bh) = (w.div_ceil(4), h.div_ceil(4));
+    let mut out = vec![0f32; w * h];
+    for (block, bytes) in data.chunks_exact(8).take(bw * bh).enumerate() {
+        let mut texels = [0f32; 4 * 4];
+        bcdec_rs::bc4_float(bytes, &mut texels, 4, false);
+        for (index, texel) in texels.into_iter().enumerate() {
+            let (x, y) = (block % bw * 4 + index % 4, block / bw * 4 + index / 4);
+            if x < w && y < h {
+                out[y * w + x] = texel;
             }
         }
     }
     out
+}
+
+/// Calls `visit(row-major pixel index, [red, green])` for each pixel of a BC5 image.
+fn for_each_bc5_pixel(data: &[u8], width: u32, height: u32, is_snorm: bool, mut visit: impl FnMut(usize, [f32; 2])) {
+    let (w, h) = (width as usize, height as usize);
+    let (bw, bh) = (w.div_ceil(4), h.div_ceil(4));
+    let pitch = 4 * 2;
+    for (block, bytes) in data.chunks_exact(16).take(bw * bh).enumerate() {
+        let mut texels = [0f32; 4 * 4 * 2]; // 4×4 × 2 floats (RG)
+        bcdec_rs::bc5_float(bytes, &mut texels, pitch, is_snorm);
+        for (index, texel) in texels.chunks_exact(2).enumerate() {
+            let (x, y) = (block % bw * 4 + index % 4, block / bw * 4 + index / 4);
+            if x < w && y < h {
+                visit(y * w + x, [texel[0], texel[1]]);
+            }
+        }
+    }
 }
 
 /// Decode BC6H (HDR float format) to RGBA8 with tone mapping.
@@ -338,6 +354,48 @@ mod tests {
             let signed = |byte: u8| f64::from(byte) / 127.5 - 1.0;
             assert_rounded_once(&rgba, palette(signed(end0), signed(end1)));
         }
+    }
+
+    #[test]
+    fn bc4_floats_are_the_palette_itself() {
+        // One channel of a BC5 block is a BC4 block. 3 x 4 pixels: the last column of the block is no part of the image.
+        let texels = decode_bc4_to_float(&bc5_block(200, 60)[..8], 3, 4);
+        let palette = palette(200.0 / 255.0, 60.0 / 255.0);
+        assert_eq!(texels.len(), 12);
+        for (index, texel) in texels.iter().enumerate() {
+            let wanted = palette[(index / 3 * 4 + index % 3) % 8];
+            assert!((f64::from(*texel) - wanted).abs() < 1e-6, "{index}: {texel} is not {wanted}");
+        }
+    }
+
+    #[test]
+    fn bc5_floats_are_the_palette_itself() {
+        for (signed, end0, end1, wanted) in [
+            (false, 200u8, 60u8, palette(200.0 / 255.0, 60.0 / 255.0)),
+            (true, 80, -60i8 as u8, palette(80.0 / 127.0, -60.0 / 127.0)),
+        ] {
+            let floats = decode_bc5_to_float_rg(&bc5_block(end0, end1), 4, 4, signed);
+            assert_eq!(floats.len(), 32);
+            for (i, channels) in floats.chunks_exact(2).enumerate() {
+                let value = wanted[i % 8];
+                assert!(channels.iter().all(|channel| (f64::from(*channel) - value).abs() < 1e-6), "{i}: {channels:?}, not {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bc5_image_with_half_a_block_keeps_its_rows() {
+        // Two blocks, 6x2 pixels: columns 4 and 5 are of the second block.
+        let data = [bc5_block(255, 0), bc5_block(0, 0)].concat();
+        let floats = decode_bc5_to_float_rg(&data, 6, 2, false);
+        let red: Vec<f32> = floats.chunks_exact(2).map(|channels| channels[0]).collect();
+        let near = |value: f32, wanted: f64| (f64::from(value) - wanted).abs() < 1e-6;
+        let wanted = palette(1.0, 0.0);
+        for (column, wanted) in wanted.iter().enumerate() {
+            let row = column / 4;
+            assert!(near(red[row * 6 + column % 4], *wanted), "{red:?}");
+        }
+        assert_eq!([red[4], red[5], red[10], red[11]], [0.0; 4]);
     }
 
     #[test]

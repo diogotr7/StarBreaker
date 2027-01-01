@@ -10,7 +10,7 @@ Two engine forms are fitted (``docs/game-tone-map-and-exposure.md``):
 - ``constant``: one exposure for every shot (``minExposure = maxExposure``, or slope 1).
 
 Each is checked leave-one-out. A third rule, ``engine``, fits nothing: it is the
-compensation curve of the engine's CVar defaults (``auto_exposure.ExposureParams``, WOR-1525). With ``--exr``, it also prints the median display-linear
+compensation curve of the engine's CVar defaults in game 4.10 (``auto_exposure.COMPARE_4_10_PARAMS``, WOR-1525). With ``--exr``, it also prints the median display-linear
 luminance of the render over the game frame (left third, right third, whole frame; rows
 1/4 to 3/4) at each rule's exposure: the WOR-1448 done line. That needs OpenEXR
 (``uv run --with openexr``). The check reads each shot's noisy pass (``noisy_exr``, the
@@ -37,7 +37,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from game_meter import display_linear, implied_ev_compensation, load_png  # noqa: E402
-from auto_exposure import MIDDLE_GREY, ExposureParams, ev_compensation  # noqa: E402  (game_meter's path)
+from auto_exposure import COMPARE_4_10_PARAMS, MIDDLE_GREY, ev_compensation  # noqa: E402  (game_meter's path)
 
 REC709 = np.array([0.2126, 0.7152, 0.0722])
 
@@ -70,7 +70,7 @@ def exposure(rule: str, params: dict, row: dict) -> float:
     if rule == "line":
         return row["neutral"] * 2.0 ** (params["slope"] * row["ev"] + params["intercept"])
     if rule == "engine":
-        return row["neutral"] * 2.0 ** ev_compensation(row["ev"], ExposureParams())
+        return row["neutral"] * 2.0 ** ev_compensation(row["ev"], COMPARE_4_10_PARAMS)
     return params["constant"]
 
 

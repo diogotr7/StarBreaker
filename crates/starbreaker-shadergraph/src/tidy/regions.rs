@@ -170,6 +170,8 @@ fn output_name(surface: &str) -> &'static str {
         "transmission" => "Transmission",
         "refraction" => "Refraction",
         "transmittance" => "Transmittance",
+        "translucency" => "Translucency",
+        "grass" => "Grass",
         "coat" => "Coat",
         "hair_tangent" => "HairTangent",
         "hair_exponent" => "HairExponent",

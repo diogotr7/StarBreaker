@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{to_python_json, Canvas, Library, Palette};
+use starbreaker_nodes::{lit_by_normal_alone, to_python_json, AirInside, Canvas, GroundFog, Library, Palette};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
@@ -42,9 +42,10 @@ use super::raised_sheets::{is_opaque_panel, Panels};
 use super::relief_facts::ReliefFacts;
 use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
-use super::LinkedMeshInstance;
+use super::{scene_library_blend_path, LinkedMeshInstance};
 use crate::error::Error;
-use crate::shader_graph::missing_data;
+use crate::planet::{kind_of_model, ObjectKind};
+use crate::shader_graph::{missing_data, takes_cover_with};
 
 /// The schema of `starbreaker_material_identity`.
 const IDENTITY_SCHEMA: &str = "runtime_material_v15";
@@ -132,13 +133,27 @@ impl SceneMaterial {
             properties.push((MATERIAL_MODE.to_string(), IdPropValue::String(MULTIPLY_MODE.to_string())));
         }
         let properties = Properties::new(ptrs, properties);
-        Self { properties, role, cull_back: translation.cull_back, blended: template.blended, ..Self::plain(ptrs, tree) }
+        let mut material = Self { properties, role, cull_back: translation.cull_back, blended: template.blended, ..Self::plain(ptrs, tree) };
+        if lit_by_normal_alone(graph) {
+            material.set_in_cycles(ptrs, "use_bump_map_correction", IdPropValue::Bool(false));
+        }
+        material
     }
 
     /// Cycles does not send light samples to the glow.
     pub(super) fn hide_from_light_samples(&mut self, ptrs: &mut PtrAlloc) {
-        let sampling = ("emission_sampling".to_string(), IdPropValue::Int(NO_EMISSION_SAMPLING));
-        self.cycles = Properties::new(ptrs, vec![("cycles".to_string(), IdPropValue::Group(vec![sampling]))]);
+        self.set_in_cycles(ptrs, "emission_sampling", IdPropValue::Int(NO_EMISSION_SAMPLING));
+    }
+
+    /// Change one setting of Cycles, and keep the others.
+    fn set_in_cycles(&mut self, ptrs: &mut PtrAlloc, name: &str, value: IdPropValue) {
+        let mut settings = match self.cycles.values() {
+            [(_, IdPropValue::Group(settings))] => settings.clone(),
+            _ => Vec::new(),
+        };
+        settings.retain(|(own, _)| own != name);
+        settings.push((name.to_string(), value));
+        self.cycles = Properties::new(ptrs, vec![("cycles".to_string(), IdPropValue::Group(settings))]);
     }
 
     pub(super) fn write(&self, out: &mut dyn starbreaker_blend::BlendSink, name: &str, ptr: u64) -> Result<(), Error> {
@@ -211,6 +226,8 @@ struct MaterialKey {
     source_id: u32,
     palette: Option<String>,
     ui: MaterialUi,
+    /// It draws the cards of a far tree of a planet.
+    is_cards: bool,
 }
 
 /// What became of the slots of one [`MaterialKey`].
@@ -247,7 +264,8 @@ impl SceneMaterials {
     /// Build the material of each slot that the exporter can finish, in the paint that the ship
     /// has in the export.
     pub(super) fn plan(ptrs: &mut PtrAlloc, package: &Package, instances: &[LinkedMeshInstance]) -> Self {
-        let mut made = Self::default();
+        let library = package.files.object_air.map_or_else(Library::default, |scene| Library::with_meters_per_unit(scene.meters_per_unit));
+        let mut made = Self { library, ..Self::default() };
         made.slots = made.paint(ptrs, package, &mut ReadFiles::default(), None, instances);
         made.log_planned(0);
         log::info!("[blend] scene.blend has {} finished materials", made.materials.len());
@@ -327,6 +345,7 @@ impl SceneMaterials {
                     source_id,
                     palette: palette.map(str::to_string),
                     ui: record.map(|record| MaterialUi::new(record, uis.of(instance))).unwrap_or_default(),
+                    is_cards: slot.is_cards && package.files.object_air.is_some() && kind_of_model(&instance.mesh_asset) == ObjectKind::Tree,
                 };
                 if !self.planned.contains_key(&key) {
                     let about = format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
@@ -514,6 +533,25 @@ impl SceneMaterials {
         properties
     }
 
+    /// Put the materials of the objects of a planet behind its air. It is the last change of the materials: the haze is a glow, and
+    /// the passes before it look for the glow of the surface.
+    pub(super) fn put_behind_air(&mut self, ptrs: &mut PtrAlloc, package: &Package) {
+        let Some(object_air) = package.files.object_air else { return };
+        let light = scene_library_blend_path(package.name, &object_air.image);
+        let fog_map = object_air.fog_map.as_deref().map(|path| scene_library_blend_path(package.name, path));
+        let fog = object_air.air.fog.zip(fog_map.as_deref()).map(|(fog, map)| GroundFog { map, ..fog });
+        let air = AirInside { light: &light, fog, ..object_air.air };
+        // The addresses follow the order, so an export gives the same file each time.
+        let mut materials: Vec<_> = self.materials.iter_mut().collect();
+        materials.sort_by_key(|(name, _)| *name);
+        for (_, material) in materials {
+            if self.library.put_behind_air(ptrs, &mut material.tree, &air) {
+                // Only the camera sees the haze. Cycles would take each leaf for a lamp.
+                material.hide_from_light_samples(ptrs);
+            }
+        }
+    }
+
     /// The name in the record, the identity and the material of `key`, or why it cannot be made.
     /// `path`: the sidecar as the instance names it. `own`: the one that it has in the export.
     fn material(
@@ -559,6 +597,7 @@ impl SceneMaterials {
             (Some(template), None) => {
                 let mut translation = Translation::read(package, record, palette_record, key.ui.picture.as_deref())?;
                 translation.face = sidecar.material.as_deref().and_then(|material| package.face.as_ref()?.of_material(material, key.source_id));
+                translation.shrinks_textures = package.files.object_air.is_some() && takes_cover(record);
                 let variant = translation.variant;
                 let (graph, refused) = ReadFiles::graph(graphs, package, variant).as_ref().map_err(String::clone)?;
                 if let Some(reason) = refused {
@@ -585,6 +624,11 @@ impl SceneMaterials {
             let files = record.get("shader_graph").and_then(|graph| graph.get("textures")).and_then(Value::as_object);
             let file = |input: &str| Some(package.files.bytes(text(files?, input)?)?.into_owned());
             self.library.add_mips(ptrs, graph, &translation.textures, file)?;
+            if translation.shrinks_textures {
+                for reason in self.library.add_smaller_textures(ptrs, graph, &translation.inputs(None), file) {
+                    log::warn!("[blend] {name} has its full size at any distance: {reason}");
+                }
+            }
         }
         let scope = self.scope(package, palette);
         let mut identity = format!("{IDENTITY_SCHEMA}|{}|{}|{record_key}|{scope}", sidecar.path, key.source_id);
@@ -594,6 +638,9 @@ impl SceneMaterials {
         }
         if let Some(picture) = &key.ui.picture {
             identity += &format!("|ui:{picture}");
+        }
+        if key.is_cards {
+            identity += "|cards";
         }
         let about = About { record: &stored, sidecar: &sidecar.path, palette, scope: &scope, identity: identity.clone() };
         let material = match surface {
@@ -617,8 +664,19 @@ impl SceneMaterials {
                 SceneMaterial { counted: Counted::MissingData(cause.to_string(), example), properties, ..SceneMaterial::plain(ptrs, tree) }
             }
             Surface::Translated { template, translation, graph } => {
-                let tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));
-                let material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                let mut tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));
+                // Grass keeps its exact shadows, and has its light on both sides already.
+                let cards = package.files.object_air.filter(|_| key.is_cards && graph.outputs.grass.is_none());
+                if let Some(scene) = cards {
+                    if !lit_by_normal_alone(graph) {
+                        self.library.light_cards_by_normal(ptrs, &mut tree);
+                    }
+                    self.library.add_shadow_gap(ptrs, &mut tree, scene.shadow_texel);
+                }
+                let mut material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                if cards.is_some() {
+                    material.set_in_cycles(ptrs, "use_bump_map_correction", IdPropValue::Bool(false));
+                }
                 SceneMaterial { counted: missing_on_screen.unwrap_or(Counted::Translated), ..material }
             }
         };
@@ -641,6 +699,13 @@ impl SceneMaterials {
         let about = About { record, sidecar: &card.sidecar.path, palette: None, scope: &scope, identity };
         Ok(SceneMaterial::translated(ptrs, tree, &translation, &card.graph, card.template, about))
     }
+}
+
+/// The material can have a cover, such as snow, that lies on it by the slope of its bumps ([`takes_cover_with`]).
+fn takes_cover(record: &Map<String, Value>) -> bool {
+    let tokens = record.get("decoded_feature_flags").and_then(|flags| flags.get("tokens")).and_then(Value::as_array);
+    let flags: String = tokens.into_iter().flatten().filter_map(Value::as_str).map(|token| format!("%{token}")).collect();
+    text(record, "shader_family").is_some_and(|family| takes_cover_with(family, &flags))
 }
 
 /// The record has a graph, and each texture that the palette gives it.

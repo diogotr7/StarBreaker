@@ -110,9 +110,35 @@ fn object_slot_ids(slots: Vec<BlendMaterialSlot>) -> Option<Vec<i32>> {
 
 #[test]
 fn the_scene_object_holds_the_id_of_each_slot() {
-    let slot = |name: &str, source_id| BlendMaterialSlot { name: name.to_string(), source_id, host_slot: None };
+    let slot = |name: &str, source_id| BlendMaterialSlot { name: name.to_string(), source_id, host_slot: None, is_cards: false };
     // Two slots share a name (and so a placeholder) but not an ID.
     let slots = vec![slot("hull_mtl_trim_01", Some(4)), slot("hull_mtl_trim_01", Some(9)), slot("glass", None)];
     assert_eq!(object_slot_ids(slots), Some(vec![4, 9, -1]));
     assert_eq!(object_slot_ids(vec![slot("old", None)]), None, "an older mesh file has no IDs");
+}
+
+/// The mark of a slot with the cards of a far plant is in the mesh file, and a file of an older export, with no mark, is written again.
+#[test]
+fn a_mesh_file_says_which_slot_draws_the_cards_of_a_far_plant() {
+    use crate::picture_cards::tests::{card, materials, mesh};
+    let of = |sheets: &[[[f32; 3]; 4]], materials: Option<MtlFile>| {
+        let job = BlendAssetJob { blend_path: "Data/far.blend".into(), mesh_name: "far".into(), blend_key: "data/far.blend".into() };
+        let entry = MeshDataEntry::new(mesh(sheets, 0), materials, None, AssetSpace::Entity);
+        (HashMap::from([(job.blend_key.clone(), Arc::new(entry))]), job)
+    };
+    let build = |(map, job): &(HashMap<String, Arc<MeshDataEntry>>, BlendAssetJob), stored: Option<Vec<u8>>| {
+        let loader = move |_: &str| stored.clone();
+        build_native_blend_asset(job, map, &HashMap::new(), &[], Some(&loader)).unwrap()
+    };
+    let marks = |built: &BuiltBlendAsset| built.linked_mesh_refs[0].material_slots.iter().map(|slot| slot.is_cards).collect::<Vec<_>>();
+    let crossed = [card(0.0, 3.0, 0.0), card(90.0, 3.0, 0.0)];
+    let cards = of(&crossed, Some(materials()));
+    let new = build(&cards, None);
+    assert_eq!([marks(&new), marks(&build(&of(&crossed[..1], Some(materials())), None))], [[true], [false]]);
+
+    let reused = build(&cards, Some(new.file.unwrap().bytes));
+    assert!(reused.file.is_none() && marks(&reused) == [true]);
+    let old = build(&of(&crossed, None), None).file.unwrap().bytes;
+    let again = build(&cards, Some(old));
+    assert!(again.file.is_some() && marks(&again) == [true]);
 }

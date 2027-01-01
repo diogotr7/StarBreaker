@@ -36,6 +36,10 @@ pub struct AppState {
     /// The textured preview's look of the file the editor shows, and the key
     /// of that file (`crate::character_commands::preview_look_for`).
     pub preview_look: Mutex<Option<(u64, Arc<starbreaker_3d::character::preview_look::PreviewLook>)>>,
+    /// The body whose area the user chooses in the Planets section.
+    pub area_view: crate::planet_area_commands::AreaView,
+    /// Stops the count of the objects of an area that runs now.
+    pub object_count_stop: crate::planet_area_commands::ObjectCountStop,
 }
 
 impl AppState {
@@ -53,6 +57,8 @@ impl AppState {
             head_contexts: Mutex::new(HashMap::new()),
             loaded_chf: Mutex::new(None),
             preview_look: Mutex::new(None),
+            area_view: Arc::new(Mutex::new(None)),
+            object_count_stop: Default::default(),
         }
     }
 }

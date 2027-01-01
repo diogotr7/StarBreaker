@@ -701,6 +701,27 @@ pub(crate) fn resolve_companion_path(
     }
 }
 
+/// The file with the nodes and the material name of a geometry file: the file itself. That of a simpler level of a model
+/// (`<model>_lod<n>.cgf`) has a mesh and nothing else, so there it is the file of the model.
+pub(super) fn read_metadata(p4k: &MappedP4k, p4k_geom_path: &str) -> Option<Vec<u8>> {
+    let own = crate::socpak::read_geometry_file(p4k, p4k_geom_path);
+    if own.as_deref().is_some_and(|bytes| nmc::parse_nmc_full(bytes).is_none() && mtl::extract_mtl_name(bytes).is_none())
+        && let Some(model) = model_of_level(p4k_geom_path)
+        && let Some(bytes) = crate::socpak::read_geometry_file(p4k, &model)
+    {
+        return Some(bytes);
+    }
+    own
+}
+
+/// `a/b_lod2.cgf` -> `a/b.cgf`. `None`: the name is not that of a level.
+fn model_of_level(path: &str) -> Option<String> {
+    let (stem, extension) = path.rsplit_once('.')?;
+    let at = stem.to_ascii_lowercase().rfind("_lod")?;
+    let level = &stem[at + 4..];
+    (!level.is_empty() && level.bytes().all(|byte| byte.is_ascii_digit())).then(|| format!("{}.{extension}", &stem[..at]))
+}
+
 /// Load NMC and material from the metadata file (.cga/.cgf/.skin).
 /// Never fails — returns None for each if the file is missing.
 pub(crate) fn load_nmc_and_material(
@@ -709,7 +730,7 @@ pub(crate) fn load_nmc_and_material(
     material_path: &str,
 ) -> (Option<nmc::NodeMeshCombo>, Option<mtl::MtlFile>) {
     let p4k_geom_path = datacore_path_to_p4k(geometry_path);
-    let metadata_bytes = crate::socpak::read_geometry_file(p4k, &p4k_geom_path);
+    let metadata_bytes = read_metadata(p4k, &p4k_geom_path);
 
     let mtl_file = resolve_material(
         p4k,
@@ -812,7 +833,7 @@ fn load_mesh_with_binding(
 
     let (nmc, mut mtl_file) = load_nmc_and_material(p4k, geometry_path, material_path);
     // The metadata file (.skin / .cgf) holds the bone table naming the skin's joints.
-    let metadata_bytes = crate::socpak::read_geometry_file(p4k, &p4k_geom_path);
+    let metadata_bytes = read_metadata(p4k, &p4k_geom_path);
     // Synthetic nodes follow the destination .chr, while the split indices
     // initially follow the source skin. Authored NMC geometry keeps its own nodes.
     let target_nodes = (nmc.is_none() && !skeleton.is_empty())
@@ -855,6 +876,7 @@ fn load_mesh_with_binding(
         crate::material_slots::resolve_material_slots(&mut mesh, mtl, || {
             crate::material_slots::load_default_material(p4k)
         })?;
+        crate::picture_box::draw_pictures_on_box(&mut mesh, mtl);
     }
     before_drop(&mut mesh, &mesh_bytes);
     // First: the steps below take the normals as the side a face looks to.
@@ -939,6 +961,25 @@ mod tests {
     use super::*;
     use crate::nmc::{NmcNode, NodeMeshCombo};
     use crate::types::SubMesh;
+
+    #[test]
+    fn the_name_of_a_level_says_its_model() {
+        let of = |path: &str| model_of_level(path);
+        assert_eq!([of(r"a_lod1\b_lod2.cgf"), of("a/B_LOD12.cga")], [Some(r"a_lod1\b.cgf".into()), Some("a/B.cga".into())]);
+        assert_eq!([of("a_lod1/b.cgf"), of("a/b_lod.cgf"), of("a/b_lod1x.cgf"), of("a/b")], [None, None, None, None]);
+    }
+
+    /// The only model that a planet places and whose mesh hangs on a moved node (727 models, WOR-4924).
+    #[test]
+    fn live_a_level_hangs_on_the_nodes_of_its_model() {
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        let [full, level] = ["", "_lod1"].map(|level| {
+            let (nodes, materials) = load_nmc_and_material(p4k, &format!("Objects/planets/flora/grass/moss_01/moss_01_a{level}.cgf"), "");
+            (nodes.unwrap().nodes.iter().map(|node| (node.name.clone(), node.bone_to_world)).collect::<Vec<_>>(), materials.unwrap().source_path)
+        });
+        assert_eq!(full, level);
+        assert!(full.0.iter().any(|(_, place)| place[0][3] != 0.0 || place[1][3] != 0.0 || place[2][3] != 0.0 || place[0][0] != 1.0), "{full:?}");
+    }
 
     /// WOR-1914: a `.cdf` whose `<Model File>` is a `.cga` (the LMG) has its
     /// mesh in that file: it is the first part, before the `CA_BONE`

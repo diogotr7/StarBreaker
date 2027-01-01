@@ -38,6 +38,7 @@ mod light_tree_clip;
 mod light_tree_cone;
 mod light_tree_point;
 mod nodes_modifier;
+mod scene;
 mod text;
 mod ui_prefix;
 
@@ -50,8 +51,9 @@ pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindo
 pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
 pub use nodes_modifier::NodesModifier;
+pub use scene::write_scene;
 pub use text::write_text;
-pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
+pub use ui_prefix::{startup_ui_prefix_bytes, startup_ui_through_camera, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
 
@@ -187,6 +189,8 @@ pub const ATTR_TYPE_FLOAT3: i16 = 7;
 pub const ATTR_TYPE_BYTE_COLOR: i16 = 9;
 /// `AttrType::ColorFloat` (`FLOAT_COLOR`): four floats, stored as written.
 pub const ATTR_TYPE_FLOAT_COLOR: i16 = 10;
+/// Four numbers: w, x, y, z.
+pub const ATTR_TYPE_QUATERNION: i16 = 11;
 pub const ATTR_STORAGE_ARRAY: u8 = 0;
 
 // ── IDProperty type codes ─────────────────────────────────────────────────────
@@ -500,7 +504,7 @@ pub fn build_scene_with_motion_blur_curve_and_properties(
     write_u16(&mut data, 1078, 100); // r.size
     write_i32(&mut data, 1080, 1920); // r.xsch
     write_i32(&mut data, 1084, 1080); // r.ysch
-    write_i32(&mut data, 1108, 0x0001 | 0x0004 | 0x0010); // r.scemode = R_DOCOMP | R_DOSEQ | R_EXTENSION
+    write_i32(&mut data, 1108, 0x0001 | 0x0004 | 0x0010); // r.scemode = R_DOSEQ | R_PASSEPARTOUT | R_EXTENSION
     write_u16(&mut data, 1116, 24); // r.frs_sec
     write_f32(&mut data, 1120, 0.0); // r.border.xmin
     write_f32(&mut data, 1124, 1.0); // r.border.xmax

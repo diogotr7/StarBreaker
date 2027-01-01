@@ -68,6 +68,7 @@ fn an_interior_placement_with_nothing_to_draw_adds_no_node() {
         animation_controller: None,
         cgf_path: format!("Data/{name}.cgf"),
         material_path: None,
+        cover: None,
         name: name.into(),
     };
     let interiors = LoadedInteriors {

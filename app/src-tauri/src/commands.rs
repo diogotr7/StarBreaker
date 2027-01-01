@@ -1039,7 +1039,7 @@ fn bundled_extension(format: starbreaker_3d::ExportFormat) -> &'static str {
 
 /// Make the package folder. First check each file's path, so an export with a
 /// path that leaves `output_root` (`..`, or a link below it) writes nothing.
-fn prepare_decomposed_output_root(
+pub(crate) fn prepare_decomposed_output_root(
     output_root: &Path,
     package_name: &str,
     files: &[starbreaker_3d::ExportedFile],
@@ -1061,7 +1061,7 @@ fn prepare_decomposed_output_root(
     Ok(())
 }
 
-fn decomposed_package_directory_name(
+pub(crate) fn decomposed_package_directory_name(
     files: &[starbreaker_3d::ExportedFile],
     fallback_name: &str,
 ) -> String {
@@ -1172,7 +1172,7 @@ struct ExportProgressSlot {
 }
 
 #[derive(Clone, Copy)]
-enum DecomposedWriteOutcome {
+pub(crate) enum DecomposedWriteOutcome {
     Written,
     SkippedExisting,
 }
@@ -1266,7 +1266,7 @@ fn should_skip_existing_decomposed_asset(
     !overwrite_existing_assets && file.may_keep_existing_copy()
 }
 
-fn write_decomposed_file(
+pub(crate) fn write_decomposed_file(
     file: &starbreaker_3d::ExportedFile,
     output_root: &Path,
     overwrite_existing_assets: bool,

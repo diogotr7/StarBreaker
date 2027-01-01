@@ -35,6 +35,7 @@ impl SocketValue {
             Self::Text(_) => (7, "NodeSocketString"),
             Self::Object(_) => (8, "NodeSocketObject"),
             Self::Geometry => (10, "NodeSocketGeometry"),
+            Self::Collection(_) => (11, "NodeSocketCollection"),
             Self::Material(_) => (13, "NodeSocketMaterial"),
             Self::Rotation(_) => (14, "NodeSocketRotation"),
             Self::Menu(_) => (15, "NodeSocketMenu"),
@@ -89,6 +90,11 @@ impl SocketValue {
             }
             Self::Object(ptr) => {
                 let mut r = Record::new("bNodeSocketValueObject");
+                r.ptr("value", ptr);
+                r
+            }
+            Self::Collection(ptr) => {
+                let mut r = Record::new("bNodeSocketValueCollection");
                 r.ptr("value", ptr);
                 r
             }

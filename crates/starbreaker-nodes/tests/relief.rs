@@ -15,7 +15,7 @@ fn tree(library: &mut Library, ptrs: &mut PtrAlloc, decal: Option<DecalSurface>)
     let Value::Object(values) = json!({"Tint": [0.25, 0.5, 1], "Tiling": 4.0}) else { unreachable!() };
     let textures = ["Mask", "Colour", "Bumps", "Table"].into_iter().map(|name| (name, Some(format!("//../../Data/{name}.png")))).collect();
     library.material_tree(ptrs, &graph, MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: decal.is_some(), cull_back: false, decal, palette: None,
+        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: decal.is_some(), shrinks_textures: false, cull_back: false, decal, palette: None,
         slots: &FxHashMap::default(), face: None,
     })
 }

@@ -39,8 +39,8 @@ pub enum DecalSurface {
 }
 
 impl Builder<'_> {
-    /// `1 - discard`, then `alpha` times it: the opacity of the decal.
-    fn coverage(&mut self, alpha: Fed, discard: Fed, keep_label: &str) -> SocketRef {
+    /// `1 - discard`, then `alpha` times it: the opacity of a decal or a thin sheet.
+    pub(crate) fn coverage(&mut self, alpha: Fed, discard: Fed, keep_label: &str) -> SocketRef {
         let keep = self.math("SUBTRACT", 2, keep_label);
         self.value((keep, 0), SocketValue::Float(1.0));
         self.feed(discard, (keep, 1));
@@ -61,27 +61,23 @@ impl Builder<'_> {
         (mix, MIX_RESULT)
     }
 
-    fn clear(&mut self, label: &str) -> usize {
+    pub(crate) fn clear(&mut self, label: &str) -> usize {
         let clear = self.labelled("ShaderNodeBsdfTransparent", label);
         self.value((clear, 0), CLEAR);
         clear
     }
 
-    fn camera_ray(&mut self) -> SocketRef {
+    pub(crate) fn camera_ray(&mut self) -> SocketRef {
         let path = self.add("ShaderNodeLightPath");
         self.output(path, "Is Camera Ray")
     }
 
     /// `clear` where `drawn` is 0, `shader` where it is 1.
     fn drawn(&mut self, drawn: SocketRef, clear: SocketRef, shader: SocketRef, label: &str) -> SocketRef {
-        let mix = self.labelled("ShaderNodeMixShader", label);
-        for (index, from) in [drawn, clear, shader].into_iter().enumerate() {
-            self.link(from, (mix, index));
-        }
-        (mix, 0)
+        self.mix_shader(drawn, clear, shader, label)
     }
 
-    fn feed(&mut self, from: Fed, to: SocketRef) {
+    pub(crate) fn feed(&mut self, from: Fed, to: SocketRef) {
         from.into_input(self.ptrs, self.tree, to);
     }
 

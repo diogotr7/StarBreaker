@@ -8,10 +8,11 @@ use std::collections::VecDeque;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use starbreaker_blend::dna::Record;
-use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError};
+use starbreaker_blend::node_tree::{NodeGroup, NodeTree, NodeTreeError, SocketRef};
 use starbreaker_blend::{allocate_idprop_blocks, build_image_tile, build_image_with_tile, write_block, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc};
 use starbreaker_shadergraph::{Encoding, GraphInput};
 
+use crate::builder::Builder;
 use crate::fixed;
 use crate::group_copy::GroupCopy;
 
@@ -71,8 +72,19 @@ struct PackedFile {
     bytes: Vec<u8>,
 }
 
+/// Metres in one Blender unit of the scene that shows the materials.
+#[derive(Debug, Clone, Copy)]
+struct MetersPerUnit(f64);
+
+impl Default for MetersPerUnit {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Library {
+    meters_per_unit: MetersPerUnit,
     pub(crate) groups: Vec<NodeGroup>,
     /// Name -> index in `groups` and the key of a graph group.
     names: FxHashMap<String, (usize, Option<String>)>,
@@ -88,6 +100,17 @@ pub struct Library {
 }
 
 impl Library {
+    /// For a scene in which one Blender unit is not one metre, as that of a planet. The materials can be in another file.
+    pub fn with_meters_per_unit(meters: f64) -> Self {
+        Self { meters_per_unit: MetersPerUnit(meters), ..Self::default() }
+    }
+
+    /// `length` in metres. It is an output of a Camera Data node, which counts in Blender units.
+    pub(crate) fn in_meters(&self, builder: &mut Builder, length: SocketRef) -> SocketRef {
+        let MetersPerUnit(meters) = self.meters_per_unit;
+        if meters == 1.0 { length } else { builder.number("MULTIPLY", &[length.into(), meters.into()], "Metres") }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.used.is_empty()
     }

@@ -48,10 +48,14 @@ mod hair_lobes;
 mod passes;
 pub(crate) mod pass_opacity;
 mod per_triangle;
+mod pictures;
 pub(crate) mod relief_decal;
 pub mod stencil;
 mod texmod;
+pub(crate) use pass_opacity::{takes_cover, takes_cover_with};
 pub use texmod::texture_matrix;
+pub(crate) use texmod::texture_matrix_in_time;
+pub(crate) use values::glow_factor;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -87,6 +91,8 @@ mod hair_tests;
 mod stencil_tests;
 #[cfg(test)]
 mod unproven_tests;
+#[cfg(test)]
+mod object_value_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -98,24 +104,26 @@ use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadercache::{EXT_PAK, VULKAN_PAK, pak_entry};
 use starbreaker_shadergraph::bind::{Sources, bindings};
-use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, declaration_default};
+use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, declaration_default, failed_load_default, table_of};
 use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op};
 use starbreaker_shadergraph::light::LightRule;
-use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
+use starbreaker_shadergraph::reads::{Channel, PictureGrid, TextureInput, plain_reads};
 use starbreaker_shadergraph::tidy::check::check;
 use starbreaker_shadergraph::tidy::hair::{self, HairCut};
 use starbreaker_shadergraph::tidy::lit::{self, LitCut};
 use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
-use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
+use starbreaker_shadergraph::tidy::{Meta, Surface, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant};
+use starbreaker_shadergraph::vertex::OBJECT_SIZE;
 use starbreaker_shadergraph::vertex::Assumption;
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate_pixel, unproven};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate_pixel_with_counts, unproven};
 
 use crate::decomposed::env_probes::encode_cube;
 use crate::decomposed::{OutputFiles, replace_extension};
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k, texture_p4k_path};
 use missing_data::MissingCause;
+use pictures::{object_to_world, picture_grid};
 use record::{GraphClass, GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX, graph_files, input_values, request_hash};
 use hair_lobes::hair_cut;
 use passes::{Pixel, Selected};
@@ -180,16 +188,16 @@ pub struct MaterialVariant {
 struct EngineTexture {
     path: String,
     encoding: Encoding,
+    channels: [Channel; 4],
     /// Width and height of the texture (of one slice for a volume).
     size: [u32; 2],
     /// Depth of a volume texture.
     depth: Option<u32>,
     /// The image is the six faces of a cube map, each `size` pixels.
     cube: bool,
+    /// The image is the pictures of a texture array, each `size` pixels.
+    grid: Option<PictureGrid>,
 }
-
-/// `DXGI_FORMAT_R8G8_UNORM`, which [`DxgiFormat`] (the block formats) does not have.
-const DXGI_R8G8_UNORM: u32 = 49;
 
 /// The output files of an export, shared by the worker threads.
 type Files<'a, 'b> = Mutex<&'a mut OutputFiles<'b>>;
@@ -220,7 +228,12 @@ struct Prepared {
     pixel: Pixel,
     alpha: Option<Pixel>,
     translated: Arc<Result<Translated, String>>,
+    /// The loop counts of the material that the translation has as numbers.
+    loop_counts: LoopCounts,
 }
+
+/// The value of each parameter in `loop_counts` of the table.
+type LoopCounts = BTreeMap<String, u32>;
 
 /// A graph file that one material's work wrote, with its variant key.
 type NewGraph = (String, GraphStats);
@@ -250,7 +263,8 @@ pub struct ShaderGraphs {
     /// of its pass (the blend decides which targets are roots) and, for a lit
     /// pass, its pixel inputs (the role rules name mesh attributes): the
     /// actual pixel bindings of both modules (for the mesh role signatures).
-    translated: HashMap<(usize, String, Option<Blend>, Option<String>), Arc<Result<Translated, String>>>,
+    /// Last, the loop counts of the material.
+    translated: HashMap<(usize, String, Option<Blend>, Option<String>, LoopCounts), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
     /// The number of worker threads (the export's `threads`: 0 for all
@@ -353,8 +367,13 @@ fn forward_roots(t: &mut starbreaker_shadergraph::Translation, blend: Blend) -> 
 /// lighting, and the pixel inputs of the shader (its role rules name mesh
 /// attributes). Its colour is cut at the lighting before the values of a
 /// material are known: the shadow code of the sun reads view data that
-/// `specialize` does not take.
-fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &MeshBinding)>) -> Result<Translated, String> {
+/// `specialize` does not take. `counts`: the loop counts of the material.
+fn translate_spirv(
+    spirv: &[u8],
+    blend: Option<Blend>,
+    lit: Option<(&LitRule, &MeshBinding)>,
+    counts: &LoopCounts,
+) -> Result<Translated, String> {
     on_translator_stack(|| {
         // The lit cut is made only for a forward pass. A lit material with no
         // blend is refused: the G-buffer path would drop its light.
@@ -364,7 +383,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
         if let (Some((rule, mesh)), Some(blend)) = (lit, blend) {
             let light = LightRule { sources: rule.light.clone() };
-            let mut t = translate_pixel(&module, Some(&light)).map_err(|e| e.to_string())?;
+            let mut t = translate_pixel_with_counts(&module, Some(&light), counts).map_err(|e| e.to_string())?;
             let first = target(&t, 0)?.to_vec();
             let colour = [first[0], first[1], first[2]];
             // The cut picks the roles by what the lighting reads, and leaves
@@ -395,7 +414,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
             roots.push(t.discard);
             return Ok(Translated { graph: t.graph, roots, lit, hair });
         }
-        let mut t = translate_pixel(&module, None).map_err(|e| e.to_string())?;
+        let mut t = translate_pixel_with_counts(&module, None, counts).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         if let Some(blend) = blend {
             let roots = forward_roots(&mut t, blend)?;
@@ -500,21 +519,17 @@ impl Shared {
         self.source.get().ok_or("the shader cache is not open")?.as_ref().map_err(String::clone)
     }
 
-    /// The binding table of `family`. The engine looks up a shader by name
-    /// without case (a material file may name `HologramCIG` `Hologramcig`).
-    fn table(&self, family: &str) -> Result<usize, String> {
-        self.tables
-            .iter()
-            .position(|t| t.family.eq_ignore_ascii_case(family))
-            .ok_or_else(|| no_table_reason(family, true))
+    /// The binding table of `sub` ([`table_of`]).
+    fn table(&self, sub: &SubMaterial) -> Result<usize, String> {
+        table_of(&self.tables, &sub.shader, &sub.string_gen_mask).ok_or_else(|| no_table_reason(&sub.shader, true))
     }
 
     /// As [`Shared::table`], and a family with no table that the shader cache
     /// does not have either gets that reason ([`no_table_reason`]). Opens the
     /// cache only for a family with no table.
-    fn table_in_cache(&self, p4k: &MappedP4k, family: &str) -> Result<usize, String> {
-        self.table(family).map_err(|reason| match self.source(p4k) {
-            Ok(source) if !source.has_family(family) => no_table_reason(family, false),
+    fn table_in_cache(&self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<usize, String> {
+        self.table(sub).map_err(|reason| match self.source(p4k) {
+            Ok(source) if !source.has_family(&sub.shader) => no_table_reason(&sub.shader, false),
             _ => reason,
         })
     }
@@ -560,7 +575,20 @@ impl Shared {
         let flags = self.flags(source, table, sub).into_iter().collect();
         let mut values = values::material_values_with_flags(sub, &flags, source, has_palette);
         values::fill_missing_layer_files(&mut values, sub, &self.tables[table]);
+        values.cover = sub.cover.is_some() && self.tables[table].cover.as_ref().is_some_and(|rule| flags.contains(&rule.flag));
         values
+    }
+
+    /// The value of each loop count of the table for `sub`. One without a
+    /// value is not there: the translation refuses the loop and names it.
+    fn loop_counts(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> LoopCounts {
+        let t = &self.tables[table];
+        if t.loop_counts.is_empty() {
+            return LoopCounts::new();
+        }
+        let values = self.values(source, table, sub, false);
+        let binding = TableBinding::new(t, &values);
+        t.loop_counts.keys().filter_map(|leaf| Some((leaf.clone(), binding.value(Kind::I, leaf)?))).collect()
     }
 
     /// True if the game blends the G-buffer pass `compiled` of `sub` onto the
@@ -651,6 +679,15 @@ impl Shared {
                 return Err("not supported: a screen derivative of the mesh in a variant that the table's mesh_steps rule does not name (the exporter writes no mesh steps for it)".to_owned());
             }
         }
+        // The same for the unpacked vertex colour (`Table::packed_color`).
+        if !self.tables[table].packed_color.as_ref().is_some_and(|rule| sub.packs_vertex_color(rule)) {
+            let is_unpacked = |leaf: &str| {
+                matches!(values.mesh.get(leaf), Some(MeshSource::Attribute { attribute, .. }) if attribute.is_unpacked_color())
+            };
+            if variant.graph.live(&variant.roots).into_iter().any(|n| matches!(&variant.graph.node(n).op, Op::Leaf(leaf) if is_unpacked(leaf))) {
+                return Err("not supported: a packed vertex colour in a material that the table's packed_color rule does not name (the exporter writes no unpacked colour for it)".to_owned());
+            }
+        }
         // The material makes the pixel derivatives from the UV metric, which the exporter writes
         // only for a family with `Table::pixel_derivatives`.
         if self.tables[table].pixel_derivatives.is_none() {
@@ -703,9 +740,10 @@ impl Shared {
         let uniform = |kind: Kind, leaf: &str| binding.vertex_value(kind, leaf);
         // A texture matrix cell that the material moves with time stays a
         // symbol of the affine UV proof (WOR-1111).
-        let moving = |leaf: &str| binding.moving(leaf).is_some();
+        // So does the size of the object, if the table has a rule for it.
+        let moving = |leaf: &str| binding.moving(leaf).is_some() || (leaf == OBJECT_SIZE && t.is_object_value(leaf));
         let (entry, domain) = (pixel.vertex_entry.as_deref(), t.domain_entry.as_deref());
-        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &t.still_textures, &pixel.compiled, &uniform, &moving);
+        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, select::MeshRule::of(t), &pixel.compiled, &uniform, &moving, &|leaf| t.object_word_bits(leaf));
         let (inputs, sources) = match again {
             Ok(inputs) => {
                 let sources = t.pixel_sources(&inputs);
@@ -841,13 +879,7 @@ impl Shared {
                 .ok_or(NoFormat::NotInGameData)?;
             let bytes = p4k.read(entry).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
-            let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
-            let size = (header.header.width, header.header.height);
-            let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
-                | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
-                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb))
-                || header.dxt10_header.as_ref().is_some_and(|h| { h.dxgi_format } == DXGI_R8G8_UNORM);
-            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, cube: header.is_cubemap(), average: header.average_brightness() })
+            Ok(DdsInfo::of(&header))
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
@@ -904,9 +936,10 @@ impl Shared {
     }
 
     /// What the engine binds to the empty slot of each texture of `sub`, by
-    /// shader texture name: the default texture of the engine slot that the
-    /// texture's declaration names (or that its `TexUsage` gives,
-    /// [`declaration_default`]), with the material's flags: its one value, or
+    /// shader texture name: the default texture of the `TexUsage` that the
+    /// texture's declaration states ([`declaration_default`]; for an entry of
+    /// `sub` whose file is empty or does not load, [`failed_load_default`]),
+    /// with the material's flags: its one value, or
     /// its image when it is not one value, or when the add-on edits the slot
     /// after import (`SubMaterial::editable`). With no shader cache, no
     /// texture has an engine slot.
@@ -919,15 +952,18 @@ impl Shared {
     ) -> impl FnMut(&str) -> EmptySlot + 'a {
         let slots = source.map(|source| source.texture_slots(&self.tables[table].family, &self.flags(source, table, sub)));
         let kept = sub.editable.texture_slots.clone();
+        let entries: Vec<String> = sub.authored_textures.iter().map(|t| t.slot.clone()).collect();
         move |name: &str| {
             let Some((slot, usage)) =
                 slots.as_ref().and_then(|d| Some((d.slots.get(name)?, d.usages.get(name).map(String::as_str))))
             else {
                 return EmptySlot::Unknown("the shader declares no engine slot for it".to_owned());
             };
-            let Some(default) = declaration_default(slot, usage) else {
-                return EmptySlot::Unknown(format!("the public engine rule has no default for the engine slot ${slot}"));
-            };
+            let has_entry = self.tables[table]
+                .material_textures
+                .get(name)
+                .is_some_and(|rule| entries.iter().any(|e| e.eq_ignore_ascii_case(&rule.slot)));
+            let default = if has_entry { failed_load_default(slot, usage) } else { declaration_default(usage) };
             match self.default_texel(p4k, default.file) {
                 // A slot that the add-on edits after import keeps its read:
                 // the default image is bound, so a pattern can replace it.
@@ -961,27 +997,34 @@ impl Shared {
             let entry = p4k.entry_case_insensitive(&p4k_path).ok_or_else(missing)?;
             let bytes = p4k.read(entry).map_err(|e| format!("{path}: {e}"))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{path}: {e}"))?;
-            let encoding = if header.is_srgb() { Encoding::Srgb } else { Encoding::Linear };
+            let (encoding, channels) = DdsInfo::of(&header).read();
             if { header.header.depth } > 1 {
                 let atlas = volume_atlas(&bytes).map_err(|e| format!("{path}: {e}"))?;
                 let out = engine_output_path(path, true);
                 let image = png(atlas.width * atlas.depth, atlas.height, atlas.rgba)?;
                 let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
                 let size = [atlas.width, atlas.height];
-                return Ok(EngineTexture { path: out, encoding, size, depth: Some(atlas.depth), cube: false });
+                return Ok(EngineTexture { path: out, encoding, channels, size, depth: Some(atlas.depth), cube: false, grid: None });
             }
             let reader = P4kSiblingReader { p4k, base_path: p4k_path };
             let dds = DdsFile::from_split(&bytes, &reader).map_err(|e| format!("{path}: {e}"))?;
+            if dds.array_size() > 1 {
+                let (grid, rgba) = picture_grid(&dds).map_err(|e| format!("{path}: {e}"))?;
+                let [width, height] = grid.picture;
+                let image = png(width * grid.columns, height * grid.rows, rgba)?;
+                let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), engine_output_path(path, true), image);
+                return Ok(EngineTexture { path: out, encoding, channels, size: grid.picture, depth: None, cube: false, grid: Some(grid) });
+            }
             let (width, height) = dds.dimensions(0);
             if let Some((face, rgb)) = dds.decode_bc6h_cube_faces(0).map_err(|e| format!("{path}: {e}"))? {
                 let image = encode_cube(face, &rgb).ok_or_else(|| format!("{path}: its faces have no image"))?;
                 let out = replace_extension(&engine_output_path(path, false), ".exr");
                 let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
-                return Ok(EngineTexture { path: out, encoding: Encoding::Linear, size: [face, face], depth: None, cube: true });
+                return Ok(EngineTexture { path: out, encoding: Encoding::Linear, channels, size: [face, face], depth: None, cube: true, grid: None });
             }
             let image = png(width, height, dds.decode_rgba(0).map_err(|e| format!("{path}: {e}"))?)?;
             let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), engine_output_path(path, false), image);
-            Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None, cube: false })
+            Ok(EngineTexture { path: out, encoding, channels, size: [width, height], depth: None, cube: false, grid: None })
         };
         let result = export();
         engine.insert(path.to_owned(), result.clone());
@@ -1052,7 +1095,7 @@ impl Shared {
         record: &serde_json::Value,
         prepared: &Prepared,
     ) -> Result<(serde_json::Value, Vec<String>, Option<NewGraph>), String> {
-        let Prepared { table, selected, translated, .. } = prepared;
+        let Prepared { table, selected, translated, loop_counts, .. } = prepared;
         let (table, blend) = (*table, selected.blend);
         let compiled = &selected.colour;
         let mut empty = self.empty_slots(p4k, Some(source), table, sub);
@@ -1136,6 +1179,11 @@ impl Shared {
                 } else {
                     standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?
                 };
+                let surface = if table.pictures.is_some() {
+                    Surface { normal: surface.normal.map(|normal| object_to_world(&mut variant.graph, normal)), ..surface }
+                } else {
+                    surface
+                };
                 (lighting_type, surface, Some(forms))
             }
         };
@@ -1191,13 +1239,14 @@ impl Shared {
                 name: image.clone(),
                 class: if own { InputClass::Texture } else { InputClass::EngineTexture },
                 encoding: t.encoding,
-                channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha],
+                channels: t.channels,
                 // An engine texture is one image for all materials: half a
                 // pixel. The images of a material's own texture differ in size
                 // between materials: no margin (as `textures::resolve`).
                 margin: if own { [0.0, 0.0] } else { [0.5 / t.size[0] as f32, 0.5 / t.size[1] as f32] },
                 volume: t.depth.map(|depth| [t.size[0], t.size[1], depth]),
                 cube: t.cube.then_some(t.size[0]),
+                grid: t.grid,
                 points: None,
                 layer: None,
             };
@@ -1205,25 +1254,28 @@ impl Shared {
             textures.paths.insert(image, t.path.clone());
         }
         // The material's own cube maps that the graph reads by a direction
-        // (the room pictures of an interior window, WOR-4623).
+        // (the room pictures of an interior window, WOR-4623), and its own arrays
+        // of pictures (a plant from each direction, WOR-4939).
         for image in &by_direction {
             let Some(source) = textures.sources.get(image) else { continue };
-            if !self.format(p4k, source).is_ok_and(|info| info.cube) {
+            let Ok(info) = self.format(p4k, source) else { continue };
+            if !info.cube && info.pictures == 1 {
                 continue;
             }
             let t = self.engine_texture(files, p4k, &texture_p4k_path(source))?;
-            if !t.cube {
+            if !t.cube && t.grid.is_none() {
                 continue;
             }
             let input = TextureInput {
-                unorm: false,
+                unorm: t.grid.is_some() && info.unorm,
                 name: image.clone(),
                 class: InputClass::Texture,
                 encoding: t.encoding,
-                channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Constant(1.0)],
+                channels: if t.cube { [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Constant(1.0)] } else { t.channels },
                 margin: [0.0, 0.0],
                 volume: None,
-                cube: Some(t.size[0]),
+                cube: t.cube.then_some(t.size[0]),
+                grid: t.grid,
                 points: None,
                 layer: None,
             };
@@ -1267,6 +1319,10 @@ impl Shared {
             format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {blend:?} {mesh:?} {:?} {table:?}", textures.inputs);
         if relief_alpha.is_some() {
             context += " relief alpha";
+        }
+        // The graph does not read a loop count, so its variant does not name it.
+        if !loop_counts.is_empty() {
+            context += &format!(" {loop_counts:?}");
         }
         let variant_key = variant.key(&context);
         let path = graph_path(&variant_key);
@@ -1535,7 +1591,7 @@ impl ShaderGraphs {
     /// The binding of the selected technique, keyed by both compiled hashes
     /// for a two-pass technique (for the survey example).
     pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Arc<MeshBinding>), String> {
-        let table = self.shared.table(&sub.shader)?;
+        let table = self.shared.table(sub)?;
         let p = self.prepare(table, sub)?;
         let mut mesh = p.pixel.mesh.as_ref().clone();
         if let Some(alpha) = &p.alpha {
@@ -1559,7 +1615,7 @@ impl ShaderGraphs {
         texture_sizes: BTreeMap<String, (u32, u32)>,
         texture_averages: BTreeMap<String, Option<f32>>,
     ) -> Result<MaterialVariant, String> {
-        let table = self.shared.table(&sub.shader)?;
+        let table = self.shared.table(sub)?;
         let p = self.prepare(table, sub)?;
         let source = self.shared.opened()?;
         let (variant, _) =
@@ -1571,7 +1627,7 @@ impl ShaderGraphs {
     /// itself (not of its layers), by shader texture name. For a survey that
     /// has the material file and no export record.
     pub fn material_texture_sizes(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, (u32, u32)> {
-        let Ok(table) = self.shared.table(&sub.shader) else { return BTreeMap::new() };
+        let Ok(table) = self.shared.table(sub) else { return BTreeMap::new() };
         let record = slots_record(sub);
         // Open the shader cache if no call has yet: an empty slot's size is
         // that of its engine default, which the cache's declarations name.
@@ -1585,7 +1641,7 @@ impl ShaderGraphs {
     /// each layer of `sub` ([`layer_slot_averages`]), from the slots of each
     /// layer's file. For a survey that has no export record.
     pub fn layer_texture_averages(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, Option<f32>> {
-        let table = self.shared.table(&sub.shader).ok().map(|index| &self.shared.tables[index]);
+        let table = self.shared.table(sub).ok().map(|index| &self.shared.tables[index]);
         layer_slot_averages(table, &survey_record_of(p4k, sub), &mut |source| self.shared.format(p4k, source))
     }
 
@@ -1630,7 +1686,7 @@ impl ShaderGraphs {
         p4k: &MappedP4k,
         sub: &SubMaterial,
     ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>, serde_json::Value), String> {
-        let table = self.shared.table_in_cache(p4k, &sub.shader)?;
+        let table = self.shared.table_in_cache(p4k, sub)?;
         let prepared = self.prepare(table, sub)?;
         let record = survey_record_of(p4k, sub);
         let mut out = OutputFiles::new();
@@ -1692,7 +1748,7 @@ impl ShaderGraphs {
     /// False when the shader cache or the family source does not decode.
     pub(crate) fn cull_back(&self, p4k: &MappedP4k, sub: &SubMaterial) -> bool {
         let Ok(source) = self.shared.source(p4k) else { return false };
-        let (family, flags) = match self.shared.table(&sub.shader) {
+        let (family, flags) = match self.shared.table(sub) {
             Ok(table) => (self.shared.tables[table].family.as_str(), self.shared.flags(source, table, sub)),
             Err(_) => (
                 sub.shader.as_str(),
@@ -1735,7 +1791,7 @@ impl ShaderGraphs {
                 steps.push(None);
                 continue;
             }
-            let table = match self.shared.table_in_cache(p4k, &sub.shader) {
+            let table = match self.shared.table_in_cache(p4k, sub) {
                 Ok(table) => table,
                 Err(reason) => {
                     let entry = IndexEntry::Refused { reason };
@@ -1932,5 +1988,9 @@ fn survey_record_of(p4k: &MappedP4k, sub: &SubMaterial) -> serde_json::Value {
         })
         .collect();
     let layers: Vec<(&str, &[TextureSlotBinding])> = layers.iter().map(|(name, slots)| (*name, &slots[..])).collect();
-    survey_record(&sub.texture_slots, &layers)
+    let mut record = survey_record(&sub.texture_slots, &layers);
+    if let Some(cover) = &sub.cover {
+        record[textures::COVER_SLOTS] = crate::decomposed::survey_cover_slots(cover).into();
+    }
+    record
 }

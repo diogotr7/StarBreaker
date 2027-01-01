@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 use starbreaker_blend::node_tree::{Node, NodeSpec, NodeTree, SocketRef, SocketValue, SOCK_HIDE_VALUE, SOCK_UNAVAILABLE};
 use starbreaker_blend::PtrAlloc;
 
-use crate::data::{catalogue, spec, CatalogueNode};
+use crate::data::{catalogue, compositor_nodes, spec, CatalogueNode};
 use crate::emit::label;
 
 /// The input of a Vector Math node that has the factor of `SCALE`.
@@ -30,14 +30,15 @@ pub enum Setting<'a> {
 }
 
 fn entry(idname: &str) -> (&'static str, &'static CatalogueNode) {
-    let (idname, node) = catalogue().nodes.get_key_value(idname).unwrap_or_else(|| panic!("{idname} is not in node_catalogue.json"));
+    let found = catalogue().nodes.get_key_value(idname).or_else(|| compositor_nodes().nodes.get_key_value(idname));
+    let (idname, node) = found.unwrap_or_else(|| panic!("{idname} is not in node_catalogue.json or compositor_nodes.json"));
     (idname, node)
 }
 
 /// A new node of this type. The storage has hundreds of fields, so it is read one time.
 fn new_spec(idname: &str) -> NodeSpec {
     static SPECS: LazyLock<FxHashMap<&'static str, OnceLock<NodeSpec>>> =
-        LazyLock::new(|| catalogue().nodes.keys().map(|idname| (&**idname, OnceLock::new())).collect());
+        LazyLock::new(|| catalogue().nodes.keys().chain(compositor_nodes().nodes.keys()).map(|idname| (&**idname, OnceLock::new())).collect());
     let (idname, node) = entry(idname);
     SPECS[idname].get_or_init(|| spec(&node.name, idname, node.width, &node.node)).clone()
 }
@@ -173,6 +174,13 @@ impl Builder<'_> {
         let node = self.math(operation, operands.len(), text);
         operands.iter().enumerate().for_each(|(index, operand)| self.connect(*operand, (node, index)));
         (node, 0)
+    }
+
+    /// The number `from` where `part` is 0, and `to` where it is 1.
+    pub fn between(&mut self, from: impl Into<Operand>, to: impl Into<Operand>, part: SocketRef, text: &str) -> SocketRef {
+        let (from, to) = (from.into(), to.into());
+        let over = self.number("SUBTRACT", &[to, from], "");
+        self.number("MULTIPLY_ADD", &[over.into(), part.into(), from], text)
     }
 
     /// A Vector Math node with these operands, all vectors. Gives its result.

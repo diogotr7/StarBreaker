@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 13;
+pub const CONTRACT_VERSION: u32 = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +29,9 @@ pub enum InputClass {
     EngineTexture,
     MeshAttribute,
     View,
+    /// A named value of the object, with the default for an object that does
+    /// not have it. Since version 14.
+    ObjectValue,
 }
 
 impl InputClass {
@@ -87,6 +90,29 @@ pub enum MeshAttribute {
     UvPixelX,
     /// The same along the screen y axis (`ddy`).
     UvPixelY,
+    /// The values that a plant packs in the bits of its vertex colour
+    /// ([`unpack_color`]): the height of the blend layers 1 and 2, and the
+    /// ambient occlusion. Each vertex has its own, so a graph cannot unpack
+    /// them from the colour between the vertices. Since version 15.
+    UnpackedColor,
+    /// The displacement mask of the same bits.
+    UnpackedColorAlpha,
+    /// The point from the centre of the box of the model, in the axes and the
+    /// lengths of the object. The exporter writes it, and the size after it,
+    /// into the box of a model that is a grid of pictures of the object
+    /// ([`crate::picture`]). Since version 18.
+    BoxPoint,
+    /// The size of that box: the same at each point.
+    BoxSize,
+}
+
+/// The values of [`MeshAttribute::UnpackedColor`] and then
+/// [`MeshAttribute::UnpackedColorAlpha`] of a stored vertex colour (red, green,
+/// blue, alpha): `UnpackVertColorForWindBending` of the shader include
+/// ModificatorVT, without the fields of the wind.
+pub fn unpack_color([_, green, blue, alpha]: [u8; 4]) -> [f32; 4] {
+    let bits = |byte: u8, shift: u32, most: u8| f32::from(byte >> shift & most) / f32::from(most);
+    [bits(blue, 2, 15), bits(green, 1, 15), bits(alpha, 5, 7), bits(blue, 1, 1)]
 }
 
 impl MeshAttribute {
@@ -103,9 +129,22 @@ impl MeshAttribute {
         matches!(self, Self::UvPixelX | Self::UvPixelY)
     }
 
+    /// True for the unpacked vertex colour ([`MeshAttribute::UnpackedColor`]
+    /// and the mask after it): the exporter writes it only for some meshes.
+    pub fn is_unpacked_color(self) -> bool {
+        matches!(self, Self::UnpackedColor | Self::UnpackedColorAlpha)
+    }
+
+    /// True for the values of the box of a model of pictures
+    /// ([`MeshAttribute::BoxPoint`] and [`MeshAttribute::BoxSize`]): the exporter
+    /// writes them only for such a model.
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::BoxPoint | Self::BoxSize)
+    }
+
     pub fn value_type(self) -> ValueType {
         match self {
-            Self::ColorAlpha | Self::FrontFacing => ValueType::Float,
+            Self::ColorAlpha | Self::FrontFacing | Self::UnpackedColorAlpha => ValueType::Float,
             _ => ValueType::Vector,
         }
     }
@@ -175,6 +214,10 @@ pub struct GraphInput {
     pub entry: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<PalettePart>,
+    /// The value of an `object_value` for an object that does not have it: a
+    /// constant of the input's type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Ref>,
 }
 
 /// An operand: a constant, the result of an earlier operation, a graph input
@@ -279,6 +322,14 @@ pub struct SurfaceOutputs {
     /// G-buffer stores for it (0 is none). Since version 6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transmittance: Option<Ref>,
+    /// The colour of the light that goes through a thin sheet such as a leaf, without the
+    /// albedo: the transmittance that the G-buffer stores for lighting model 11. Since version 16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translucency: Option<Ref>,
+    /// The share of the grass lighting: the value that the G-buffer stores for lighting model 6
+    /// (0 is none). Since version 17.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grass: Option<Ref>,
     /// The clear coat amount of lighting type `clear_coat`: the value that
     /// the G-buffer stores for it (0 is none). Since version 7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,7 +356,7 @@ pub struct SurfaceOutputs {
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 19] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 21] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -320,6 +371,8 @@ impl SurfaceOutputs {
             ("transmission", Vector, self.transmission.as_ref()),
             ("refraction", Vector, self.refraction.as_ref()),
             ("transmittance", Float, self.transmittance.as_ref()),
+            ("translucency", Vector, self.translucency.as_ref()),
+            ("grass", Float, self.grass.as_ref()),
             ("coat", Float, self.coat.as_ref()),
             ("hair_tangent", Vector, self.hair_tangent.as_ref()),
             ("hair_exponent", Float, self.hair_exponent.as_ref()),

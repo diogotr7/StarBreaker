@@ -21,7 +21,7 @@ fn inputs(run: impl FnOnce(MaterialInputs)) {
     let Value::Object(values) = json!({LONG: 0.75}) else { unreachable!() };
     let textures = FxHashMap::default();
     run(MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
+        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
     });
 }
 

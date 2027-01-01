@@ -1,9 +1,11 @@
-//! The app's ship and socpak exports against the CLI's: the same files with the same bytes.
+//! The app's ship, socpak and planet exports against the CLI's: the same files with the same bytes.
 //!
 //! The app gives the exporter no output root (`app_export_options`), so its shader graphs stay in memory; the
 //! CLI gives one. Heavy: each test runs two exports, only when `SB_APP_EXPORT_COMPARE` (a scratch folder) and
-//! `STARBREAKER_CLI` are set, with `SB_APP_EXPORT_ENTITY` (a record name) or `SB_APP_EXPORT_SOCPAK` (text that
-//! only one container path has, and that is its file name with no extension: it names the CLI's package).
+//! `STARBREAKER_CLI` are set, with `SB_APP_EXPORT_ENTITY` (a record name), `SB_APP_EXPORT_SOCPAK` (text that
+//! only one container path has, and that is its file name with no extension: it names the CLI's package) or
+//! `SB_APP_EXPORT_BODIES` (ids of stars, planets and moons with commas between them) or `SB_APP_EXPORT_AREA`
+//! (`<body>,<latitude>,<longitude>,<width in km>,<detail in m>`, and `,<ground cover in km>` for all its objects).
 //!
 //! One difference is known: the export stamp records the output root, which only the CLI has.
 
@@ -48,6 +50,11 @@ fn options() -> starbreaker_3d::ExportOptions {
     }
 }
 
+/// The CLI options that match [`options`].
+fn cli_options() -> [String; 8] {
+    ["--kind", "decomposed", "--materials", "all", "--lod", &LOD.to_string(), "--mip", &MIP.to_string()].map(str::to_owned)
+}
+
 /// The files of an export root. The output root goes out of the export stamp: only the CLI has one.
 fn files_without_output_root(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     let mut found = files(root);
@@ -59,19 +66,20 @@ fn files_without_output_root(root: &Path) -> std::collections::BTreeMap<String, 
     found
 }
 
-/// Run the CLI's `<command> export <name>` and compare its export root with the app's.
-fn assert_same_as_cli(setup: &Setup, command: &str, app_root: &Path) {
+/// Run the CLI's `<command> export <name>` for each of `names` and compare its export root with the app's.
+fn assert_same_as_cli(setup: &Setup, command: &str, names: &[&str], options: &[&str], app_root: &Path) {
     let cli_root = setup.work.join(format!("cli-{command}"));
-    let status = std::process::Command::new(&setup.cli)
-        .args([command, "export", &setup.name])
-        .arg(&cli_root)
-        .args(["--kind", "decomposed", "--materials", "all"])
-        .args(["--lod", &LOD.to_string(), "--mip", &MIP.to_string()])
-        .arg("--p4k")
-        .arg(&setup.p4k_path)
-        .status()
-        .unwrap();
-    assert!(status.success(), "{command} export");
+    for name in names {
+        let status = std::process::Command::new(&setup.cli)
+            .args([command, "export", name])
+            .arg(&cli_root)
+            .args(options)
+            .arg("--p4k")
+            .arg(&setup.p4k_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{command} export {name}");
+    }
     let (app, mut cli) = (files_without_output_root(app_root), files_without_output_root(&cli_root));
     cli.remove(".starbreaker-export.lock");
     let only = |a: &std::collections::BTreeMap<String, Vec<u8>>, b: &std::collections::BTreeMap<String, Vec<u8>>| {
@@ -114,7 +122,7 @@ fn the_app_entity_export_is_the_cli_export() {
         &Mutex::new(HashMap::new()),
     )
     .unwrap();
-    assert_same_as_cli(&setup, "entity", &root);
+    assert_same_as_cli(&setup, "entity", &[&setup.name], &cli_options().each_ref().map(String::as_str), &root);
 }
 
 /// `export_socpaks` needs a running app, so this makes its exporter call and writes the files as it does.
@@ -158,5 +166,43 @@ fn the_app_socpak_export_is_the_cli_export() {
     for file in &export.files {
         write_decomposed_file(file, &root, true, None, &setup.p4k).unwrap();
     }
-    assert_same_as_cli(&setup, "socpak", &root);
+    assert_same_as_cli(&setup, "socpak", &[&setup.name], &cli_options().each_ref().map(String::as_str), &root);
+}
+
+#[test]
+fn the_app_planet_export_is_the_cli_export() {
+    let Some(setup) = setup("SB_APP_EXPORT_BODIES") else { return };
+    let db = starbreaker_datacore::database::Database::from_bytes(&setup.dcb).unwrap();
+    let ids: Vec<&str> = setup.name.split(',').collect();
+    let root = setup.work.join("app-planet");
+    let bodies: Vec<_> = ids.iter().map(|id| crate::planet_commands::BodyExport { id: (*id).to_owned(), area: None }).collect();
+    let done = crate::planet_commands::export_bodies(&setup.p4k, &db, &bodies, &root, &AtomicBool::new(false), &|_| {});
+    assert_eq!((done.exported, done.errors), (ids.iter().map(|id| (*id).to_owned()).collect(), Vec::new()));
+    assert_same_as_cli(&setup, "planet", &ids, &[], &root);
+}
+
+#[test]
+fn the_app_area_export_is_the_cli_export() {
+    let Some(setup) = setup("SB_APP_EXPORT_AREA") else { return };
+    let db = starbreaker_datacore::database::Database::from_bytes(&setup.dcb).unwrap();
+    let parts: Vec<_> = setup.name.split(',').collect();
+    let [id, latitude, longitude, width, detail] = parts[..5].try_into().unwrap();
+    let cover = parts.get(5).copied();
+    let number = |text: &str| text.parse::<f64>().unwrap();
+    let objects = cover.map_or_else(Default::default, |cover| {
+        starbreaker_3d::planet::ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: Some(number(cover) * 1000.0) }
+    });
+    let area = crate::planet_area_commands::AreaChoice {
+        latitude: number(latitude), longitude: number(longitude), width: number(width) * 1000.0, detail: Some(number(detail)), objects,
+    };
+    let bodies = [crate::planet_commands::BodyExport { id: id.to_owned(), area: Some(area) }];
+    let root = setup.work.join("app-area");
+    let done = crate::planet_commands::export_bodies(&setup.p4k, &db, &bodies, &root, &AtomicBool::new(false), &|_| {});
+    assert_eq!((done.exported, done.errors), (vec![id.to_owned()], Vec::new()));
+    let place = format!("--at={latitude},{longitude}");
+    let mut options = vec![place.as_str(), "--width", width, "--detail", detail];
+    if let Some(cover) = cover {
+        options.extend(["--objects", "rocks,trees,plants", "--ground-cover-width", cover]);
+    }
+    assert_same_as_cli(&setup, "planet", &[id], &options, &root);
 }

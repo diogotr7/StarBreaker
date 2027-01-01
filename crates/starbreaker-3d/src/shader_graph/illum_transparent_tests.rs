@@ -36,7 +36,7 @@ fn pixel_variant(
     sub: &SubMaterial,
     sizes: std::collections::BTreeMap<String, (u32, u32)>,
 ) -> Result<Variant, String> {
-    let table = graphs.shared.table(&sub.shader)?;
+    let table = graphs.shared.table(sub)?;
     let prepared = graphs.prepare(table, sub)?;
     let source = graphs.shared.opened()?;
     let translated = prepared.translated.as_ref().as_ref().map_err(String::clone)?;

@@ -2,16 +2,16 @@
 //!
 //! `scene.blend` lifts its decals with a modifier. glTF has none, so the vertices of the file itself move. The
 //! vertices and their weights are the decal group of a mesh asset (`paint_lifts::mesh_decal_group`), the distance is
-//! the strength of the modifier (`decal_lift`), and the direction is the one that the modifier takes
-//! (`vertex_normals`).
+//! the strength of the modifier (`decal_lift`), and the direction is the one that the modifier takes,
+//! in Blender's own arithmetic (`starbreaker_blend::blender_mesh`). The `.glb` of a character has it too
+//! ([`lift_character_part`], WOR-4888).
 
+use starbreaker_blend::blender_mesh::vertex_normals;
 use starbreaker_p4k::MappedP4k;
 
-use super::decal_host_polygon::{add, scale};
-use super::decal_lift::{hull_decal_lift, is_hull_material};
+use super::decal_lift::{hull_decal_lift, is_hull_material, item_lift_limit};
 use super::paint_lifts::{decal_sources, mesh_decal_group};
-use super::vertex_normals::vertex_normals;
-use super::{identify_meshes_with_decals, AssetSpace, MIN_DECAL_OFFSET_STRENGTH};
+use super::{identify_meshes_with_decals, position_box, AssetSpace, MIN_DECAL_OFFSET_STRENGTH};
 use crate::mtl::MtlFile;
 use crate::nmc::NodeMeshCombo;
 use crate::types::{EntityPayload, Mesh};
@@ -57,6 +57,12 @@ pub(crate) fn lift_interior(mesh: &mut Mesh, materials: &Option<MtlFile>) {
     lift_decals(mesh, materials, None, AssetSpace::InteriorFlat, MIN_DECAL_OFFSET_STRENGTH);
 }
 
+/// Lift the decals of the body, a garment or an item of a character.
+pub(crate) fn lift_character_part(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Option<&NodeMeshCombo>) {
+    let strength = MIN_DECAL_OFFSET_STRENGTH.min(item_lift_limit(position_box(mesh.positions.iter().copied()), [1.0; 3]));
+    lift_decals(mesh, materials, nmc, AssetSpace::Entity, strength);
+}
+
 /// Move the decal vertices of a mesh as the Displace modifier of the package does.
 fn lift_decals(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Option<&NodeMeshCombo>, space: AssetSpace, strength: f64) {
     let Some(own) = materials else { return };
@@ -67,11 +73,13 @@ fn lift_decals(mesh: &mut Mesh, materials: &Option<MtlFile>, nmc: Option<&NodeMe
     decals.decal_materials.retain(|decal| !own.materials[decal.material_index].should_hide());
     let group = mesh_decal_group(mesh, nmc, space, materials, &decals).filter(|group| !group.vertex_indices.is_empty());
     let Some(group) = group else { return };
-    let normals = vertex_normals(mesh);
+    // Not `super::vertex_normals`: on a sliver Blender's rounding gives another normal, or none (WOR-4888).
+    let face_offsets: Vec<i32> = (0..=mesh.indices.len() / 3).map(|face| face as i32 * 3).collect();
+    let normals = vertex_normals(&mesh.positions, &mesh.indices, &face_offsets);
     for vertex in group.vertex_indices {
         let weight = group.weights.get(&vertex).copied().unwrap_or(1.0);
-        let position = &mut mesh.positions[vertex];
-        *position = add(position.map(f64::from), scale(normals[vertex], strength * f64::from(weight))).map(|value| value as f32);
+        let by = strength as f32 * weight;
+        mesh.positions[vertex] = std::array::from_fn(|axis| mesh.positions[vertex][axis] + normals[vertex][axis] * by);
     }
 }
 
@@ -138,5 +146,25 @@ mod tests {
         lift_interior(&mut mesh, &materials(HULL));
         let lift = MIN_DECAL_OFFSET_STRENGTH as f32;
         assert_eq!(rises(&mesh), [0.0, lift, lift * PLAIN_DECAL_OFFSET_WEIGHT, 0.0]);
+    }
+
+    /// WOR-4888: as the modifier of the part has in `scene.blend` (`DecalLifts::of_character`).
+    #[test]
+    fn a_part_of_a_character_has_the_lift_of_an_item() {
+        let mut mesh = mesh();
+        lift_character_part(&mut mesh, &materials("Data/Objects/Characters/Human/male_v7/armor/arms.mtl"), None);
+        let lift = item_lift_limit([1.0; 3], [1.0; 3]) as f32;
+        assert!(f64::from(lift) < MIN_DECAL_OFFSET_STRENGTH);
+        assert_eq!(rises(&mesh), [0.0, lift, lift * PLAIN_DECAL_OFFSET_WEIGHT, 0.0]);
+    }
+
+    /// WOR-4888: Blender rounds the angle of such a face to 0, so the vertex has no normal and the modifier leaves
+    /// it where it is.
+    #[test]
+    fn the_tip_of_a_sliver_stays_as_in_blender() {
+        let mut mesh = mesh();
+        mesh.positions.splice(4..8, [[3.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 1e-4, 0.0], [3.5, 1e-4, 0.0]]);
+        lift_interior(&mut mesh, &materials(HULL));
+        assert_eq!([4, 5].map(|vertex| mesh.positions[vertex][2]), [0.0, MIN_DECAL_OFFSET_STRENGTH as f32]);
     }
 }

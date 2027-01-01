@@ -1,0 +1,44 @@
+{
+ "contract_version": 18,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "unpacked_color",
+ "inputs": [
+  {
+   "name": "Test unpacked_color",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "unpacked_color"
+  },
+  {
+   "name": "Test unpacked_color_alpha",
+   "class": "mesh_attribute",
+   "type": "float",
+   "attribute": "unpacked_color_alpha"
+  }
+ ],
+ "regions": [],
+ "ops": [
+  {
+   "id": "sum",
+   "op": "scale",
+   "args": [
+    {
+     "input": "Test unpacked_color"
+    },
+    {
+     "input": "Test unpacked_color_alpha"
+    }
+   ]
+  }
+ ],
+ "outputs": {
+  "lighting_type": "unlit",
+  "emission": {
+   "op": "sum"
+  }
+ }
+}

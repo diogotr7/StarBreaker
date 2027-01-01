@@ -44,12 +44,12 @@ use starbreaker_blend::{
     build_cycles_render_settings_system_properties, CYCLES_RENDER_SETTINGS, build_scene_with_motion_blur_curve_and_properties,
     build_tool_settings, write_world_with_sky_shader,
     build_view_layer,
-    floats2_data, floats3_data, ints_data, startup_ui_prefix_bytes, write_block, write_block_header, PtrAlloc,
+    floats2_data, floats3_data, ints_data, startup_ui_prefix_bytes, write_block, write_block_header, write_scene, PtrAlloc,
     ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_BYTE_COLOR,
     ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, BLEND_MAGIC, DNA1_BYTES,
     SDNA_IDX_ATTRIBUTE, SDNA_IDX_ATTRIBUTE_ARRAY, SDNA_IDX_BASE, SDNA_IDX_COLLECTION, SDNA_IDX_COLLECTION_CHILD,
     SDNA_IDX_COLLECTION_OBJECT, SDNA_IDX_DNA1, SDNA_IDX_FILE_GLOBAL, SDNA_IDX_LAYER_COLLECTION,
-    SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_SCENE, SDNA_IDX_TOOL_SETTINGS,
+    SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_TOOL_SETTINGS,
     SDNA_IDX_VIEW_LAYER, SDNA_IDX_LIBRARY, SDNA_IDX_ID,
     build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object, set_lamp_area_rectangle, set_lamp_hard_falloff,
     build_lamp_object_with_ray_visibility, build_empty_object, build_empty_object_with_properties,
@@ -69,6 +69,7 @@ use crate::pipeline::{
 use crate::types::Mesh;
 use crate::nmc::NodeMeshCombo;
 use crate::mtl::MtlFile;
+use crate::picture_cards::draws_cards;
 use decal_lift::{hull_decal_lift, DecalLifts};
 
 /// Cycles ends a ray after this many transparent surfaces and draws black. The engine has no such
@@ -217,6 +218,8 @@ pub struct BlendMaterialSlot {
     pub source_id: Option<u32>,
     /// The slot of the surface that a split decal slot is on (`decal_host`), as the file has it.
     pub host_slot: Option<usize>,
+    /// It draws the cards of a far plant ([`crate::picture_cards`]), as the file has it.
+    pub is_cards: bool,
 }
 
 fn material_custom_properties(slot: &BlendMaterialSlot, materials: &Option<MtlFile>) -> Vec<(String, IdPropValue)> {
@@ -235,6 +238,9 @@ fn material_custom_properties(slot: &BlendMaterialSlot, materials: &Option<MtlFi
             slot_ids::SOURCE_ID_PROPERTY.to_string(),
             IdPropValue::Int(source_id as i32),
         ));
+    }
+    if slot.is_cards {
+        props.push((slot_ids::CARDS_PROPERTY.to_string(), IdPropValue::Int(1)));
     }
     props
 }
@@ -482,7 +488,7 @@ fn lookup_named_ptr(map: &HashMap<String, u64>, name: &str) -> Option<u64> {
         })
 }
 
-fn interior_parent_empty_name(
+pub(super) fn interior_parent_empty_name(
     container_name: &str,
     parent_entity_name: Option<&str>,
     container_index: Option<usize>,
@@ -1187,7 +1193,7 @@ pub fn write_decomposed_export_blend(
         .zip(preloaded_interior_meshes.into_iter())
         .map(|(entry, loaded)| {
             (
-                crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref()),
+                crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref(), entry.cover.as_deref()),
                 loaded,
             )
         })
@@ -1220,6 +1226,7 @@ pub fn write_decomposed_export_blend(
         let lookup_key = crate::decomposed::interior_asset_lookup_key(
             &entry.cgf_path,
             entry.material_path.as_deref(),
+            entry.cover.as_deref(),
         );
         if let Some(Some((_mesh, materials, _nmc))) = preloaded_interior_mesh_map.get(&lookup_key) {
             let (sidecar_materials, _) =
@@ -1264,7 +1271,7 @@ pub fn write_decomposed_export_blend(
         (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let mut interior_mesh_loader = |entry: &crate::pipeline::InteriorCgfEntry|
         -> Option<(Mesh, Option<crate::mtl::MtlFile>, Option<crate::nmc::NodeMeshCombo>)> {
-        let lookup_key = crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref());
+        let lookup_key = crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref(), entry.cover.as_deref());
         let loaded = preloaded_interior_mesh_map
             .remove(&lookup_key)
             .flatten()
@@ -1712,7 +1719,7 @@ pub fn write_decomposed_export_blend(
         Some(&package_files::PackageFiles::new(
             manifest_files.iter().chain(&other_files).chain(&blend_files), existing_asset_paths, existing_asset_loader,
             opts.decomposed_output_root.as_deref().or(opts.stream_output_root.as_deref()),
-        ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref())),
+        ).with_streamed(&streamed_paths, opts.stream_output_root.as_deref()).with_object_air(opts.object_air.as_ref())),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_writer.raw_len());
     let compressed_scene = scene_writer.finish();
@@ -1787,6 +1794,7 @@ fn blend_material_slots(name: &str, mesh: &Mesh, materials: &Option<crate::mtl::
             name: material_slot_name(source_stem, &base_name, submesh.material_id),
             source_id: submesh.source_material_id,
             host_slot: None,
+            is_cards: materials.as_ref().is_some_and(|mtl| draws_cards(mesh, submesh.material_id, mtl)),
         });
         slot_by_material_id.insert(submesh.material_id, slot);
         submesh_slots.push(slot);
@@ -2195,7 +2203,7 @@ fn mesh_to_blend_flat(
     // Minimal scene graph so Blender opens this as a normal scene, not library-only data.
     // CRITICAL: All DATA blocks for a given ID block must be consecutive immediately after it.
     // Blender's readfile.cc reads them all into fd->datamap, then clears it after each ID block.
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene_ptr, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene_ptr, scene_data);
     // SC DATA sequence (all consecutive, no non-DATA blocks until OB):
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
@@ -2503,10 +2511,10 @@ pub struct LinkedSourceNode {
     pub scale: [f32; 3],
 }
 
-/// The size of the box around these positions, three `f32` each.
-fn position_box(raw: &[u8]) -> [f32; 3] {
+/// The size of the box around these positions.
+fn position_box(positions: impl Iterator<Item = [f32; 3]> + Clone) -> [f32; 3] {
     std::array::from_fn(|axis| {
-        let values = raw.chunks_exact(12).map(|vertex| f32::from_le_bytes(vertex[axis * 4..axis * 4 + 4].try_into().unwrap()));
+        let values = positions.clone().map(|vertex| vertex[axis]);
         let (low, high) = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| (low.min(value), high.max(value)));
         if low <= high { high - low } else { 0.0 }
     })
@@ -2660,6 +2668,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                                     name: name.clone(),
                                     source_id: slot_ids::source_id(*properties_ptr, &data_by_ptr),
                                     host_slot: host_slots.get(slot).copied().flatten(),
+                                    is_cards: slot_ids::is_cards(*properties_ptr, &data_by_ptr),
                                 })
                         })
                         .collect::<Vec<_>>()
@@ -2747,7 +2756,7 @@ fn blend_link_data_from_bytes(blend_bytes: &[u8]) -> (Vec<LinkedMeshRef>, Vec<Li
                 paint_lifts,
                 has_custom_normals,
                 vertex_count: mesh_info.map_or(0, |mesh| mesh.vertex_count),
-                size: position_box(positions),
+                size: position_box(positions.chunks_exact(12).map(|vertex| std::array::from_fn(|axis| starbreaker_blend::reader::f32_at(vertex, axis * 4)))),
             })
         })
         .collect();
@@ -2909,6 +2918,7 @@ fn build_native_blend_asset(
         .map(|entry| {
             let mut names = mesh_steps::needed_attributes(&entry.mesh, &entry.materials);
             names.extend(decal_host::needed_attributes(&entry.mesh, &entry.materials));
+            names.extend(slot_ids::needed_properties(&entry.mesh, &entry.materials));
             names
         })
         .unwrap_or_default();
@@ -3807,7 +3817,7 @@ fn mesh_to_blend_hierarchy(
     let file_global = build_file_global(STARTUP_UI_SCREEN_PTR, scene_ptr, view_layer_ptr);
     write_block(&mut out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &file_global);
     out.extend_from_slice(&startup_ui_prefix_bytes());
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene_ptr, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene_ptr, scene_data);
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
     write_block(&mut out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings_ptr, 1, &tool_settings_data);
@@ -5227,6 +5237,9 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
         let finished = glow_sampling::Finished { instances: mesh_instances_input, hosts, foreign: foreign_meshes.as_ref(), raised: raised_sheets.as_ref() };
         scene_materials.sample_glows(&mut ptrs, package, &finished, projected_decals.as_mut())
     });
+    if let Some(package) = &package {
+        scene_materials.put_behind_air(&mut ptrs, package);
+    }
     for &(object_ptr, is_interior) in projected_decals.iter().flat_map(|decals| &decals.objects) {
         let entries = if is_interior { &mut interior_coll_obj_ptrs } else { &mut package_coll_obj_ptrs };
         entries.push((ptrs.alloc(), object_ptr));
@@ -5505,7 +5518,7 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
     // CRITICAL: All DATA blocks for Scene must be consecutive immediately after SC\0\0.
     // Blender reads them all into fd->datamap, then clears it after processing each ID block.
     // Any non-DATA block between SC and its data will truncate the datamap.
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene_ptr, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene_ptr, scene_data);
     // SC DATA sequence — ToolSettings, ViewLayer, all LayerCollections, master_collection, CollectionChildren, Base:
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
@@ -5781,6 +5794,14 @@ pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
 mod part_tree;
+mod planet_clouds;
+mod planet_scene;
+mod planet_sun_disc;
+mod placed_objects;
+pub(crate) use planet_clouds::{PlanetCloudVolume, PlanetClouds};
+pub(crate) use placed_objects::PlacedScene;
+pub(crate) use planet_sun_disc::{SunDisc, SUN_DISC};
+pub(crate) use planet_scene::{area_object, units, AreaScene, BodySurface, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, METERS_PER_UNIT};
 mod face_zones;
 pub(crate) mod decal_host;
 mod export_timing;
@@ -5817,6 +5838,8 @@ mod tests_damaged_blend;
 mod tests_mesh_steps;
 #[cfg(test)]
 mod tests_part_tree;
+#[cfg(test)]
+mod tests_render_views;
 #[cfg(test)]
 mod tests_rig;
 #[cfg(test)]
@@ -7864,6 +7887,9 @@ pub fn validate_complete_phase_3_4_export(
 
 #[cfg(test)]
 mod tests_5d;
+
+#[cfg(test)]
+mod tests_placed_objects;
 
 #[cfg(test)]
 mod tests_4c;

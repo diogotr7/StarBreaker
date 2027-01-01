@@ -26,7 +26,9 @@
 //! read of that element becomes a 2-D read of its own image
 //! ([`Binding::array_image`]); Blender has no image array. A float member
 //! that holds a packed word and that the shader converts to an integer is
-//! that word ([`Binding::packed_float`]).
+//! that word ([`Binding::packed_float`]). Bits of a word that the object gives
+//! as a number stay an input also in integer logic ([`Binding::number_field`]):
+//! the comparisons that the node writer has are enough for a small number.
 //!
 //! [`Variant::key`] is the hash that materials with the same graph share.
 
@@ -137,6 +139,27 @@ pub trait Binding {
         None
     }
 
+    /// The calculation that a pixel input is ([`crate::vertex::Component::OfObject`],
+    /// WOR-4833). Specialization puts it in place of the input before all other
+    /// rules, so its leaves take the rules of this binding, and records it in
+    /// the variant key.
+    fn of_object(&self, _leaf: &str) -> Option<crate::vertex::ObjectExpr> {
+        None
+    }
+
+    /// The value of the picture grid that a pixel input is ([`crate::picture`]).
+    /// Specialization puts it in place of the input with the calculations of
+    /// [`Binding::of_object`], and records it in the variant key.
+    fn picture(&self, _leaf: &str) -> Option<crate::picture::PictureInput> {
+        None
+    }
+
+    /// The number that times the `view` input `view_dither` is this float leaf:
+    /// the place of the pixel in a pattern of noise that the game makes from it.
+    fn dither(&self, _leaf: &str) -> Option<f32> {
+        None
+    }
+
     /// The expression of the time of a uniform leaf that the material moves
     /// with time (a texture matrix cell that a TexMod animates).
     fn moving(&self, _leaf: &str) -> Option<crate::time::TimeExpr> {
@@ -157,6 +180,23 @@ pub trait Binding {
     /// WOR-1269). The word must be a [`Binding::packed_word`] too. The
     /// variant reads that input in place of the unpack.
     fn view_field(&self, _leaf: &str, _shift: u32, _width: u32) -> Option<String> {
+        None
+    }
+
+    /// The float input with the whole number that bits `shift .. shift + width`
+    /// of the integer leaf `leaf` are, where the shader does integer logic with
+    /// them: the object gives it, so it is no constant of the material (the
+    /// number of a plant, WOR-4780). The same bits as a float ([`Unpack`]) stay
+    /// the live value of [`Binding::live`].
+    fn number_field(&self, _leaf: &str, _shift: u32, _width: u32) -> Option<String> {
+        None
+    }
+
+    /// The float input that bits `shift .. shift + width` of the word `leaf`
+    /// are when the shader reads them as the float `unpack`: each object has
+    /// its own (the health of a plant, WOR-4833). The variant reads that input
+    /// in place of the unpack.
+    fn object_float(&self, _leaf: &str, _shift: u32, _width: u32, _unpack: Unpack) -> Option<String> {
         None
     }
 
@@ -235,6 +275,12 @@ pub trait Binding {
     /// converts it to an integer and reads its fields. The conversion is then
     /// the integer leaf of the same name.
     fn packed_float(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    /// True for an input of the graph that an integer or boolean leaf of the
+    /// shader reads as a flag: the leaf is 1 when the float is above 0.5, else 0.
+    fn flag_input(&self, _leaf: &str) -> bool {
         false
     }
 
@@ -638,9 +684,33 @@ fn integer_sources(g: &Graph, roots: &[NodeId], binding: &dyn Binding, strict: b
     out
 }
 
+/// Puts the calculations of the vertex shader in place of the pixel inputs
+/// ([`Binding::of_object`], [`Binding::picture`]).
+struct OfObject<'a> {
+    binding: &'a dyn Binding,
+    key: &'a mut BTreeMap<String, u32>,
+}
+
+impl Rules for OfObject<'_> {
+    fn leaf(&mut self, out: &mut Graph, _kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
+        if let Some(picture) = self.binding.picture(name) {
+            self.key.insert(format!("picture:{name}:{picture:?}"), 0);
+            return Ok(Some(picture.emit(out)));
+        }
+        Ok(self.binding.of_object(name).map(|expr| {
+            self.key.insert(format!("of_object:{name}:{expr:?}"), 0);
+            expr.emit(out)
+        }))
+    }
+}
+
 struct Structural<'a> {
     binding: &'a dyn Binding,
     values: &'a BTreeMap<Source, u32>,
+    /// The fields that are a number of the object ([`Binding::number_field`]).
+    numbers: &'a BTreeSet<Source>,
+    /// The nodes of those numbers in the new graph, each with its field.
+    made: HashMap<NodeId, (String, u32, u32)>,
     textures: &'a mut BTreeMap<String, [u32; 4]>,
     channels: &'a mut BTreeMap<String, u32>,
     affine: &'a mut BTreeMap<String, u32>,
@@ -655,11 +725,17 @@ impl Structural<'_> {
             self.affine.insert(format!("uv_affine:{name}:{i}"), v.to_bits());
         }
         for (cell, weights) in &a.cells {
-            let expr = self.binding.moving(cell).ok_or_else(|| unsupported(format!("moving texture matrix cell without a value: {cell}")))?;
-            // The expression is part of the key: its text holds each
-            // constant exactly.
-            self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}:{expr:?}"), 0);
-            let value = expr.emit(out);
+            let value = if let Some(expr) = self.binding.moving(cell) {
+                // The expression is part of the key: its text holds each
+                // constant exactly.
+                self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}:{expr:?}"), 0);
+                expr.emit(out)
+            } else if cell == crate::vertex::OBJECT_SIZE && self.binding.external(cell) {
+                self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}"), 0);
+                out.leaf(Kind::F, cell)
+            } else {
+                return Err(unsupported(format!("moving texture matrix cell without a value: {cell}")));
+            };
             for (i, w) in weights.iter().enumerate().filter(|(_, w)| **w != 0.0) {
                 let weight = out.float(*w);
                 let term = out.op(ScalarOp::Mul, &[value, weight]);
@@ -746,18 +822,42 @@ impl Rules for Structural<'_> {
             if let Some(input) = self.binding.view_input(name) {
                 return Ok(Some(out.leaf(Kind::F, &input)));
             }
+            if let Some(scale) = self.binding.dither(name) {
+                self.affine.insert(format!("dither:{name}"), scale.to_bits());
+                let (dither, scale) = (out.leaf(Kind::F, crate::reads::VIEW_DITHER), out.float(scale));
+                return Ok(Some(out.op(ScalarOp::Mul, &[dither, scale])));
+            }
             if let Some([a, b]) = self.binding.product(name) {
                 let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
                 return Ok(Some(out.op(ScalarOp::Mul, &[a, b])));
             }
             return Ok(self.binding.constant(name).map(|v| out.float(v)));
         }
+        if self.binding.flag_input(name) {
+            let (value, half) = (out.leaf(Kind::F, name), out.float(0.5));
+            let set = out.op(ScalarOp::FGt, &[value, half]);
+            if kind == Kind::B {
+                return Ok(Some(set));
+            }
+            let (one, zero) = (out.int(1), out.int(0));
+            return Ok(Some(out.select(set, one, zero)));
+        }
         let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });
         Ok(self.values.get(&key).map(|&v| out.constant(kind, v)))
     }
 
     fn field(&mut self, out: &mut Graph, leaf: &str, shift: u32, width: u32) -> Result<Option<NodeId>, Error> {
-        Ok(self.values.get(&Source::Field(leaf.to_owned(), shift, width)).map(|&v| out.int(v)))
+        let source = Source::Field(leaf.to_owned(), shift, width);
+        if let Some(input) = self.binding.number_field(leaf, shift, width).filter(|_| self.numbers.contains(&source)) {
+            // The bits can hold no other number, and the comparisons below
+            // are right only for these.
+            let (input, low, high) = (out.leaf(Kind::F, &input), out.float(0.0), out.float(((1u64 << width) - 1) as f32));
+            let number = out.op(ScalarOp::Clamp, &[input, low, high]);
+            let number = out.op(ScalarOp::F2U, &[number]);
+            self.made.insert(number, (leaf.to_owned(), shift, width));
+            return Ok(Some(number));
+        }
+        Ok(self.values.get(&source).map(|&v| out.int(v)))
     }
 
     fn channel(&mut self, image: &str, channel: u8) -> Option<f32> {
@@ -783,8 +883,8 @@ impl Rules for Structural<'_> {
     }
 
     fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
-        // A half-float field of a view word that is a `view` input. The
-        // unpack of the whole word reads its low 16 bits.
+        // A half-float field of a view word that is a `view` input, or of a
+        // word of the object. The unpack of the whole word reads its low 16 bits.
         if op == ScalarOp::Half {
             let node = out.node(args[0]);
             let field = match &node.op {
@@ -792,10 +892,31 @@ impl Rules for Structural<'_> {
                 Op::Leaf(leaf) if node.kind == Kind::I => Some((leaf.as_str(), 0, 16)),
                 _ => None,
             };
-            return Ok(match field.and_then(|(leaf, shift, width)| self.binding.view_field(leaf, shift, width)) {
+            return Ok(match field.and_then(|(leaf, shift, width)| {
+                self.binding.view_field(leaf, shift, width).or_else(|| self.binding.object_float(leaf, shift, width, Unpack::Half))
+            }) {
                 Some(input) => Some(out.leaf(Kind::F, &input)),
                 None => None,
             });
+        }
+        // The bits of a number of the object that the shader reads as a float
+        // are their own live value.
+        if op == ScalarOp::U2F {
+            return Ok(self.made.get(&args[0]).cloned().map(|(leaf, shift, width)| {
+                let field = out.bit_field(&leaf, shift, width);
+                out.op(ScalarOp::U2F, &[field])
+            }));
+        }
+        // Blender has no unsigned comparison. For numbers without the sign bit
+        // the signed one is the same.
+        if let Some(signed) = match op {
+            ScalarOp::ULt => Some(ScalarOp::SLt),
+            ScalarOp::UGt => Some(ScalarOp::SGt),
+            _ => None,
+        } {
+            let small = |n: &NodeId| self.made.contains_key(n) || out.const_bits(*n).is_some_and(|bits| bits <= i32::MAX as u32);
+            let plain = args.iter().any(|n| self.made.contains_key(n)) && args.iter().all(small);
+            return Ok(plain.then(|| out.op(signed, args)));
         }
         // A float member that holds a packed word, converted to an integer
         // (`packed_float`) or read by its bits (`packed_word`): the word. Its
@@ -876,6 +997,9 @@ impl LiveRules<'_> {
         if unproven::is_unproven(&leaf) {
             return None;
         }
+        if let Some(input) = self.binding.object_float(&leaf, shift, width, unpack) {
+            return Some(out.leaf(Kind::F, &input));
+        }
         let live = self.binding.live(&leaf, Some((shift, width)), unpack);
         let value = self.binding.value(Kind::I, &leaf).map(|word| {
             let bits = field_value(word, shift, width);
@@ -941,13 +1065,29 @@ fn structural_value(binding: &dyn Binding, source: &Source) -> Result<u32, Strin
 /// `graph` that `roots` read. Refused if they still read what a loop with no
 /// proven number of steps writes (`unproven.rs`).
 pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Result<Variant, Error> {
+    // 0. The calculations of the vertex shader, so that the steps below see
+    //    their leaves.
+    let mut affine = BTreeMap::new();
+    let calculated = |n: &NodeId| matches!(&graph.node(*n).op, Op::Leaf(name) if binding.of_object(name).is_some() || binding.picture(name).is_some());
+    let whole;
+    let (graph, roots) = if graph.live(roots).iter().any(calculated) {
+        whole = rebuild(graph, roots, &mut OfObject { binding, key: &mut affine })?;
+        (&whole.0, &whole.1[..])
+    } else {
+        (graph, roots)
+    };
+
     // 1. Structural values, to a fixed point.
     let mut structural: BTreeMap<Source, u32> = BTreeMap::new();
+    let mut numbers: BTreeSet<Source> = BTreeSet::new();
+    let is_number = |source: &Source| match source {
+        Source::Field(leaf, shift, width) => binding.number_field(leaf, *shift, *width).is_some(),
+        Source::Leaf(..) => false,
+    };
     let mut constant_textures = BTreeMap::new();
     let mut constant_channels = BTreeMap::new();
-    let mut affine = BTreeMap::new();
     let mut rules =
-        Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
+        Structural { binding, values: &structural, numbers: &numbers, made: HashMap::new(), textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
     let (mut g, mut r) = rebuild(graph, roots, &mut rules)?;
     // Integer inputs without a value, in the order they are found, with the
     // reason. A value of the same round can switch off the code that reads
@@ -956,11 +1096,23 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     let mut aside: Vec<(Source, String)> = Vec::new();
     let mut settled = false;
     for _ in 0..8 {
+        // The shader masks a packed word: the rebuild itself made that field,
+        // after the place where a field gets its value. One more pass does.
+        if integer_sources(&g, &r, binding, true).iter().any(|source| structural.contains_key(source) || numbers.contains(source)) {
+            let mut rules =
+                Structural { binding, values: &structural, numbers: &numbers, made: HashMap::new(), textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
+            (g, r) = rebuild(&g, &r, &mut rules)?;
+        }
         let mut found = false;
         let mut open = BTreeSet::new();
         for strict in [false, true] {
-            open = integer_sources(&g, &r, binding, strict).into_iter().filter(|s| !structural.contains_key(s)).collect();
+            open = integer_sources(&g, &r, binding, strict).into_iter().filter(|s| !structural.contains_key(s) && !numbers.contains(s)).collect();
             for source in &open {
+                if is_number(source) {
+                    numbers.insert(source.clone());
+                    found = true;
+                    continue;
+                }
                 match structural_value(binding, source) {
                     Ok(value) => {
                         structural.insert(source.clone(), value);
@@ -983,7 +1135,7 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
             break;
         }
         let mut rules =
-            Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
+            Structural { binding, values: &structural, numbers: &numbers, made: HashMap::new(), textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
         (g, r) = rebuild(graph, roots, &mut rules)?;
     }
     if !settled {

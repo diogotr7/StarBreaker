@@ -104,7 +104,10 @@ class Exe:
 def check(values: dict) -> list[str]:
     params = auto_exposure.ExposureParams()
     want = {f"r_ExposureCompensationEV{int(ev)}": comp for ev, comp in auto_exposure.EV_COMPENSATION_POINTS}
-    want |= {"r_ExposureDiscardRatioDark": params.discard_dark, "r_ExposureDiscardRatioBright": params.discard_bright}
+    want |= {"r_ExposureDiscardRatioDark": params.discard_dark, "r_ExposureDiscardRatioBright": params.discard_bright,
+             "r_ExposureThresholdRange": params.dynamic_range, "r_exposureIncidentBlendAmt": params.incident_blend,
+             "r_exposureMeterMode": 3,  # the mode of ``metered_log_lum``
+             "r_ExposureMultiplierMin": params.min_exposure, "r_ExposureMultiplierMax": params.max_exposure}
     return [f"{k}: exe {values[k]:g}, auto_exposure {v:g}" for k, v in want.items() if abs(values[k] - v) > 1e-6]
 
 

@@ -707,7 +707,8 @@ What this decides:
   any of these. Raised to the owner as a capture card (WOR-1818).
 
 Nothing changes in the exporter or the add-on. The two compare tools are a separate step:
-`auto_exposure.py` needs the incident clamp, which needs the grey-card light at the camera,
+`auto_exposure.py` needs the incident clamp, which needs the grey-card light at the camera
+(WOR-5008 gave the Auto Exposure button the upper limit of that clamp, not the compare tools),
 and `game_tonemap.py` needs the LUT, which is game data and cannot be committed. Each needs
 its own change.
 

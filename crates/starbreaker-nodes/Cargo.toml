@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 starbreaker-blend = { workspace = true }
 starbreaker-shadergraph = { workspace = true }
+rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 # A constant must be the number that the file has: it is in the name of a region group.

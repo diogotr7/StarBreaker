@@ -14,7 +14,7 @@ use starbreaker_shadergraph::interp::interpret;
 use starbreaker_shadergraph::translate::LOOP_TRIP_INPUTS;
 use starbreaker_shadergraph::value::Value;
 use starbreaker_shadergraph::variant::{Binding, Live, Unpack, Variant, specialize};
-use starbreaker_shadergraph::{Error, Module, Translation, translate, translate_pixel};
+use starbreaker_shadergraph::{Error, Module, Translation, translate, translate_pixel, translate_pixel_with_counts};
 
 /// Inputs of one trial: `count` and `flag` are small integers.
 struct Trial(u32);
@@ -174,6 +174,32 @@ fn sum_module(shape: Shape) -> Module {
     s.store(depth, result);
     s.b.ret().unwrap();
     s.module()
+}
+
+/// With the number of steps of the material, the loop is unrolled: the shader
+/// has the values of the interpreter, and no longer the input (WOR-4939).
+#[test]
+fn a_loop_whose_count_is_a_number_of_the_material_is_unrolled() {
+    let m = sum_module(Shape { colour: true, ..Shape::default() });
+    for steps in [0u32, 1, 3] {
+        let t = translate_pixel_with_counts(&m, None, &[("count".to_owned(), steps)].into()).unwrap();
+        let v = take(&t, "color", 0).unwrap();
+        struct Counted(Trial, u32);
+        impl Inputs for Counted {
+            fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+                if name == "count" { self.1 } else { self.0.leaf(kind, name) }
+            }
+            fn texture(&mut self, r: &TexRead, c: &[f32], e: Option<f32>) -> [f32; 4] {
+                self.0.texture(r, c, e)
+            }
+        }
+        for seed in 0..16 {
+            let want = interpret(&m, &mut Counted(Trial(seed), steps)).unwrap().outputs["color"].clone();
+            // The graph does not read the count: the trial gives it another number.
+            let got = v.graph.evaluate(&v.roots, &mut Trial(seed))[0];
+            assert_eq!(Value::F(f32::from_bits(got)), want, "{steps} steps, seed {seed}");
+        }
+    }
 }
 
 #[test]

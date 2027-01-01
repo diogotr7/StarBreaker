@@ -158,6 +158,62 @@ fn each_output_of_a_static_vertex_shader_is_named_by_the_probe() {
     );
 }
 
+/// A vertex shader that unpacks the bits of the colour: location 0 is the
+/// colour with field 2 of the alpha in its place, location 1 the four values.
+/// `unpack` is a uniform: at 0 location 0 is the colour itself.
+fn packed_color_shader() -> Module {
+    let mut s = Frag::new();
+    s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let color = s.located("in.var.COLOR", s.vec4, StorageClass::Input, 1);
+    let unpack = s.variable("MAT.Packed", s.float, StorageClass::Uniform);
+    let plain = s.located("out.var.PLAIN", s.vec4, StorageClass::Output, 0);
+    let all = s.located("out.var.ALL", s.vec4, StorageClass::Output, 1);
+    let (zero, byte) = (s.f(0.0), s.f(255.0));
+    let fields = [(2, 2, 15), (1, 1, 15), (3, 5, 7), (2, 1, 1)].map(|(c, shift, most)| (c, s.i(shift), s.i(most), s.f(most as f32)));
+    s.begin();
+    let c = s.load(s.vec4, color);
+    let values = fields.map(|(channel, shift, mask, most)| {
+        let v = s.b.composite_extract(s.float, None, c, [channel]).unwrap();
+        let v = s.b.f_mul(s.float, None, v, byte).unwrap();
+        let v = s.b.convert_f_to_s(s.sint, None, v).unwrap();
+        let v = s.b.shift_right_arithmetic(s.sint, None, v, shift).unwrap();
+        let v = s.b.bitwise_and(s.sint, None, v, mask).unwrap();
+        let v = s.b.convert_s_to_f(s.float, None, v).unwrap();
+        s.b.f_div(s.float, None, v, most).unwrap()
+    });
+    let on = s.load(s.float, unpack);
+    let on = s.b.f_unord_not_equal(s.boolean, None, on, zero).unwrap();
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| s.b.composite_extract(s.float, None, c, [i]).unwrap());
+    let w = s.b.select(s.float, None, on, values[2], w).unwrap();
+    let c = s.b.composite_construct(s.vec4, None, [x, y, z, w]).unwrap();
+    s.store(plain, c);
+    let c = s.b.composite_construct(s.vec4, None, values).unwrap();
+    s.store(all, c);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+/// The bits of a colour have no meaning between two vertices, so the unpacked
+/// values are attributes of the mesh. A parameter of the material can say if
+/// the vertex shader unpacks them.
+#[test]
+fn the_values_in_the_bits_of_the_vertex_colour_are_named_by_the_probe() {
+    let probed = starbreaker_shadergraph::vertex::Probed::new(&packed_color_shader()).unwrap().expect("a static mesh");
+    let colour = [mesh(Color, 0), mesh(Color, 1), mesh(Color, 2)];
+    let off = probed.layout();
+    assert_eq!(off.outputs[&0], [&colour[..], &[mesh(ColorAlpha, 0)]].concat());
+    assert_eq!(off.outputs[&1], [all(UnpackedColor, 3), vec![mesh(UnpackedColorAlpha, 0)]].concat());
+    let on = probed.layout_with(&|_, name| (name == "MAT.Packed").then_some(1.0f32.to_bits()));
+    assert_eq!(on.outputs[&0], [&colour[..], &[mesh(UnpackedColor, 2)]].concat());
+}
+
+#[test]
+fn a_stored_colour_gives_its_packed_values() {
+    // Blue 0b11_1010_1_0, green 0b110_0110_1, alpha 0b101_10011.
+    let [layer1, layer2, occlusion, mask] = starbreaker_shadergraph::unpack_color([255, 0b1100_1101, 0b1110_1010, 0b1011_0011]);
+    assert_eq!([layer1, layer2, occlusion, mask], [10.0 / 15.0, 6.0 / 15.0, 5.0 / 7.0, 1.0]);
+}
+
 #[test]
 fn the_second_uv_stream_is_its_own_attribute() {
     let layout = classify(&vertex_shader(true, false)).unwrap().expect("a static mesh");
@@ -371,6 +427,49 @@ fn a_shader_with_no_position_stream_draws_no_mesh_and_is_not_probed() {
     assert_eq!(classify(&full_screen_shader()).unwrap(), None);
 }
 
+/// `corner = {1, 2, 3}; uv = corner[vertex]; one = Material.Opacity;`: a face
+/// whose corners are in a local array.
+fn face_shader() -> Module {
+    let mut s = Frag::new();
+    let vertex = s.variable("gl_VertexIndex", s.uint, StorageClass::Input);
+    s.b.decorate(vertex, Decoration::BuiltIn, [Operand::BuiltIn(BuiltIn::VertexIndex)]);
+    let opacity = s.variable("Material.Opacity", s.float, StorageClass::Uniform);
+    let uv = s.located("out.var.UV", s.float, StorageClass::Output, 0);
+    let same = s.located("out.var.SAME", s.float, StorageClass::Output, 1);
+    let (three, corners) = (s.u(3), [s.f(1.0), s.f(2.0), s.f(3.0)]);
+    let array_ty = s.b.type_array(s.float, three);
+    let element = s.pointer(s.float, StorageClass::Function);
+    s.begin();
+    let a = s.local(array_ty);
+    let whole = s.b.composite_construct(array_ty, None, corners).unwrap();
+    s.store(a, whole);
+    let n = s.load(s.uint, vertex);
+    let at = s.b.access_chain(element, None, a, [n]).unwrap();
+    let corner = s.load(s.float, at);
+    s.store(uv, corner);
+    let value = s.load(s.float, opacity);
+    s.store(same, value);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn the_corner_that_the_vertex_number_picks_from_a_local_array_has_no_name() {
+    let layout = Probed::of_pictures(&face_shader()).unwrap().expect("a face").layout();
+    assert_eq!(layout.outputs[&0], [Component::Derived(vec!["builtin.42".into()])]);
+    assert_eq!(layout.outputs[&1], [Component::Uniforms { factor: 1.0, leaves: vec!["Material.Opacity".into()] }]);
+}
+
+/// The vertex shader of a grid of pictures (WOR-4939) has no stream either,
+/// and is probed when the table asks for it. A value made from the vertex
+/// number has no name; the others are read as for a mesh.
+#[test]
+fn the_face_of_a_grid_of_pictures_is_probed_with_no_position_stream() {
+    let layout = Probed::of_pictures(&full_screen_shader()).unwrap().expect("a face").layout();
+    assert_eq!(layout.outputs[&0], [Component::Derived(vec!["builtin.42".into()])]);
+    assert!(Probed::of_pictures(&uniform_shader()).unwrap().is_none(), "a shader that reads a stream draws a mesh");
+}
+
 /// A vertex shader that writes a uniform of the material at location 0 and
 /// a literal number at location 1.
 fn uniform_shader() -> Module {
@@ -423,6 +522,30 @@ fn a_massive_instance_that_is_not_moved_passes_the_position_through() {
     let layout = classify(&massive_instance_shader()).unwrap().expect("a static mesh");
     // The scale `posWorld.w` is 1 and `posWorld.xyz` is 0 in the probe.
     assert_eq!(layout.outputs[&0], all(Position, 3));
+}
+
+/// The first cell of the matrix of a rotation is `2 * (w * w + x * x) - 1`:
+/// 1 for the identity, and -1 for a quaternion that is 0.
+#[test]
+fn the_zone_of_a_massive_instance_is_not_rotated() {
+    for member in ["vZoneRotation", "vPrevZoneRotation"] {
+        let mut s = Frag::new();
+        let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+        let zone = s.variable(&format!("View.g_referencePositions[*].{member}"), s.vec4, StorageClass::Uniform);
+        let turned = s.located("out.var.OUT0", s.vec3, StorageClass::Output, 0);
+        s.begin();
+        let (p, q, one, two) = (s.load(s.vec3, position), s.load(s.vec4, zone), s.f(1.0), s.f(2.0));
+        let [x, w] = [0, 3].map(|i| s.b.composite_extract(s.float, None, q, [i]).unwrap());
+        let [xx, ww] = [x, w].map(|v| s.b.f_mul(s.float, None, v, v).unwrap());
+        let sum = s.b.f_add(s.float, None, xx, ww).unwrap();
+        let double = s.b.f_mul(s.float, None, sum, two).unwrap();
+        let cell = s.b.f_sub(s.float, None, double, one).unwrap();
+        let out = s.b.vector_times_scalar(s.vec3, None, p, cell).unwrap();
+        s.store(turned, out);
+        s.b.ret().unwrap();
+        let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
+        assert_eq!(layout.outputs[&0], all(Position, 3), "{member}");
+    }
 }
 
 #[test]

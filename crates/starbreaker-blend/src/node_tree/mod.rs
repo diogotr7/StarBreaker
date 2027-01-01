@@ -62,6 +62,8 @@ pub enum SocketValue {
     Menu(i32),
     /// The address of the object, 0 for none.
     Object(u64),
+    /// The address of the collection, 0 for none.
+    Collection(u64),
     /// The address of the material, 0 for none.
     Material(u64),
     Matrix,

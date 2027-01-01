@@ -70,13 +70,15 @@ pub mod crch {
     pub const MESH_PHYSICS_DATA: u16 = 0x1018;
 
     // SOC-specific chunk types (used in .soc files inside .socpak archives).
-    // These occupy the low range (0x0002..0x0010) and do not collide with
+    // These occupy the low range (0x0002..0x0011) and do not collide with
     // standard CrCh geometry types (0x1000+).
     pub const UNKNOWN_SC2: u16 = 0x0002;
     pub const CRYXMLB: u16 = 0x0004;
     pub const UNKNOWN_SC5: u16 = 0x0008;
     pub const AREA_SHAPE: u16 = 0x000E;
     pub const INCLUDED_OBJECTS: u16 = 0x0010;
+    /// One JSON text with the data of a planet or moon (`.ale` of its container).
+    pub const PLANET: u16 = 0x0011;
 
     /// Returns a human-readable name for a known CrCh chunk type, or `None`.
     pub fn name(chunk_type: u16) -> Option<&'static str> {
@@ -103,6 +105,7 @@ pub mod crch {
             UNKNOWN_SC5 => Some("UnknownSC5"),
             AREA_SHAPE => Some("AreaShape"),
             INCLUDED_OBJECTS => Some("IncludedObjects"),
+            PLANET => Some("Planet"),
             _ => None,
         }
     }

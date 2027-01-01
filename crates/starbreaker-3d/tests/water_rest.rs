@@ -4,8 +4,8 @@
 //! by the water surface in the run-time texture `WaterBuffer`. The export
 //! writes the mesh at rest, so the table names that texture as one that reads
 //! 0 (`still_textures`) and the material has a graph that reads its colour
-//! texture. A material that also reads the planet's ground
-//! (`%TERRAIN_BLENDING`) still has none.
+//! texture. One that also reads the planet's ground (`%TERRAIN_BLENDING`) gets
+//! it as a value of the object (`object_values`, WOR-4759); not tested here.
 //! Paths are test subjects, never production selectors.
 //! Set STARBREAKER_TEST_P4K to an archive path, or use normal discovery.
 

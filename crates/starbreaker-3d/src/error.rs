@@ -63,6 +63,10 @@ pub enum Error {
     #[error("export format '{0}' is not implemented yet")]
     UnsupportedExportFormat(String),
 
+    /// `file` is a P4k path; a member of a `.socpak` is `<socpak>::<member>`.
+    #[error("{file}: {reason}")]
+    Planet { file: String, reason: String },
+
     #[error("{0}")]
     Other(String),
 }
