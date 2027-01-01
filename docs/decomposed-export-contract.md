@@ -3831,7 +3831,11 @@ is at 11.07 km there.
 
 Light for a sun of 1 in front of the air, red, green and blue, on `nyx1` at 1741 m, in a GPU frame and in the package:
 
-@TABLE@
+| | Sun | Sky |
+| --- | --- | --- |
+| Game | 0.741, 0.557, 0.365 | 0.120, 0.167, 0.322 |
+| Package, at the height of the place | 0.743, 0.557, 0.366 | 0.121, 0.168, 0.325 |
+| At height 0 | 0.659, 0.455, 0.265 | 0.165, 0.209, 0.359 |
 
 **Limits**
 
