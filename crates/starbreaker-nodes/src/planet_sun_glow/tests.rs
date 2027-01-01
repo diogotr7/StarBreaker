@@ -51,7 +51,8 @@ fn the_sky_has_the_glow_of_the_game() {
             let amount = GLOW.amount * (-height / GLOW.scale).exp() * phase;
             for channel in 0..3 {
                 let wanted = air[channel] + (GLOW.sun[channel] * through[channel] * amount).min(128.0) * GLOW.tint[channel];
-                assert!((light[channel] - wanted).abs() < 1e-6 * (1.0 + wanted), "{height} {angle} {channel}: {}, not {wanted}", light[channel]);
+                // The nodes keep their constants in 32 bits. Close to the disc the base of the phase is only about 0.001, so that counts there.
+                assert!((light[channel] - wanted).abs() < 2e-4 * wanted, "{height} {angle} {channel}: {}, not {wanted}", light[channel]);
             }
         }
     }
