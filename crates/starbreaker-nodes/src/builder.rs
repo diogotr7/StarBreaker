@@ -176,6 +176,13 @@ impl Builder<'_> {
         (node, 0)
     }
 
+    /// The number `from` where `part` is 0, and `to` where it is 1.
+    pub fn between(&mut self, from: impl Into<Operand>, to: impl Into<Operand>, part: SocketRef, text: &str) -> SocketRef {
+        let (from, to) = (from.into(), to.into());
+        let over = self.number("SUBTRACT", &[to, from], "");
+        self.number("MULTIPLY_ADD", &[over.into(), part.into(), from], text)
+    }
+
     /// A Vector Math node with these operands, all vectors. Gives its result.
     pub fn vector(&mut self, operation: &str, operands: &[Operand], text: &str) -> SocketRef {
         let node = self.vector_math(operation, operands.len(), text);

@@ -147,12 +147,6 @@ impl Builder<'_> {
         self.number("LOGARITHM", &[value.into(), 2.0.into()], label)
     }
 
-    /// `a` where `part` is 0 and `b` where it is 1.
-    fn between(&mut self, a: Operand, b: Operand, part: SocketRef, label: &str) -> SocketRef {
-        let way = self.number("SUBTRACT", &[b, a], "");
-        self.number("MULTIPLY_ADD", &[way.into(), part.into(), a], label)
-    }
-
     /// The factor on the picture, the same for all pixels: half of the meter is the picture, the other half the light on the ground.
     fn exposure(&mut self, luminance: SocketRef, light_on_ground: SocketRef) -> SocketRef {
         let darkest = DARKEST.exp2();
@@ -313,7 +307,7 @@ impl Builder<'_> {
         let bent = self.number("EXPONENT", &[over.into()], "");
         let bent = self.number("MULTIPLY_ADD", &[bent.into(), (-0.5).into(), 1.0.into()], "Bent");
         let is_bent = self.number("GREATER_THAN", &[most.into(), 0.5.into()], "");
-        let value = self.between(most.into(), bent.into(), is_bent, "Value");
+        let value = self.between(most, bent, is_bent, "Value");
 
         let warm = self.greater(hue[0], hue[1]);
         let blue_times_3 = self.number("MULTIPLY", &[hue[2].into(), 3.0.into()], "");
@@ -336,11 +330,11 @@ impl Builder<'_> {
         for (channel, [plain, in_warm, in_cold]) in [[3.0, 2.0, 5.0], [3.0, 2.2, 2.0], [3.0, 3.0, 3.0]].into_iter().enumerate() {
             let mut speed: Operand = plain.into();
             if channel < 2 {
-                let of_warm = self.between(speed, in_warm.into(), warm, "");
-                speed = self.between(of_warm.into(), in_cold.into(), cold, "").into();
+                let of_warm = self.between(speed, in_warm, warm, "");
+                speed = self.between(of_warm, in_cold, cold, "").into();
             }
             let white = self.number("POWER", &[to_white.into(), speed], "");
-            let mixed = self.between(hue[channel].into(), 1.0.into(), white, "");
+            let mixed = self.between(hue[channel], 1.0, white, "");
             let shown = self.number("MULTIPLY", &[mixed.into(), value.into()], "");
             self.set(shown.0, "use_clamp", Setting::Bool(true));
             self.link(shown, (node, channel));
