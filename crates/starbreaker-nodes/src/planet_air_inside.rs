@@ -179,23 +179,27 @@ impl Library {
         let distance = builder.output(node, "View Distance");
         let distance = builder.number("MULTIPLY", &[distance.into(), (1.0 / air.ground_radius).into()], "Way To Point");
         let position = builder.scaled(position.into(), (1.0 / air.ground_radius).into(), "Position");
-        let node = builder.add("ShaderNodeLightPath");
-        let is_camera_ray = builder.output(node, "Is Camera Ray");
-        let (distance, sees) = match &shade {
+        let (distance, bounces) = match &shade {
             Some(shade) => {
                 let bounces = builder.sees_all_around(shade.is_on);
                 // The camera is not where such a ray starts.
+                let node = builder.add("ShaderNodeLightPath");
                 let length = builder.output(node, "Ray Length");
                 let length = builder.number("MULTIPLY", &[length.into(), (1.0 / air.ground_radius).into()], "");
-                let distance = builder.between(distance, length, bounces, "Way To Point Or Of Ray");
-                (distance, builder.number("MAXIMUM", &[is_camera_ray.into(), bounces.into()], "Sees Air"))
+                (builder.between(distance, length, bounces, "Way To Point Or Of Ray"), Some(bounces))
             }
-            None => (distance, is_camera_ray),
+            None => (distance, None),
         };
         let back = builder.scaled(sight.into(), distance.into(), "");
         let camera = builder.vector("SUBTRACT", &[position.into(), back.into()], "Camera");
         let radius_squared = builder.measure("DOT_PRODUCT", &[camera.into(), camera.into()], "Radius Squared");
         let is_inside = builder.number("GREATER_THAN", &[(air.top * air.top).into(), radius_squared.into()], "Camera In Air");
+        let node = builder.add("ShaderNodeLightPath");
+        let is_camera_ray = builder.output(node, "Is Camera Ray");
+        let sees = match bounces {
+            Some(bounces) => builder.number("MAXIMUM", &[is_camera_ray.into(), bounces.into()], "Sees Air"),
+            None => is_camera_ray,
+        };
         let shows = builder.number("MULTIPLY", &[is_inside.into(), sees.into()], "");
         // A way with no length has no light and lets all through.
         let way = builder.number("MULTIPLY", &[distance.into(), shows.into()], "Way");
