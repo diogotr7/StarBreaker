@@ -4132,6 +4132,12 @@ moves, turns its lens or has an animation. The points have no distance in them. 
   that comes through a card (`translucency`) still comes only from the side from which the normal leans away.
   Limit: the shares know only the sun. The light of a lamp that you add is right on the side of the cards that the camera sees. When the lamp is
   behind the cards, some leaves are about 3 times too bright and others stay dark (WOR-5057).
+  Limit: the mirrored sunlight (WOR-5095). The game gives it to every leaf with `N·L > 0`, but Cycles only to a card whose sunny side the camera sees,
+  and there about 1.5 times as strong. The game then dims sunlit leaves with a shadow that it looks up in the depth image
+  (`ScreenSpaceShadowsPS`, 0.25 for each hit on a plant), which a material cannot do. So where the cards of a tree cross against the sun, a card with
+  its sunny side to the camera has a line that is too strong. Both halves of the rule belong together: the mirrored light on both sides without that
+  shadow makes the line too strong on all trees. No mirrored light at all puts the line near the game's (a render of the microTech forest frame:
+  from 3.6 to 1.7 times the leaves beside it, game 1.8), but it is not a rule of the game, and all cards of that render get 6 to 9 % darker.
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
