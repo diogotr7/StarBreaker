@@ -4062,6 +4062,7 @@ renders and for the 3D views in the rendered mode.
   `31 × (1 + log2(c / 25 + 2^−13.5) / 13.5)`. A chart of the newer kind (`_hcc`) is that image in the game data. One of the older kind (`_cch`, 16 × 16 × 16, sRGB) is made into it by
   the rule of the game's shader `GradingLutGenCS`.
 - The package of a star has no such display: it is shown through AgX, as before.
+- **Tested in Blender 5.3.1 only.** The data of the nodes was recorded in Blender 5.3. Blender 5.1, the oldest that the add-on supports, was not tested.
 
 Not as in the game, or not known:
 
