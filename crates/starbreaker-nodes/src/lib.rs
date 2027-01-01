@@ -44,6 +44,7 @@
 
 mod builder;
 mod card;
+mod card_light;
 mod controls;
 mod data;
 mod display;

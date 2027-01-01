@@ -663,11 +663,18 @@ impl SceneMaterials {
             }
             Surface::Translated { template, translation, graph } => {
                 let mut tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));
-                // Grass keeps its exact shadows.
-                if let Some(scene) = package.files.object_air.filter(|_| key.is_cards && graph.outputs.grass.is_none()) {
+                // Grass keeps its exact shadows, and has its light on both sides already.
+                let cards = package.files.object_air.filter(|_| key.is_cards && graph.outputs.grass.is_none());
+                if let Some(scene) = cards {
+                    if !lit_by_normal_alone(graph) {
+                        self.library.light_cards_by_normal(ptrs, &mut tree);
+                    }
                     self.library.add_shadow_gap(ptrs, &mut tree, scene.shadow_texel);
                 }
-                let material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                let mut material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                if cards.is_some() {
+                    material.set_in_cycles(ptrs, "use_bump_map_correction", IdPropValue::Bool(false));
+                }
                 SceneMaterial { counted: missing_on_screen.unwrap_or(Counted::Translated), ..material }
             }
         };

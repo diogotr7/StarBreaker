@@ -4103,6 +4103,11 @@ moves, turns its lens or has an animation. The points have no distance in them. 
   `e_ShadowTexelWidthInPixels` (`[default]` of `sys_spec_ShadowMaps.cfg`: 3) pixels of the picture at that distance, so the gap grows with the
   distance and is 0 with no camera. 1.5 and 18° are start values in the program. The mesh says what a card is (`starbreaker-3d/src/picture_cards.rs`),
   and the placeholder material of its slot in the mesh file has the property `starbreaker_picture_cards`. Leaves, grass and small plants have exact shadows.
+- **Light on cards** (WOR-5061). The game lights a card by the normal in its texture, `max(0, N·L)`, also when the sun is behind the flat card. The material
+  has the two shaders of grass, but their shares of the colour follow the sun (`starbreaker_to_sun`). When the sun and the normal are on two sides of the
+  card, the shader on the side of the sun, with the normal `M`, has the share `max(0, N·L) / (M·L)`, which is at most 1. The other one has the rest of the
+  light of an even sky, a share from 0.75 to 2. Else, and with no attribute, the shares are those of grass. `use_bump_map_correction` is off. The light
+  that comes through a card (`translucency`) still comes only from the side from which the normal leans away.
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
@@ -4394,7 +4399,7 @@ haze. A copy of a model that you place by hand has none either.
   normal leans. So the surface takes the light on the side of the viewer, and a Translucent BSDF (`Light On The Other Side`) the light on the other side (WOR-4993).
   The one to which the normal does not lean has the normal along the blade and the share `1 - |cos|` of the colour (`cos`: between the normal and the face). Under an
   even sky that is all the light of the game. From the sun a blade can differ, but the mean over all directions is right. The Cycles setting
-  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both.
+  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both, and the cards of far trees, with other shares.
 - A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
   `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
 - A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.
