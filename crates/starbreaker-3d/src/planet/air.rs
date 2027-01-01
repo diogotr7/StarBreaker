@@ -242,6 +242,7 @@ impl Air {
                 height: absorption.height, half_thickness: absorption.half_thickness, extinction: absorption.absorb.into(),
             }),
             fog: None,
+            glow: None,
             sun: (self.tint * sun).into(),
         }
     }
