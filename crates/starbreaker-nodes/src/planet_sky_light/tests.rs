@@ -91,6 +91,11 @@ fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3];
     shaded(&reader, drawn(&tree, in_cycles))
 }
 
+/// The nodes hold 1 / radius with 32 bits, which moves a place on the ground of the air by less than a tenth of a line of the image.
+fn assert_light(got: [f64; 3], wanted: [f64; 3]) {
+    assert!(got.iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 1e-4), "{got:?}, not {wanted:?}");
+}
+
 /// A plant, a rock or a ship gets the light of its place. That is not the light at the ground of the air: a mountain has more sun and a
 /// darker sky (WOR-4995).
 #[test]
@@ -101,9 +106,9 @@ fn a_ray_from_a_place_in_the_air_gets_the_sky_and_the_sun_of_that_place() {
         for to in [[TOP, 0.0, 0.0], [0.6 * TOP, 0.0, 0.8 * TOP], [0.8 * TOP, 0.6 * TOP, 0.0]] {
             let [sky, through] = leaves(place, to, Ray::Bounce, true);
             // Times the sun and over pi: 1, 2 and 3.
-            assert_near(sky, [red, 2.0 * green, 3.0 * blue]);
+            assert_light(sky, [red, 2.0 * green, 3.0 * blue]);
             assert_near(through, [1.0; 3]);
-            assert_near(leaves(place, to, Ray::Shadow, true)[1], light_at(LightInside::Mie, radius, sun_height));
+            assert_light(leaves(place, to, Ray::Shadow, true)[1], light_at(LightInside::Mie, radius, sun_height));
         }
     }
 }
@@ -119,8 +124,8 @@ fn the_ground_of_an_area_has_the_light_of_its_height() {
         let in_shell = [side_of(sun_height), 0.0, sun_height].map(|axis| axis * radius * RADIUS);
         let pictures = [("Sun Through Air", &inside), ("Sky Light", &sky)];
         let reader = Reader { in_shell, ..Reader::of_body(&tree, [radius * RADIUS, 0.0, 0.0], &pictures) };
-        assert_near(reader.output((reader.node("Sun Through Air"), 0)), light_at(LightInside::Mie, radius, sun_height));
-        assert_near(reader.output((reader.node("Sky Light"), 0)), sky_at(radius, sun_height));
+        assert_light(reader.output((reader.node("Sun Through Air"), 0)), light_at(LightInside::Mie, radius, sun_height));
+        assert_light(reader.output((reader.node("Sky Light"), 0)), sky_at(radius, sun_height));
     }
 }
 
