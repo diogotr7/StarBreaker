@@ -14,6 +14,7 @@
 //! body. Its vertices have the colours of the ground at three distances from the camera ([`GROUND_COLOR`], [`GroundFades`]) and, for
 //! a sea, its height ([`GROUND_HEIGHT`]). The rest is the rule above, so the area goes over into the body where its colour fades out.
 //! Near the camera its textures can lie over the colour ([`crate::planet_ground_texture`]).
+//! A tech v5 body has other ones, on small cells ([`crate::planet_ground_cells`]).
 //! The camera can be inside the air there ([`GroundAir::inside`]): then the air in front of the ground is a part of its
 //! material, because nothing else is between the two. In Cycles the shell of the air gives the ground its sky and dims its sun then, as
 //! for all that stands on it ([`crate::planet_sky_light`]), so the material has an output for Cycles without the two.
@@ -31,6 +32,7 @@ use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet_air::GroundAir;
 use crate::planet_ground_bumps::{GroundFinish, GROUND_GLOSS};
+use crate::planet_ground_cells::{GroundCells, UnderCells, GROUND_COLOR_ROCK, GROUND_COLOR_STONE};
 use crate::planet_ground_texture::{GroundTextures, UnderTexture, GROUND_COLOR_BARE};
 use crate::planet_sea::{Sea, SeaLook, SeaPlace};
 use crate::planet_water::Water;
@@ -75,6 +77,9 @@ pub struct AreaColors<'a> {
     /// With them the mesh also has the layers [`GROUND_COLOR_BARE`](crate::GROUND_COLOR_BARE), [`GROUND_GLOSS`](crate::GROUND_GLOSS) and
     /// [`GROUND_CLIMATE`](crate::GROUND_CLIMATE).
     pub textures: Option<GroundTextures<'a>>,
+    /// The same for a tech v5 body. With them the mesh also has the layers [`GROUND_COLOR_BARE`](crate::GROUND_COLOR_BARE), [`GROUND_COLOR_STONE`](crate::GROUND_COLOR_STONE)
+    /// and [`GROUND_COLOR_ROCK`](crate::GROUND_COLOR_ROCK).
+    pub cells: Option<GroundCells<'a>>,
 }
 
 /// The images that give the colour of a body. The paths are relative to the `.blend` file (`//...`).
@@ -221,7 +226,7 @@ impl Library {
 
     /// The colour of the ground of an area at its distance from the camera, and the part of it over the colour from space. With textures also
     /// the normal and the smoothness.
-    fn area_color(&mut self, builder: &mut Builder, AreaColors { fades, textures }: &AreaColors) -> (SocketRef, SocketRef, Option<GroundFinish>) {
+    fn area_color(&mut self, builder: &mut Builder, AreaColors { fades, textures, cells }: &AreaColors) -> (SocketRef, SocketRef, Option<GroundFinish>) {
         let [close, middle, far] = [GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_COLOR].map(|layer| builder.color_layer(layer));
         let camera = builder.add("ShaderNodeCameraData");
         let distance = builder.output(camera, "View Distance");
@@ -251,6 +256,14 @@ impl Library {
             // The body from space has none.
             let smoothness = builder.number("MULTIPLY", &[textured.smoothness.into(), part.into()], "Smoothness Of The Area");
             finish = Some(GroundFinish { smoothness, ..textured });
+        }
+        if let Some(cells) = cells {
+            let [bare, stone, rock] = [GROUND_COLOR_BARE, GROUND_COLOR_STONE, GROUND_COLOR_ROCK].map(|layer| builder.color_layer(layer));
+            let rock_shows = builder.output(rock, "Alpha");
+            let [bare, stone, rock] = [bare, stone, rock].map(|node| builder.output(node, "Color"));
+            let textured;
+            (color, textured) = self.celled_ground(builder, cells, &UnderCells { plain: color, bare, stone, rock, rock_shows, distance });
+            finish = Some(textured);
         }
         (color, part, finish)
     }

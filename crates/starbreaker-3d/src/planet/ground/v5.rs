@@ -9,9 +9,13 @@
 //! the ground, from a captured GPU frame (`tests`), and the baked colour against that of the game for its patches of 4 to 32 km
 //! (WOR-4854). The colour of the layer of bare rock over it is read from the shader and not checked against the game.
 //!
-//! What is not in the rule: rivers, ground that was shaped by hand, plants and stones that colour the ground from far away, and
-//! the images of the ground that the game shows below 512 m.
+//! From close by the game puts an image of the ground on each small cell: `cells` says which one, `area_cells` puts them into the
+//! package of an area, and the material shows them.
+//!
+//! What is not in the rule: rivers, ground that was shaped by hand, and plants and stones that colour the ground from far away.
 
+mod area_cells;
+mod cells;
 mod color;
 mod relief;
 mod rock;
@@ -28,17 +32,19 @@ use rayon::prelude::*;
 use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
+pub(in crate::planet) use area_cells::AreaCells;
 pub(in crate::planet) use scatter::{GroundImage, ScatterSite};
 pub use settings::GroundV5Settings;
 
-use self::relief::{CellKey, Corner, Shape};
+use self::color::Under;
+use self::relief::{CellKey, Corner, Shape, from_above};
 use self::rock::Rock;
 use self::settings::MIDDLE_LAYERS;
 use self::tiles::{Tile, tile_files};
 use super::map::Map;
 use super::mapping::Mapping;
 use super::processor::height_part;
-use super::{Area, mean_color, splat_cells};
+use super::{Area, GroundColors, mean_color, splat_cells};
 use crate::Error;
 use crate::planet::images::{colors, height_values, map_values, read_dds};
 use crate::planet::{Planet, planet_error};
@@ -95,6 +101,7 @@ struct RockImage {
     height: Map<1>,
     /// Two masks for the colour.
     mask: Map<2>,
+    gloss: Map<1>,
 }
 
 /// All that the rule says about a point.
@@ -155,6 +162,11 @@ impl GroundV5 {
             Ok::<_, Error>(RockImage {
                 height: repeating(&image.height, size, texels.into_iter().map(|height| [height]).collect(), 0.5)?,
                 mask: color_map(p4k, &image.color, |[first, second, _]| [first, second])?,
+                gloss: {
+                    let bumps = read_dds(p4k, &image.bumps)?;
+                    let gloss = bumps.decode_alpha_mip(0).map_err(|error| planet_error(&image.bumps, error))?;
+                    repeating(&image.bumps, bumps.dimensions(0).into(), gloss.into_iter().map(|gloss| [f32::from(gloss) / 255.0]).collect(), 0.5)?
+                },
             })
         };
         let rock_images = settings.rock_sets.par_iter()
@@ -221,11 +233,16 @@ impl GroundV5 {
         color
     }
 
-    /// [`Self::height`] and [`Self::mean_color`]. For a fine step both are of the same point.
-    pub(super) fn point(&self, up: DVec3, step: f64) -> (f64, [f32; 3]) {
+    /// [`Self::height`] and the mean colours of the ground around the point. For a fine step both are of the same point.
+    pub(super) fn point(&self, up: DVec3, step: f64) -> (f64, GroundColors) {
         let point = self.at(up, step);
         let fine = step <= self.mapping.texel(up, self.tile_texels());
-        (point.height, if fine { self.color_at(up, &point, step) } else { self.mean_color(up, step) })
+        let [far, bare, stone, rock, [rock_shows, ..]] = if fine {
+            self.near_colors(up, &point, step)
+        } else {
+            mean_color(&self.mapping, self.tile_texels(), up, step, |up, step| self.near_colors(up, &self.at(up, step), step))
+        };
+        (point.height, GroundColors { close: far, middle: far, far, bare, stone, rock, rock_shows, ..GroundColors::default() })
     }
 
     fn tile_texels(&self) -> usize {
@@ -242,6 +259,20 @@ impl GroundV5 {
 
     fn color_at(&self, up: DVec3, point: &Point, step: f64) -> [f32; 3] {
         self.color_of(up, &point.shape, &point.soil, point.normal, point.rock, step).to_array().map(|channel| channel as f32)
+    }
+
+    /// The colour that one sees from far away, those under the images of the ground: the bare ground, loose rock and the layer of bare rock. The last one is also
+    /// the colour of the cells with rock around the layer, with the image of the top there. The first number after them is 1 where the layer shows.
+    fn near_colors(&self, up: DVec3, point: &Point, step: f64) -> [[f32; 3]; 5] {
+        let cell = self.cell_number(up);
+        let Under { bare, stone, .. } = self.under_images(up, &point.shape, &point.soil, point.normal, cell, step);
+        let (shows, place) = match point.rock {
+            Rock::Shown { image, uv } => (1.0, (image, uv)),
+            Rock::None | Rock::Covered => (0.0, (1, (from_above(up) * self.units() * f64::from(self.settings.projection.scale)).to_array())),
+        };
+        let rock = self.rock_color_of(up, &point.shape, place, step);
+        let far = if shows == 1.0 { rock } else { self.baked_color(up, &point.shape, &point.soil, point.normal, cell, step) };
+        [far, bare, stone, rock, DVec3::new(shows, 0.0, 0.0)].map(|color| color.to_array().map(|channel| channel as f32))
     }
 }
 

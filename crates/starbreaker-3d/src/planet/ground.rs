@@ -43,7 +43,7 @@ use starbreaker_p4k::MappedP4k;
 pub use area::{Area, AreaCost, plan_area};
 pub use body::BodyGround;
 pub use v5::{GroundV5, GroundV5Settings};
-pub(super) use v5::{GroundImage, ScatterSite};
+pub(super) use v5::{AreaCells, GroundImage, ScatterSite};
 pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 pub(super) use texture_atlas::AreaTextures;
@@ -114,6 +114,11 @@ pub struct GroundColors {
     pub soil: [f32; 3],
     /// Not a colour: the smoothness of the near table, the same with the middle table mixed in, which has none, and 0.
     pub gloss: [f32; 3],
+    /// For a tech v5 body: under images of loose rock, and under those of rock that shows.
+    pub stone: [f32; 3],
+    pub rock: [f32; 3],
+    /// How much of the ground is the layer of bare rock of a tech v5 body, 0 to 1.
+    pub rock_shows: f32,
 }
 
 /// The ground of a tech v4 body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.
@@ -251,10 +256,10 @@ impl Ground {
     pub(super) fn mean_color(&self, up: DVec3, step: f64) -> GroundColors {
         let texels = self.tiles.iter().map(|tile| tile.normal.rows()).max().unwrap_or(1);
         let [close, middle, far, bare, soil, gloss] = mean_color(&self.mapping, texels, up, step, |up, step| {
-            let GroundColors { close, middle, far, bare, soil, gloss } = self.color_at(up, step);
+            let GroundColors { close, middle, far, bare, soil, gloss, .. } = self.color_at(up, step);
             [close, middle, far, bare, soil, gloss]
         });
-        GroundColors { close, middle, far, bare, soil, gloss }
+        GroundColors { close, middle, far, bare, soil, gloss, ..GroundColors::default() }
     }
 
     fn height_at(&self, up: DVec3, step: f64) -> f64 {
@@ -287,7 +292,7 @@ impl Ground {
         let soil = [climate[0], climate[1], bedrock];
         let gloss = [gloss[0], gloss[1], 0.0];
         let [close, middle, far, bare, soil, gloss] = [texture.over(near), texture.over(far), far, near, soil, gloss].map(|numbers| numbers.map(|number| number as f32));
-        GroundColors { close, middle, far, bare, soil, gloss }
+        GroundColors { close, middle, far, bare, soil, gloss, ..GroundColors::default() }
     }
 
     fn global<const N: usize>(&self, map: &Map<N>, uv: [f64; 2], step: f64) -> [f64; N] {

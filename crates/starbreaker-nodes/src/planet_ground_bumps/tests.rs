@@ -25,7 +25,7 @@ fn area(origin: [f64; 3], sea: Option<Sea>) -> NodeTree {
         image: "//textures.png", bumps: "//bumps.png", atlas: TextureAtlas { size: 1, levels: 1, textures: 1 }, table: "//types.png", table_size: 2, bedrock: None,
         origin, repeats: 240_000.0,
     };
-    Library::default().area_tree(&mut PtrAlloc::new(0x1000), &surface, &AreaColors { fades: FADES, textures: Some(textures) }, 0xC1)
+    Library::default().area_tree(&mut PtrAlloc::new(0x1000), &surface, &AreaColors { fades: FADES, textures: Some(textures), cells: None }, 0xC1)
 }
 
 /// The normal and the smoothness that the light gets, for a texture with this texel: the normal along `u` and `v`, and the smoothness.

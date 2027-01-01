@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use starbreaker_p4k::MappedP4k;
 
 use super::super::guid_files::files_by_guid;
+use super::super::textures::TEXTURES;
 use crate::Error;
 use crate::mtl::SubMaterial;
 use crate::planet::material::{image_path, terrain_material};
@@ -18,6 +19,7 @@ const ROCKS: &str = r"data\libs\planets\geology_sets\";
 /// What the names of the images in the sets are relative to.
 const MIDDLE_IMAGES: &str = "textures/planets/surface/medium";
 const ROCK_IMAGES: &str = "textures/planets/surface/bedrock";
+const SNOW_FIELD: &str = "snowTextures";
 
 /// Slots of the `Planetterrainv5` shader.
 const TYPES_SLOT: &str = "TexSlot9";
@@ -52,6 +54,8 @@ pub struct GroundV5Settings {
     pub rock_sets: Vec<RockSet>,
     /// The surface group of the first image of snow. Without such images the game has no snow.
     pub snow_group: Option<String>,
+    /// P4k paths of the colours of the images of snow: for less soil and for more.
+    pub snow: Vec<String>,
     pub maps: GlobalMaps,
     pub colors: ColorSettings,
 }
@@ -112,6 +116,12 @@ pub struct SoilSet {
     pub rock_content: [f32; VARIANTS],
     /// The surface group of each ground image: what lies on the objects there.
     pub surface_groups: [String; VARIANTS],
+    /// P4k paths of the colours of the ground images.
+    pub ground: [String; VARIANTS],
+    /// `bSand`: the game does not turn the images of sand.
+    pub sand: bool,
+    /// `fMinRoughness`.
+    pub least_roughness: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,6 +145,11 @@ pub struct RockSet {
     pub gradient_range: f32,
     /// The surface group of each ground image: those with loose rock, then those of rock that shows.
     pub surface_groups: [String; ROCK_VARIANTS],
+    /// P4k paths of the colours of the same images.
+    pub ground: [String; ROCK_VARIANTS],
+    /// `fMinRoughness` and `fMaxRoughness` of the rock, and `fScreeMinRoughness` of the loose rock.
+    pub roughness: [f32; 2],
+    pub scree_roughness: f32,
     /// The image on the sides of the rock and the one on its top.
     pub images: [RockImage; 2],
 }
@@ -145,6 +160,8 @@ pub struct RockImage {
     pub height: String,
     /// Masks for the colour.
     pub color: String,
+    /// The normals, with the smoothness in the files beside them.
+    pub bumps: String,
 }
 
 /// P4k paths of the global maps.
@@ -169,6 +186,9 @@ pub struct ColorSettings {
     pub soil_variance: f32,
     pub middle_strength: f32,
     pub tile_soil_strength: f32,
+    /// How much the ground images change the hue and the saturation.
+    pub image_hue: f32,
+    pub image_saturation: f32,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +243,8 @@ struct Image {
 /// An image of the ground from close by.
 #[derive(Deserialize)]
 struct GroundImage {
+    #[serde(rename = "textureName")]
+    name: String,
     #[serde(rename = "surfaceGroupName")]
     surface_group: String,
 }
@@ -239,6 +261,10 @@ struct SoilSetFile {
     height_scales: [f32; MIDDLE_LAYERS],
     #[serde(rename = "fScreeContentPerLayer")]
     rock_content: [f32; VARIANTS],
+    #[serde(rename = "bSand")]
+    sand: bool,
+    #[serde(rename = "fMinRoughness")]
+    least_roughness: f32,
 }
 
 #[derive(Deserialize)]
@@ -259,6 +285,12 @@ struct RockSetFile {
     gradient_middle: f32,
     #[serde(rename = "fGradientNoiseRange")]
     gradient_range: f32,
+    #[serde(rename = "fMinRoughness")]
+    least_roughness: f32,
+    #[serde(rename = "fMaxRoughness")]
+    most_roughness: f32,
+    #[serde(rename = "fScreeMinRoughness")]
+    scree_roughness: f32,
 }
 
 impl GroundV5Settings {
@@ -310,6 +342,7 @@ impl GroundV5Settings {
             rocks,
             rock_sets,
             snow_group: general.snow.first().map(|image| image.surface_group.clone()),
+            snow: general.snow.iter().map(|image| image.colors(p4k, file, SNOW_FIELD)).collect::<Result<_, Error>>()?,
             maps: GlobalMaps {
                 types: map(TYPES_SLOT)?,
                 soil_amount: map(SOIL_AMOUNT_SLOT)?,
@@ -322,6 +355,19 @@ impl GroundV5Settings {
             colors: ColorSettings::of(&material, surface)?,
         })
     }
+}
+
+impl GroundImage {
+    /// The P4k path of its colours. `field` of `file` names it.
+    fn colors(&self, p4k: &MappedP4k, file: &str, field: &str) -> Result<String, Error> {
+        sibling(p4k, file, field, TEXTURES, &self.name, "_diff", "_diff")
+    }
+}
+
+/// The P4k paths of the colours of the ground images of the set `file`.
+fn ground_colors<const N: usize>(p4k: &MappedP4k, file: &str, images: &[GroundImage; N]) -> Result<[String; N], Error> {
+    let paths = images.iter().map(|image| image.colors(p4k, file, "groundLayers")).collect::<Result<Vec<_>, Error>>()?;
+    Ok(paths.try_into().expect("a path for each image"))
 }
 
 fn groups<const N: usize>(images: &[GroundImage; N]) -> [String; N] {
@@ -344,7 +390,14 @@ impl SoilSetFile {
                 Ok(MiddleLayer { weight: self.weights[index], height_scale: self.height_scales[index], height: image("_displ")?, data: image("_data")? })
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        Ok(SoilSet { middle: middle.try_into().expect("a layer for each name"), rock_content: self.rock_content, surface_groups: groups(&self.ground) })
+        Ok(SoilSet {
+            middle: middle.try_into().expect("a layer for each name"),
+            rock_content: self.rock_content,
+            surface_groups: groups(&self.ground),
+            ground: ground_colors(p4k, path, &self.ground)?,
+            sand: self.sand,
+            least_roughness: self.least_roughness,
+        })
     }
 }
 
@@ -352,7 +405,7 @@ impl RockSetFile {
     fn resolve(&self, p4k: &MappedP4k, path: &str) -> Result<RockSet, Error> {
         let image = |name: &str| {
             let image = |suffix: &str| sibling(p4k, path, "biplanarLayers", ROCK_IMAGES, name, "_diff", suffix);
-            Ok::<_, Error>(RockImage { height: image("_displ")?, color: image("_diff")? })
+            Ok::<_, Error>(RockImage { height: image("_displ")?, color: image("_diff")?, bumps: image("_ddna")? })
         };
         let [side, top] = &self.images;
         Ok(RockSet {
@@ -363,6 +416,9 @@ impl RockSetFile {
             gradient_middle: self.gradient_middle,
             gradient_range: self.gradient_range,
             surface_groups: groups(&self.ground),
+            ground: ground_colors(p4k, path, &self.ground)?,
+            roughness: [self.least_roughness, self.most_roughness],
+            scree_roughness: self.scree_roughness,
             images: [image(&side.name)?, image(&top.name)?],
         })
     }
@@ -385,6 +441,8 @@ impl ColorSettings {
             soil_variance: number("SoilColourVariance")?,
             middle_strength: number("SoilMedLayerOverlayStrength")?,
             tile_soil_strength: number("SoilLargeTileSoilAmountOverlayStrength")?,
+            image_hue: number("GroundLayerHueShiftStrength")?,
+            image_saturation: number("GroundLayerSaturationShiftStrength")?,
         })
     }
 }

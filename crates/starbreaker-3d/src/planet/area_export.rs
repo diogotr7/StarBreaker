@@ -6,7 +6,8 @@
 //!
 //! The mesh of the area and of the rings around it has the height and the colours of the game ([`BodyGround`]). The colour depends on
 //! the distance from the camera, so there are three, and the material mixes them ([`GroundFades`]). A tech v4 body also has the textures of its ground
-//! ([`AreaTextures`]), with the colour and the smoothness under them and what says which one a point has. At the end of the
+//! ([`AreaTextures`]), with the colour and the smoothness under them and what says which one a point has, and a tech v5 body the images of its small cells
+//! ([`AreaCells`]), with the three colours under them. At the end of the
 //! rings height and colour go over into the smooth sphere and its colour from space. The sea is flat, at its own height.
 //!
 //! The system file has a body as it stands at one hour of its day, and most places are then in the dark or in a low
@@ -17,15 +18,15 @@ use glam::{DMat3, DQuat, DVec3, EulerRot};
 use serde_json::{Value as Json, json};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_nodes::{
-    AreaColors, GROUND_CLIMATE, GROUND_COLOR, GROUND_COLOR_BARE, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_GLOSS, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer,
+    AreaColors, GROUND_CLIMATE, GROUND_COLOR, GROUND_COLOR_BARE, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_COLOR_ROCK, GROUND_COLOR_STONE, GROUND_GLOSS, GROUND_HEIGHT, GroundFades, MeshData, VertexLayer,
 };
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, AreaMesh, AreaTextures, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
+use super::ground::{Area, AreaCells, AreaMesh, AreaTextures, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
 use super::shot::Shot;
 use super::sun::Sky;
 use super::export::package_file;
-use super::{Planet, PlanetTech, planet_error};
+use super::{Planet, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file};
 use crate::pipeline::blend_assembly::{METERS_PER_UNIT, Place, units};
@@ -56,7 +57,7 @@ pub(super) struct AreaGround<'a> {
     /// The metres from the camera between which the middle colour table comes in.
     middle_fade: [f64; 2],
     /// The ground textures and the paths of their three images in the export.
-    textures: Option<(AreaTextures, [String; 3])>,
+    textures: Option<(Textures, [String; 3])>,
     /// From the axes of the scene to those of the star system.
     to_system: DQuat,
     /// To the sun, in the axes of the scene.
@@ -65,6 +66,12 @@ pub(super) struct AreaGround<'a> {
     pub mesh: MeshData,
     /// The smooth rest of the body, in its own axes and around its centre.
     pub rest: MeshData,
+}
+
+/// The ground textures of a body of either tech.
+enum Textures {
+    ByClimate(AreaTextures),
+    OnCells(AreaCells),
 }
 
 /// The ground as it shows: the sea is flat.
@@ -105,34 +112,46 @@ impl<'a> AreaGround<'a> {
         let origin = surface.point(area.centre().into(), area.step());
         let frame = Frame { axes: area.axes(), origin };
 
+        let on_cells = matches!(ground, BodyGround::V5(_));
         let mesh = AreaMesh::of(area);
         let points = mesh.collect(|point| {
             let (height, colors) = ground.point(point.up, point.step);
             let place = point.up * (surface.radius + surface.over(height) * point.relief) - origin;
             let soil = in_steps(colors.soil);
-            let colors = [colors.far, colors.close, colors.middle, colors.bare, colors.gloss].map(|color| {
+            // The last two are for the ground textures of the tech of the body.
+            let (under, last_alpha) = if on_cells { ([colors.stone, colors.rock], colors.rock_shows) } else { ([colors.gloss, [0.0; 3]], 0.0) };
+            let mut colors = [colors.far, colors.close, colors.middle, colors.bare, under[0], under[1]].map(|color| {
                 let [red, green, blue] = color.map(|channel| to_byte(linear_to_srgb(channel)));
                 [red, green, blue, to_byte(point.relief as f32)]
             });
+            colors[5][3] = to_byte(last_alpha);
             (place.to_array().map(units), colors, (height / scale + offset) as f32, soil)
         });
         let soils: Vec<_> = points.iter().map(|(.., soil)| *soil).collect();
-        let textures = match planet.tech {
+        let textures = match &ground {
             // The points of the square come first.
-            PlanetTech::V4 => AreaTextures::of(p4k, planet, &soils[..(area.side() as usize).pow(2)])?,
-            PlanetTech::V5 => None,
+            BodyGround::V4(_) => AreaTextures::of(p4k, planet, &soils[..(area.side() as usize).pow(2)])?.map(Textures::ByClimate),
+            BodyGround::V5(ground) => Some(Textures::OnCells(AreaCells::of(p4k, ground, area)?)),
         };
         let textures = textures.map(|textures| {
             let package = area_package(planet, area);
-            let paths = [("ground_textures.png", &textures.image), ("ground_bumps.png", &textures.bumps), ("ground_types.png", &textures.table)]
-                .map(|(name, image)| insert_binary_file(files, package_file(&package, name), image.clone()));
+            let images = match &textures {
+                Textures::ByClimate(textures) => [("ground_textures.png", &textures.image), ("ground_bumps.png", &textures.bumps), ("ground_types.png", &textures.table)],
+                Textures::OnCells(textures) => [("ground_textures.png", &textures.image), ("ground_bumps.png", &textures.bumps), ("ground_cells.png", &textures.cells)],
+            };
+            let paths = images.map(|(name, image)| insert_binary_file(files, package_file(&package, name), image.clone()));
             (textures, paths)
         });
-        let names = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().chain(textures.iter().flat_map(|_| [GROUND_COLOR_BARE, GROUND_GLOSS]));
+        let under: &[&str] = match &textures {
+            None => &[],
+            Some((Textures::ByClimate(_), _)) => &[GROUND_COLOR_BARE, GROUND_GLOSS],
+            Some((Textures::OnCells(_), _)) => &[GROUND_COLOR_BARE, GROUND_COLOR_STONE, GROUND_COLOR_ROCK],
+        };
+        let names = [GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE].into_iter().chain(under.iter().copied());
         let mut layers: Vec<_> = names.enumerate()
             .map(|(index, name)| (name, VertexLayer::Color(points.iter().map(|(_, colors, ..)| colors[index]).collect())))
             .collect();
-        if textures.is_some() {
+        if let Some((Textures::ByClimate(_), _)) = textures {
             layers.push((GROUND_CLIMATE, VertexLayer::Vector(soils)));
         }
         if sea_level.is_some() {
@@ -181,7 +200,14 @@ impl<'a> AreaGround<'a> {
         let origin = self.frame.origin / METERS_PER_UNIT;
         AreaColors {
             fades: GroundFades { middle: units(self.middle_fade), far: units(TEXTURE_FADE) },
-            textures: self.textures.as_ref().map(|(textures, images)| textures.nodes(images.each_ref().map(String::as_str), origin.to_array())),
+            textures: match &self.textures {
+                Some((Textures::ByClimate(textures), images)) => Some(textures.nodes(images.each_ref().map(String::as_str), origin.to_array())),
+                _ => None,
+            },
+            cells: match &self.textures {
+                Some((Textures::OnCells(cells), images)) => Some(cells.nodes(images.each_ref().map(String::as_str), origin.to_array())),
+                _ => None,
+            },
         }
     }
 
@@ -218,7 +244,10 @@ impl<'a> AreaGround<'a> {
             },
         });
         if let Some((textures, images)) = &self.textures {
-            record["textures"] = textures.record(images);
+            record["textures"] = match textures {
+                Textures::ByClimate(textures) => textures.record(images),
+                Textures::OnCells(cells) => cells.record(images),
+            };
         }
         record
     }

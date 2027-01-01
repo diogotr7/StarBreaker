@@ -5,11 +5,14 @@
 
 use std::collections::BTreeMap;
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use starbreaker_p4k::MappedP4k;
 
+use super::cells::{ImageClass, cell_number};
+use super::relief::Page;
 use super::rock::Rock;
-use super::{GroundImage, GroundV5, whole_steps};
+use super::settings::ROCK_VARIANTS;
+use super::{AreaCells, GroundImage, GroundV5, whole_steps};
 use crate::planet::{BodyGround, Ground, GroundColors, ObjectRules, Planet, find_planet, plan_area};
 
 /// Places of objects of two GPU frames.
@@ -18,6 +21,8 @@ const OBJECTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx
 const COLORS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_colour.tsv");
 /// Points that spawned rocks in two GPU frames, with the colour that the game gave each rock.
 const ROCK_TINTS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_rock_tint.tsv");
+/// Images of the ground cells that the game baked for its far patches in a GPU frame.
+const CELLS: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_cells.tsv");
 const RULE: &str = include_str!("../../../../tests/fixtures/planet_ground_nyx1_rule.tsv");
 
 fn body() -> Option<(MappedP4k, Planet)> {
@@ -73,7 +78,7 @@ fn the_ground_of_nyx1_has_the_colours_of_the_game() {
     for row in rows(COLORS) {
         let up = DVec3::new(row[0], row[1], row[2]).normalize();
         let point = ground.at(up, 0.0);
-        let color = ground.baked_color(up, &point.shape, &point.soil, point.normal, 0.0).to_array().map(|channel| to_srgb(channel as f32));
+        let color = ground.baked_color(up, &point.shape, &point.soil, point.normal, ground.cell_number(up), 0.0).to_array().map(|channel| to_srgb(channel as f32));
         let off = (0..3).map(|channel| (color[channel] - row[4 + channel]).abs()).fold(0.0, f64::max);
         all.push(off);
         if point.shape.beach > 0.001 { beaches.push(off) }
@@ -85,6 +90,79 @@ fn the_ground_of_nyx1_has_the_colours_of_the_game() {
         println!("{name}: {} colours, off by {found:.2?} of 255 for 50 and 90 %", off.len());
         assert!(off.len() >= count && found[0] < limits[0] && found[1] < limits[1], "{name}: {} {found:?}", off.len());
     }
+}
+
+#[test]
+fn the_cells_of_nyx1_have_the_kind_of_ground_of_the_game() {
+    let Some((p4k, planet)) = body() else { return };
+    let ground = GroundV5::load(&p4k, &planet).unwrap();
+    let images = ground.settings.images();
+    // The images of rock that shows, and those of loose rock before them.
+    let is_rock = |image: usize| images[image].class == ImageClass::Rock;
+    let first_soil = ground.settings.rock_sets.len() * ROCK_VARIANTS;
+    let (mut found, mut soils) = ([0; 3], [0; 2]);
+    let rows = rows(CELLS);
+    for row in &rows {
+        // The game has room for 2 rock sets.
+        let wanted = if row[5] < 14.0 { row[5] as usize } else { row[5] as usize - 14 + first_soil };
+        // The game takes the point of a far patch that is nearest to the middle of the cell, with details of about its size. So its images are not the same as here:
+        // whether rock is smooth changes within a metre.
+        let cell = ground.ground_on_cell(DVec3::new(row[0], row[1], row[2]).normalize(), DVec2::new(row[3], row[4]), row[6] / 264.0);
+        let kind = |image: usize| (is_rock(image), image >= first_soil);
+        let (same_kind, off) = (kind(cell.image) == kind(wanted), cell.image.abs_diff(wanted));
+        found[0] += u32::from(same_kind);
+        found[1] += u32::from(same_kind && (is_rock(wanted) || off < 2));
+        found[2] += u32::from(is_rock(wanted) == cell.is_rock);
+        if same_kind && wanted >= first_soil {
+            soils[0] += 1;
+            soils[1] += u32::from(off == 0);
+        }
+    }
+    println!("{} cells: {} with the same kind of ground, {} with that and at most the next image, {} with rock as in the game; {} of {} soils have the same image", rows.len(), found[0], found[1], found[2], soils[1], soils[0]);
+    let part = |count: u32, all: u32| f64::from(count) / f64::from(all);
+    let all = rows.len() as u32;
+    assert!(all == 1200 && part(found[0], all) > 0.85 && part(found[1], all) > 0.82 && part(found[2], all) > 0.9, "{found:?}");
+    assert!(soils[0] > 120 && part(soils[1], soils[0]) > 0.6, "{soils:?}");
+}
+
+/// Each point of an area finds the four cells around it in the package, and all their images.
+#[test]
+fn an_area_of_nyx1_has_the_images_of_its_cells() {
+    let Some((p4k, planet)) = body() else { return };
+    let ground = GroundV5::load(&p4k, &planet).unwrap();
+    let place = DVec3::new(-611_997.0, 600_842.0, 517_629.0);
+    let (area, _) = plan_area(&p4k, &planet, place.to_array(), 60.0, Some(5.0)).unwrap();
+    let cells = AreaCells::of(&p4k, &ground, &area).unwrap();
+    let names = ["image.png", "bumps.png", "cells.png"];
+    let nodes = cells.nodes(names, place.to_array());
+    let picture = image::load_from_memory(&cells.cells).unwrap().into_rgb8();
+    assert_eq!([picture.width(), picture.height()], nodes.size);
+    let images = ground.settings.images();
+    let [face] = nodes.faces else { panic!("{:?}", nodes.faces) };
+    let mut used = std::collections::BTreeSet::new();
+    for (column, row) in (0..area.side()).flat_map(|row| (0..area.side()).map(move |column| (column, row))) {
+        let page = Page::of(area.direction(column, row).into(), ground.mapping.radius);
+        let corner = (page.small_cells(ground.small_cell()) - 0.5).floor();
+        for beside in [DVec2::ZERO, DVec2::X, DVec2::Y, DVec2::ONE] {
+            let place = corner + beside;
+            let wanted = ground.ground_on_cell(Page::in_small_cell(page.side(), place, ground.small_cell()).up(ground.mapping.radius), cell_number(place), 0.0);
+            let [image, view, _] = picture.get_pixel((place.x as i64 - face.first[0]) as u32, (place.y as i64 - face.first[1]) as u32 + face.row).0;
+            assert_eq!(view, wanted.view as u8, "{place}");
+            // The class of an image says where it is in the order.
+            let kind = [nodes.turned, nodes.rock, nodes.snow].iter().filter(|first| u32::from(image) >= **first).count();
+            assert_eq!(kind, images[wanted.image].class as usize, "{place}: image {image} for {}", images[wanted.image].path);
+            used.insert((image, wanted.image));
+        }
+    }
+    // One number for each image, and none for two.
+    let [numbers, wanted]: [std::collections::BTreeSet<usize>; 2] = [used.iter().map(|used| used.0.into()).collect(), used.iter().map(|used| used.1).collect()];
+    assert!(numbers.len() == used.len() && wanted.len() == used.len() && used.len() > 2, "{used:?}");
+    for file in [&cells.image, &cells.bumps] {
+        let picture = image::load_from_memory(file).unwrap();
+        assert_eq!([picture.width(), picture.height()], cells.atlas.dimensions());
+    }
+    let record = cells.record(&names.map(str::to_owned));
+    assert_eq!(record["types"].as_array().unwrap().len(), cells.atlas.textures as usize);
 }
 
 #[test]
@@ -138,7 +216,9 @@ fn the_rule_is_that_of_the_other_program() {
         let rock = match point.rock { Rock::None => -1.0, Rock::Covered => 3.0, Rock::Shown { image: 1, .. } => 2.0, Rock::Shown { .. } => row[11].clamp(0.0, 1.0) };
         other_rock += usize::from(rock != row[11]);
         if row[13] == 0.0 {
-            let color = ground.baked_color(up, shape, &point.soil, point.normal, 0.0);
+            // The other program counts the small cells in one direction on all sides of the cube, which the game does not (WOR-4949).
+            let cell = cell_number(Page::of(up, ground.mapping.radius).cells(ground.small_cell()));
+            let color = ground.baked_color(up, shape, &point.soil, point.normal, cell, 0.0);
             colors.push((0..3).map(|channel| (color[channel] - row[14 + channel]).abs()).fold(0.0, f64::max));
         }
     }
