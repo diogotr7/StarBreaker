@@ -164,7 +164,7 @@ fn seen((library, tree): &(Library, NodeTree), label: &str, [camera, sight]: [[f
     let values = [("Clouds As Volume", [1.0; 3]), ("Turn Of Clouds", [0.0; 3])];
     let empties = empties(AXES, body());
     let reader = Reader {
-        incoming: sight.map(|axis| -axis), view_distance: length * RADIUS, in_shell: point, empties: &empties, instance: &values, library: Some(library),
+        incoming: sight.map(|axis| -axis), ray_length: length * RADIUS, view_distance: length * RADIUS, in_shell: point, empties: &empties, instance: &values, library: Some(library),
         ..Reader::of_body(tree, point, &pictures)
     };
     let group = reader.node(label);

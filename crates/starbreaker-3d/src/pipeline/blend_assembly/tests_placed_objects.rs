@@ -434,9 +434,9 @@ fn write_the_objects_of_captured_places() {
 }
 
 /// Only the cards of a far tree have the shadow gap of the game: not its leaves, not a small plant, not grass, and nothing in a scene with no
-/// planet (WOR-5060).
+/// planet (WOR-5060). The same cards get the sun on both sides of their faces, and no other setting of Cycles dims it (WOR-5061).
 #[test]
-fn the_cards_of_a_far_tree_have_the_shadow_gap_of_the_game() {
+fn the_cards_of_a_far_tree_have_the_light_and_the_shadow_gap_of_the_game() {
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, fog: None, sun: [4.5; 3] };
     let air = ObjectAir { image: "Data/x/inside.exr".into(), fog_map: None, air, meters_per_unit: 1000.0, shadow_texel: 3.0 };
@@ -448,7 +448,12 @@ fn the_cards_of_a_far_tree_have_the_shadow_gap_of_the_game() {
         let object = |slot| LinkedMeshInstance { mesh_asset: format!("Data/Objects/planets/flora/{folder}/x_lod4.blend"), ..instance(vec![slot]) };
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &slots.into_iter().map(object).collect::<Vec<_>>());
         let (file, label) = (BlendFile::parse(&bytes).unwrap(), layout("bNode").offset("label"));
-        let gaps = file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_BNODE && block.data[label..].starts_with(b"Shadow Gap\0")).count();
+        let count = |name: &[u8]| file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_BNODE && block.data[label..].starts_with(name)).count();
+        let gaps = count(b"Shadow Gap\0");
+        assert_eq!(count(b"Share, Side Of The Sun\0"), gaps, "the light goes with the gap");
+        if gaps > 0 {
+            assert_eq!(number(&bytes, "use_bump_map_correction"), Some(0));
+        }
         (finished(&bytes).len(), gaps)
     };
     let gaps = |graph: &str, air: Option<&ObjectAir>, slots: Vec<BlendMaterialSlot>| gaps_in("tree", graph, air, slots);

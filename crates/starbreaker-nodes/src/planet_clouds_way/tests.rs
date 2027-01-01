@@ -173,6 +173,24 @@ fn glass_shows_the_clouds_and_a_reflection_does_not() {
     assert!(!sees(&[("Is Transmission Ray", 1.0), ("Diffuse Depth", 1.0)]) && !sees(&[("Is Transmission Ray", 1.0), ("Glossy Depth", 1.0)]));
 }
 
+/// The light from all around has the clouds in it, for a surface at each height in the air (WOR-5073). The dome is hidden from these rays, so a ray that
+/// starts in it has all its clouds on the last shell. In space they have the flat layer.
+#[test]
+fn a_ray_for_the_light_from_all_around_has_the_clouds_one_time() {
+    let trees = [CloudPart::First, CloudPart::Rest].map(nodes);
+    for (height, angle, meshes) in [(0.1, 60.0, 1), (0.1, 5.0, 1), (6.0, 30.0, 1), (6.0, -30.0, 1), (20.0, -8.0, 1), (300.0, -90.0, 0)] {
+        let (start, sight) = view(height, angle);
+        for active_camera in [start, [1.0, 2.0, 3.0]] {
+            // The two that such a ray can meet: the clouds start at the first one, or are all on the second one.
+            let hit = Hit { start, sight, length: 0.02, mesh: CloudMesh::Inner, is_back: true, objects: &[], active_camera, dome: DOME_RADIUS };
+            let hits = [(0, hit), (0, Hit { mesh: CloudMesh::Top, is_back: false, ..hit }), (1, Hit { length: 9000.0, mesh: CloudMesh::Top, ..hit })];
+            let got: Vec<_> = hits.iter().filter_map(|(part, hit)| drawn(&trees[*part], hit, [1.0; 2], &[("Is Diffuse Ray", 1.0)], false)).collect();
+            assert_eq!(got.len(), meshes, "{height} {angle}: {got:?}");
+            assert!(hits.iter().all(|(part, hit)| drawn(&trees[*part], hit, [0.0; 2], &[("Is Diffuse Ray", 1.0)], false).is_none()), "off");
+        }
+    }
+}
+
 /// Cycles starts a ray at the clip start of the camera. The dome is twice as far away, and the rest still starts behind it.
 #[test]
 fn a_far_clip_start_keeps_the_dome() {

@@ -65,15 +65,20 @@ pub(crate) fn pictures_of_clouds() -> Vec<(&'static str, Picture)> {
 }
 
 /// The light and what comes through for a point at `length` ground radii from the camera, by the label of the group. The sun is at +Z.
-fn seen((library, tree): &(Library, NodeTree), label: &str, [camera, sight]: [[f64; 3]; 2], length: f64, is_on: bool) -> [[f64; 3]; 2] {
+fn seen(shell: &(Library, NodeTree), label: &str, line: [[f64; 3]; 2], length: f64, is_on: bool) -> [[f64; 3]; 2] {
+    seen_by(shell, label, line, length, is_on, true)
+}
+
+/// The same for a ray of the camera, or for a diffuse ray that starts at a surface. The camera is not on the line of the second one.
+fn seen_by((library, tree): &(Library, NodeTree), label: &str, [camera, sight]: [[f64; 3]; 2], length: f64, is_on: bool, is_camera_ray: bool) -> [[f64; 3]; 2] {
     let (air, of_clouds) = (picture(), pictures_of_clouds());
     let mut pictures: Vec<_> = of_clouds.iter().map(|(label, picture)| (*label, picture)).collect();
     pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &air)));
     let point = along(camera, sight, length).map(|axis| axis * RADIUS);
-    let values = [("Clouds As Volume", [f64::from(is_on); 3]), ("Turn Of Clouds", [0.0; 3])];
+    let values = [("Clouds As Volume", [f64::from(is_on); 3]), ("Turn Of Clouds", [0.0; 3]), ("Is Diffuse Ray", [f64::from(!is_camera_ray); 3])];
     let empties = empties(AXES, axes(0.2, 0.15));
     let reader = Reader {
-        incoming: sight.map(|axis| -axis), view_distance: length * RADIUS, in_shell: point, empties: &empties, instance: &values, library: Some(library),
+        incoming: sight.map(|axis| -axis), ray_length: length * RADIUS, view_distance: if is_camera_ray { length * RADIUS } else { 7.0 }, is_camera_ray, in_shell: point, empties: &empties, instance: &values, library: Some(library),
         ..Reader::of_body(tree, point, &pictures)
     };
     let group = reader.node(label);
@@ -158,6 +163,31 @@ fn clouds_that_are_off_give_no_shadow() {
     assert!(near(off) && !near(on), "{off:?}, {on:?} and {plain:?}");
 }
 
+/// The light from all around on a surface has the sky with the clouds in it: such a ray gets what a camera at its start would see. With the clouds off it gets
+/// nothing here, and the even light of the sky in the shell (WOR-5073).
+#[test]
+fn a_ray_for_the_light_from_all_around_sees_the_air_as_a_camera_does() {
+    let line = [[0.6, 0.0, 0.8].map(|axis| axis * 1.0002), [0.0, 0.6, 0.8]];
+    let shell = shell();
+    let of = |is_on, is_camera_ray| seen_by(&shell, SHADED, line, 0.03, is_on, is_camera_ray);
+    assert_eq!(of(true, false), of(true, true));
+    assert!(of(true, false)[0][2] > 0.0);
+    assert_eq!(of(false, false), [[0.0; 3], [1.0; 3]]);
+    assert_eq!(seen_by(&shell, "Air In Front", line, 0.03, true, false), [[0.0; 3], [1.0; 3]], "the air with no shadow is for a camera");
+}
+
+/// The shell gives that ray its sky in place of the even light, only with the clouds on.
+#[test]
+fn the_shell_shows_its_sky_to_a_ray_for_the_light_from_all_around() {
+    let (_, tree) = shell();
+    let mix = tree.nodes().iter().position(|node| node.label == "Light Or Sky").unwrap();
+    for (is_camera_ray, is_diffuse, is_on, sees_sky) in [(true, 0.0, 0.0, 1.0), (true, 0.0, 1.0, 1.0), (false, 1.0, 1.0, 1.0), (false, 1.0, 0.0, 0.0), (false, 0.0, 1.0, 0.0)] {
+        let values = [("Clouds As Volume", [is_on; 3]), ("Is Diffuse Ray", [is_diffuse; 3])];
+        let reader = Reader { is_camera_ray, instance: &values, ..Reader::of_body(&tree, [0.0; 3], &[]) };
+        assert_eq!(reader.input(mix, 0)[0], sees_sky, "{is_camera_ray} {is_diffuse} {is_on}");
+    }
+}
+
 /// The clouds have axes of their own: the user can turn them, and the shell of the air turns with the sun.
 #[test]
 fn the_line_of_sight_is_in_the_axes_of_the_clouds() {
@@ -169,7 +199,7 @@ fn the_line_of_sight_is_in_the_axes_of_the_clouds() {
     let near = |got: [f64; 3], wanted: [f64; 3], size: f64| assert!((0..3).all(|axis| (got[axis] - wanted[axis]).abs() < 1e-9 * size), "{got:?}, not {wanted:?}");
     // The mesh of the sky has the axes of the shell, and that of the ground its own.
     for ((library, tree), in_shell, sight_in_shell) in [(ground(), to_shell(point), to_shell(sight)), (shell(), point, sight)] {
-        let reader = Reader { incoming: sight.map(|axis| -axis), in_shell, empties: &both, library: Some(&library), ..Reader::of_body(&tree, point, &[]) };
+        let reader = Reader { incoming: sight.map(|axis| -axis), ray_length: 1.0, in_shell, empties: &both, library: Some(&library), ..Reader::of_body(&tree, point, &[]) };
         let of = |label: &str| reader.output((reader.node(label), 0));
         near(of("Position In Clouds"), to_clouds(in_shell), RADIUS);
         near(of("Sight In Clouds"), to_clouds(sight_in_shell), 1.0);

@@ -32,9 +32,9 @@ pub(super) const CLOUD_TIME: &str = "cloud_time";
 pub(super) const CLOUD_VOLUME: &str = "clouds_3d";
 /// 1 if a camera outside the air sees the clouds as a volume, 0 for the flat layer: a custom property of the shell.
 pub(super) const CLOUD_VOLUME_SPACE: &str = "clouds_3d_space";
-/// The volume is for what the camera sees, also through glass. Light and reflections have the flat layer. The material ends the clouds at the first object that
-/// a Raycast node finds, which must not be one of these meshes.
-const HIDDEN_FROM: i16 = HIDE_DIFFUSE | HIDE_GLOSSY | HIDE_SHADOW | HIDE_RAYCAST;
+/// The volume is for what the camera sees, also through glass, and for the light from all around in the air. The sun lamp and reflections have the flat
+/// layer. The material ends the clouds at the first object that a Raycast node finds, which must not be one of these meshes.
+const HIDDEN_FROM: i16 = HIDE_GLOSSY | HIDE_SHADOW | HIDE_RAYCAST;
 /// The shell of the rest is this much further out than the top shell, in metres, so that no ray meets both at the same place.
 const REST_GAP: f64 = 3.0;
 
@@ -228,7 +228,12 @@ impl PlanetScene<'_> {
                 Some((name, modifier)) => Shows::Modified { ptr: mesh, name, modifier },
                 None => Shows::Mesh { ptr: mesh, slots: &[0] },
             };
-            let object = SceneObject { parent: layer, hidden_from: HIDDEN_FROM, index: kind.index(), ..object(&name, shows, Place::default()) }.write(ptrs, blocks);
+            let hidden_from = match kind {
+                CloudMesh::Inner | CloudMesh::Top => HIDDEN_FROM,
+                // A ray for the light from all around starts at any place, and the dome is only around the camera. In space it has the flat layer.
+                CloudMesh::Dome | CloudMesh::Space => HIDDEN_FROM | HIDE_DIFFUSE,
+            };
+            let object = SceneObject { parent: layer, hidden_from, index: kind.index(), ..object(&name, shows, Place::default()) }.write(ptrs, blocks);
             match radius {
                 Some(radius) => write_sphere(ptrs, blocks, mesh, &name, units(radius), material),
                 // The modifier makes the mesh.
