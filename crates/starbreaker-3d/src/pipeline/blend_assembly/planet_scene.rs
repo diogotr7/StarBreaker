@@ -522,7 +522,7 @@ mod tests {
             // A double takes the place of the two whole numbers.
             properties.iter().map(|property| (cstr(property.data, field("name"), 64).to_owned(), property.data[field("data.val")..][..8].to_vec())).collect::<Vec<_>>()
         };
-        let [in_air, in_space] = [("clouds_3d", 1.0_f64), ("clouds_3d_space", 0.0)].map(|(name, value)| (name.to_owned(), value.to_le_bytes().to_vec()));
+        let [in_air, in_space] = ["clouds_3d", "clouds_3d_space"].map(|name| (name.to_owned(), 1.0_f64.to_le_bytes().to_vec()));
         assert_eq!(times(&cloudy), [in_air.clone(), in_space.clone(), ("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
         let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { turns_per_second: None, ..clouds }), ..planet });
         let calm = BlendFile::parse(&PlanetScene { surface: calm, ..scene.clone() }.write().unwrap()).unwrap();

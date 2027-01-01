@@ -3892,7 +3892,7 @@ The volume follows the two steps above. The flat layer, and so the shadow, turns
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
 | `clouds_3d` | in the air | 1 | the volume | no clouds: the flat layer shows nothing from inside. Much faster |
-| `clouds_3d_space` | outside the air | 0 | the volume, which still shows a regular pattern | the flat layer |
+| `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
 
@@ -3993,7 +3993,8 @@ in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
 | `<body> Clouds Ceiling` | in the air | the clouds in front of a sphere at the top of the layer that the floor does not have |
 | `<body> Clouds Space` | outside the air | all clouds of the line, if `clouds_3d_space` is 1 |
 
-- There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. **Cycles has no room for more steps**: the render then ends at once, and only the log says so.
+- There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. Each step waits for all
+  that the one before it keeps (`Edge After Step`). **Keep that if you change the nodes**: without it Cycles has no room for the numbers of 32 steps, draws no clouds, and only the log says so ("out of SVM stack space").
 - Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.
 - The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
   The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.

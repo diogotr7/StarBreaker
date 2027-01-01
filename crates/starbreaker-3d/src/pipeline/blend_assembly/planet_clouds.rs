@@ -29,8 +29,7 @@ const NO_COLOR: i8 = -1;
 pub(super) const CLOUD_TIME: &str = "cloud_time";
 /// 1 if a camera in the air sees the clouds as a volume, 0 if it sees none: a custom property of the shell.
 pub(super) const CLOUD_VOLUME: &str = "clouds_3d";
-/// 1 if a camera outside the air sees the clouds as a volume, 0 for the flat layer: a custom property of the shell. It starts at 0, because the
-/// volume shows a regular pattern from there (WOR-5011).
+/// 1 if a camera outside the air sees the clouds as a volume, 0 for the flat layer: a custom property of the shell.
 pub(super) const CLOUD_VOLUME_SPACE: &str = "clouds_3d_space";
 /// Only the camera sees the volume: all other rays have the flat layer.
 const ONLY_CAMERA: i16 = OB_HIDE_DIFFUSE | OB_HIDE_GLOSSY | OB_HIDE_TRANSMISSION | OB_HIDE_VOLUME_SCATTER | OB_HIDE_SHADOW;
@@ -94,7 +93,7 @@ impl PlanetScene<'_> {
     ) -> Result<Vec<u64>, Error> {
         let [mesh, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
         let name = format!("{} Clouds", self.body);
-        let mut properties = vec![(CLOUD_VOLUME.to_owned(), IdPropValue::Double(1.0)), (CLOUD_VOLUME_SPACE.to_owned(), IdPropValue::Double(0.0))];
+        let mut properties = vec![(CLOUD_VOLUME.to_owned(), IdPropValue::Double(1.0)), (CLOUD_VOLUME_SPACE.to_owned(), IdPropValue::Double(1.0))];
         properties.extend(clouds.turns_per_second.map(|_| (CLOUD_TIME.to_owned(), IdPropValue::Double(0.0))));
         let shell = SceneObject { parent: sun.body, properties, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
         let sun_axes = self.write_sun_axes(&name, shell, sun.lamp, ptrs, blocks);

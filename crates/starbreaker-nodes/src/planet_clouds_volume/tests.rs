@@ -192,12 +192,32 @@ fn the_points_that_get_light_stand_for_all_steps() {
     }
 }
 
-/// Cycles has no room for more: then the render ends at once, and only the log says why.
+/// See [`MOST_STEPS`].
 #[test]
 fn there_are_never_more_than_32_steps() {
     for (library, tree) in sides(&volume()) {
         let steps = tree.nodes().iter().filter(|node| node.id_ptr == library.groups[library.group("SB Cloud Step").unwrap()].ptr()).count();
         assert!(steps > 0 && steps <= 32, "{steps}");
+    }
+}
+
+/// Cycles leaves a node that nothing waits for to the end. So the next step has to wait for all that a step keeps, or the numbers of all steps are
+/// held at the same time and there is no room for 32 steps.
+#[test]
+fn a_step_waits_for_all_that_the_one_before_it_keeps() {
+    let (library, _) = tree(&volume(), CloudSide::Ceiling);
+    let step = &library.groups[library.group("SB Cloud Step").unwrap()].tree;
+    let output = step.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+    let source = |index: usize| step.source((output, index)).unwrap();
+    let (mut before, mut open) = (vec![], vec![source(0)]);
+    while let Some(socket) = open.pop() {
+        if !before.contains(&socket) {
+            before.push(socket);
+            open.extend((0..step.node_ref(socket.0).inputs().len()).filter_map(|index| step.source((socket.0, index))));
+        }
+    }
+    for (index, name) in STATE.iter().enumerate() {
+        assert!(before.contains(&source(index)), "{name}");
     }
 }
 

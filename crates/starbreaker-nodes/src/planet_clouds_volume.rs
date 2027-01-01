@@ -32,8 +32,9 @@ use crate::surface::TextureFile;
 
 /// The steps along the line of sight. Chosen, not game data (WOR-4976).
 const STEPS: usize = 32;
-/// Cycles cannot hold more than that (WOR-4974): with 64 steps it has no room for the numbers of the nodes, the render ends at once,
-/// and only the log says so.
+/// Cycles has room for 255 numbers of the nodes. If there are more, it draws the material as nothing, and only the log says so. A step that
+/// waits for the one before it takes no more room with more steps: the peak is 80 with four octaves of light (WOR-4999, `--log cycles --log-level trace`). The
+/// limit stays as the guard for the time of a render.
 const MOST_STEPS: usize = 32;
 const _: () = assert!(STEPS <= MOST_STEPS);
 /// The steps that get the light of the sun. Chosen, not game data (WOR-4976). The colour of a white noise has one free number for
@@ -357,7 +358,13 @@ impl Library {
             let takes = builder.number("LESS_THAN", &[pick.into(), own.into()], "Takes This Step");
             [builder.between(old_way, way, takes.into(), ""), builder.mixed(old_share.into(), share.into(), takes, "")]
         });
-        for (index, value) in [next, through, weight, weighted_way, first[0], first[1], second[0], second[1]].into_iter().enumerate() {
+        // It adds nothing, and makes Cycles finish a step before the next one. Without it Cycles leaves the picks of all steps to the end and
+        // holds 8 numbers for each: with 32 steps it has no room for them ([`MOST_STEPS`]).
+        let shares = builder.measure("DOT_PRODUCT", &[first[1].into(), second[1].into()], "");
+        let picked = builder.number("MULTIPLY_ADD", &[first[0].into(), second[0].into(), shares.into()], "");
+        let picked = builder.number("MULTIPLY", &[picked.into(), weighted_way.into()], "");
+        let edge = builder.number("MULTIPLY_ADD", &[picked.into(), 0.0.into(), next.into()], "Edge After Step");
+        for (index, value) in [edge, through, weight, weighted_way, first[0], first[1], second[0], second[1]].into_iter().enumerate() {
             builder.link(value, (output, index));
         }
         arrange(&mut group.tree);
