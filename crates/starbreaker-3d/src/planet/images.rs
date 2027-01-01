@@ -103,11 +103,11 @@ fn exr(width: u32, height: u32, rgb: &[f32]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// RGB, row by row from the top.
-    fn read(file: Vec<u8>) -> Vec<f32> {
+    pub(in crate::planet) fn read(file: Vec<u8>) -> Vec<f32> {
         use exr::prelude::*;
         let image = exr::prelude::read().no_deep_data().largest_resolution_level().all_channels().first_valid_layer().all_attributes()
             .from_buffered(std::io::Cursor::new(file)).unwrap();

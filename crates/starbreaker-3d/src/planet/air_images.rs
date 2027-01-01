@@ -1,5 +1,6 @@
 //! The air of a body as three linear float EXR files: [`AirImages::of`]. [`AirImages::over_clouds`] has only the air over
-//! the clouds, as if they were the ground. [`image_inside`] is the one image that a camera inside the air needs.
+//! the clouds, as if they were the ground. [`image_inside`] is the one image that a camera inside the air needs, and [`image_of_sky`] has the light
+//! of the sky for all that stands in the air.
 //!
 //! Where each number goes comes from [`AirLayout`] and [`AirInsideLayout`], which the nodes that read the images share.
 
@@ -47,6 +48,17 @@ pub(super) fn image_inside(air: &Air) -> Option<Vec<u8>> {
         air.light_inside(light, radius, sun_height).as_vec3().to_array()
     };
     exr(AirInsideLayout::SIZE, (0..columns * lines).map(texel).collect::<Vec<_>>().as_flattened())
+}
+
+/// The light of the sky on flat ground at each height of the air: [`AirInsideLayout::SKY_SIZE`]. `None`: the file could not be written.
+pub(super) fn image_of_sky(air: &Air) -> Option<Vec<u8>> {
+    let layout = AirInsideLayout::new(air.top);
+    let [columns, lines] = AirInsideLayout::SKY_SIZE;
+    let texel = |index: usize| {
+        let (radius, sun_height) = layout.sky_place([index % columns, index / columns]);
+        air.sky_light(radius, sun_height).as_vec3().to_array()
+    };
+    exr(AirInsideLayout::SKY_SIZE, (0..columns * lines).into_par_iter().map(texel).collect::<Vec<_>>().as_flattened())
 }
 
 fn views(air: &Air, floor: f64) -> [Vec<f32>; 2] {

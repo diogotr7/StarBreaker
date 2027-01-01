@@ -49,11 +49,11 @@ fn sky_at(radius: f64, sun_height: f64) -> [f64; 3] {
     [0.1 + 0.05 * sun_height, 0.05, 0.2 - 5.0 * (radius - 1.0)]
 }
 
-/// The image with it: one band of the layout.
+/// The image with it.
 fn sky_picture() -> Picture {
-    let size @ [columns, lines] = [AirInsideLayout::SIZE[0], AirInsideLayout::SIZE[1] / 3];
+    let size @ [columns, lines] = AirInsideLayout::SKY_SIZE;
     let texel = |index: usize| {
-        let (_, radius, sun_height) = AirInsideLayout::new(AIR_INSIDE.top).place([index % columns, index / columns]);
+        let (radius, sun_height) = AirInsideLayout::new(AIR_INSIDE.top).sky_place([index % columns, index / columns]);
         sky_at(radius, sun_height)
     };
     Picture { size, texels: (0..columns * lines).map(texel).collect() }
@@ -62,10 +62,7 @@ fn sky_picture() -> Picture {
 /// Places with the sun over the horizon, on the ground of the air and high over it, in radii: the radius and the height of the sun. They are
 /// texels of the images, so nothing is between two texels.
 fn places() -> [(f64, f64); 3] {
-    [(100, 63), (100, 40), (80, 12)].map(|place| {
-        let (_, radius, sun_height) = AirInsideLayout::new(AIR_INSIDE.top).place(place.into());
-        (radius, sun_height)
-    })
+    [[100, 63], [100, 40], [80, 12]].map(|texel| AirInsideLayout::new(AIR_INSIDE.top).sky_place(texel))
 }
 
 #[derive(Clone, Copy, PartialEq)]

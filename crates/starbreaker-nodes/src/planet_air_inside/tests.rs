@@ -11,7 +11,7 @@ use crate::{AirShell, Ground, PlanetSurface};
 pub(crate) const RADIUS: f64 = 1000.0;
 /// The numbers of microTech, with an absorbing layer.
 pub(crate) const AIR_INSIDE: AirInside = AirInside {
-    light: "//inside.exr", ground_radius: RADIUS, top: 1.032,
+    light: "//inside.exr", sky: "//sky.exr", ground_radius: RADIUS, top: 1.032,
     rayleigh: AirPart { scale: 0.0035, scatter: [36.9, 85.9, 210.5], extinction: [36.9, 85.9, 210.5] },
     mie: AirPart { scale: 0.001, scatter: [25.4; 3], extinction: [28.3; 3] },
     mie_g: 0.5, mie_ramp: [0.0, 0.0157],
