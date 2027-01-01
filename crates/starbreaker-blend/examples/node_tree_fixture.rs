@@ -46,7 +46,7 @@ pub fn blend_file(content: impl FnOnce(&mut PtrAlloc) -> Content) -> Vec<u8> {
     out.extend(startup_ui_prefix_bytes());
     let scene_data = build_scene_with_motion_blur_curve_and_properties(
         "Scene", view_layer, collection, tools, curve, 0, 0, "CYCLES");
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene, scene_data);
     write_block(&mut out, b"DATA", 0, curve, 3, &build_motion_blur_shutter_curve_points());
     write_block(&mut out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tools, 1, &build_tool_settings());
     let (first, last) = ends(&bases);
