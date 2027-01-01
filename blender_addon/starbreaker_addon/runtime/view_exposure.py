@@ -4,8 +4,8 @@ Blender has no per-frame auto exposure. The game meters each frame it renders an
 scales it by ``FrameState.exposure`` before the tone map
 (``docs/game-tone-map-and-exposure.md``). Here the same rule runs once, on demand: render
 the current view (the active 3D viewport, or the scene camera), read the linear scene light back from an EXR, meter it with the shared
-``auto_exposure.py`` (the shader compare renders use the same function), and write the
-result to Color Management:
+``auto_exposure.py`` (the shader compare renders use the same function with the numbers of
+game 4.10, the version of their pictures), and write the result to Color Management:
 
 - ``view_settings.exposure`` = ``log2(exposure)`` stops. Blender applies it to the scene
   light before the view transform, where the game applies ``FrameState.exposure``.
@@ -37,7 +37,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-from .auto_exposure import Metering, auto_exposure
+from .auto_exposure import ExposureParams, Metering, auto_exposure
 from .constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP
 from .scene_values import set_scene_value
 
@@ -76,11 +76,11 @@ def _render_linear(scene: bpy.types.Scene, directory: Path) -> np.ndarray:
     return rgba.reshape(height, width, 4)[..., :3]
 
 
-def meter_scene(scene: bpy.types.Scene) -> Metering:
+def meter_scene(scene: bpy.types.Scene, params: ExposureParams) -> Metering:
     """Render the scene camera once and meter it the way the engine does."""
     fov = camera_fov_deg(scene)
     with tempfile.TemporaryDirectory() as directory:
-        return auto_exposure(_render_linear(scene, Path(directory)), fov)
+        return auto_exposure(_render_linear(scene, Path(directory)), fov, params)
 
 
 def apply_view_exposure(scene: bpy.types.Scene, metering: Metering) -> float:
@@ -169,13 +169,13 @@ class SettledExposure:
                 "settled": self.settled, "prepass": self.metering.as_dict()}
 
 
-def settle_exposure_state(scene: bpy.types.Scene) -> SettledExposure:
+def settle_exposure_state(scene: bpy.types.Scene, params: ExposureParams = ExposureParams()) -> SettledExposure:
     """Meter the scene camera, set the exposure state from it, and repeat until it settles."""
     previous = None
     with meter_render(scene):
         for passes in range(1, SETTLE_PASSES + 1):
-            metering = meter_scene(scene)
-            set_exposure_state(scene, metering.adapted_luminance, metering.log_lum_metered)
+            metering = meter_scene(scene, params)
+            set_exposure_state(scene, metering.adapted_luminance, metering.log_lum_avg)
             if previous is not None and abs(math.log2(metering.adapted_luminance / previous)) < SETTLE_STOPS:
                 return SettledExposure(metering, passes, True)
             previous = metering.adapted_luminance

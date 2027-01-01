@@ -10,7 +10,7 @@ Without ``scene.blend``: the factory scene (cube, light, camera), Cycles CPU, 96
 
 Each row starts from a view exposure of +5 stops and a non-Standard view transform, runs
 ``starbreaker.meter_exposure``, then meters a second render of its own with the shared
-``auto_exposure`` (the compare tool's rule) and records both. It also records a digest of
+``auto_exposure`` and records both. It also records a digest of
 every material node tree and every light before and after: metering must not touch them.
 
 On the factory scene, a ``view`` row (WOR-2447) meters a 3D view built from the scene

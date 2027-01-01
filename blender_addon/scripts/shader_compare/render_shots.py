@@ -24,7 +24,8 @@ picture), ``<name>.noisy.exr`` (the same render before the denoise, for the comp
 ``--exposure`` and ``--toe``), then ``render_report.json`` with the time and
 memory of each shot. ``--exposure auto`` (the default) meters each shot the way the engine
 does (the add-on's ``runtime/auto_exposure.py``, WOR-1389) and records the metering in the report; a number is a
-fixed linear exposure for every shot.
+fixed linear exposure for every shot. The kept game pictures are of game 4.10, so the meter has the numbers of
+4.10 (``COMPARE_4_10_PARAMS``), not those of the Auto Exposure button.
 
 Before each render the scene gets the frame's exposure state (WOR-1547), the ``view``
 inputs ``adapted_luminance`` / ``mean_log_luminance`` that scale DBA_GLOBAL screens as
@@ -66,7 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camera_spec import ShotCamera, load_camera  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from starbreaker_addon.runtime.auto_exposure import MIDDLE_GREY, auto_exposure  # noqa: E402
+from starbreaker_addon.runtime.auto_exposure import COMPARE_4_10_PARAMS, MIDDLE_GREY, auto_exposure  # noqa: E402
 from starbreaker_addon.runtime.view_exposure import set_exposure_state, settle_exposure_state  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_REALISTIC, PROP_AREA_LIGHT_REPORT, PROP_PACKAGE_ROOT,
@@ -212,7 +213,7 @@ def write_game_png(exr: Path, png: Path, exposure: str, toe: float, fov_deg: flo
     src.pixels.foreach_get(rgba)
     rgba = rgba.reshape(-1, 4)
     if exposure == "auto":
-        metering = auto_exposure(rgba[:, :3].reshape(height, width, 3), fov_deg)
+        metering = auto_exposure(rgba[:, :3].reshape(height, width, 3), fov_deg, COMPARE_4_10_PARAMS)
         used = {"exposure": metering.exposure, "metering": metering.as_dict()}
     else:
         used = {"exposure": float(exposure)}
@@ -234,7 +235,7 @@ def exposure_state(scene: bpy.types.Scene, exposure: str) -> dict:
         adapted = MIDDLE_GREY / float(exposure)
         set_exposure_state(scene, adapted, math.log2(adapted))
         return {"adapted_luminance": adapted}
-    settled = settle_exposure_state(scene)
+    settled = settle_exposure_state(scene, COMPARE_4_10_PARAMS)
     return {**settled.as_dict(), "prepass_exposure": settled.metering.exposure}
 
 

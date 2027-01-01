@@ -57,6 +57,12 @@ class RenderShotsArgsTests(unittest.TestCase):
         opts = self.parse()
         self.assertEqual((opts["engine"], opts["lighting-mode"]), ("cycles", None))
 
+    def test_the_shots_are_metered_with_the_numbers_of_their_game_pictures(self) -> None:
+        # The kept game pictures are of 4.10, the Auto Exposure button follows 5.0 (WOR-5008).
+        scene = mock.MagicMock()
+        self.rs.exposure_state(scene, "auto")
+        self.rs.settle_exposure_state.assert_called_once_with(scene, self.rs.COMPARE_4_10_PARAMS)
+
     def test_engine_and_lighting_mode_are_read(self) -> None:
         opts = self.parse("--engine", "workbench", "--lighting-mode", "REALISTIC")
         self.assertEqual((opts["engine"], opts["lighting-mode"]), ("workbench", "REALISTIC"))
