@@ -215,16 +215,17 @@ impl Library {
         let mut both = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
         if let Some(inside) = inside {
             both = builder.with_no_shadow(both);
-            let inner = match clouds {
+            let (inner, clouds_on) = match clouds {
                 Some(clouds) => {
                     let position = builder.position_from(0);
                     let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
                     let seen = self.air_under_clouds(&mut builder, inside, clouds, [position, line.sight], axes);
-                    builder.shows_sky(seen, glow)
+                    let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume");
+                    (builder.shows_sky(seen, glow), Some(is_on))
                 }
-                None => inner,
+                None => (inner, None),
             };
-            let inner = self.lights_inside(&mut builder, shell, inside, inner);
+            let inner = self.lights_inside(&mut builder, shell, inside, inner, clouds_on);
             let in_cycles = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
             self.cycles_output(&mut builder, in_cycles);
         }

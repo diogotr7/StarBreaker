@@ -3862,7 +3862,9 @@ At a height of some `height_scale` nothing is left of it, so the package of a wh
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
 the shell gets them for the place where it starts, with its height in the air (WOR-4995): a mountain has more sun and a darker sky than the land under it.
 
-- A ray for the light from all around finds the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- A ray for the light from all around finds, on a body with no clouds, the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- On a body with clouds, and while `clouds_3d` is 1, that ray finds **the sky as a camera sees it** (WOR-5073): the air of `air.inside` with the shadow of the clouds in it, and the clouds as a volume in front.
+  So snow under clouds gets their white light and not the blue of a clear sky. With `clouds_3d` 0 it finds `air.sky`, as on a body with no clouds.
 - A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`. So this shell casts a shadow; that of a whole body does not.
 - A ray that starts outside the air gets no light on its way out and loses nothing there.
 
@@ -3870,7 +3872,12 @@ Turn the lamp, and both follow. No other material needs a change: do not add the
 Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, from the same two images, and the objects have neither.
 The two lower bands of `air.light` are for the package of a whole body: no material of an area reads them.
 
-The even light of the sky also comes to water, and to what a surface reflects. That was not compared with the game.
+To water, and to what a surface reflects, comes the even light of the sky, `air.sky`, also on a body with clouds. That was not compared with the game.
+
+The game does the same with a picture of all directions around the camera (a light probe), which takes the place of its sky light on the ground. It makes that picture from time to time, so
+it can be older than the frame: in one frame of microTech it was from before the shadow of the clouds was there, and was 1.2 to 1.4 times as bright from above as in a frame 7.5 minutes later. The package has no such delay.
+The table for many times scattered light in `air.inside` has the clouds in the air, and that of `air.sky` has not. So also at a clear place of a body with clouds the light from all around is a little less blue than `air.sky`:
+on flat ground 0.060, 0.097, 0.122 and not 0.061, 0.111, 0.179 on microTech.
 
 `air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
 and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
@@ -3937,7 +3944,7 @@ The add-on shows it in its panel, with buttons that move it and a button for a k
 
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
-| `clouds_3d` | in the air | 1 | the volume | no clouds, and no shadow of them in the air: the flat layer shows nothing from inside. Much faster |
+| `clouds_3d` | in the air | 1 | the volume | no clouds, no shadow of them in the air, and no light from them on the ground: the flat layer shows nothing from inside. Much faster |
 | `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
@@ -4032,7 +4039,7 @@ On microTech it moves nothing: its part is over 0 only for a shape value under 0
 
 **In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
 The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
-Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship.
+Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship, and for the rays that bring the light from all around to a surface in the air.
 Reflections, shadows and EEVEE have the flat layer.
 
 | Object | What it is | Pass index | Material | It draws for a camera |
@@ -4044,7 +4051,7 @@ Reflections, shadows and EEVEE have the flat layer.
 | `<body> Clouds Space` | a sphere around the air | 4 | `<body> Clouds First` | outside the air, with its front faces, if `clouds_3d_space` is 1 |
 
 - The materials tell the meshes apart by the **pass index** of the object: do not change it.
-- All five are off for shadow, diffuse and glossy rays and **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
+- All five are off for shadow and glossy rays, `Clouds Dome` and `Clouds Space` also for diffuse rays, and all five **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
   Ground, plants, rocks and ships stay on.
   Blender 5.2.6 and 5.3.1 have that switch and 5.1.2 does not, so these clouds need Blender 5.2 or newer.
 - **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
@@ -4127,6 +4134,11 @@ moves, turns its lens or has an animation. The points have no distance in them. 
   `e_ShadowTexelWidthInPixels` (`[default]` of `sys_spec_ShadowMaps.cfg`: 3) pixels of the picture at that distance, so the gap grows with the
   distance and is 0 with no camera. 1.5 and 18° are start values in the program. The mesh says what a card is (`starbreaker-3d/src/picture_cards.rs`),
   and the placeholder material of its slot in the mesh file has the property `starbreaker_picture_cards`. Leaves, grass and small plants have exact shadows.
+- **Light on cards** (WOR-5061). The game lights a card by the normal in its texture, `max(0, N·L)`, also when the sun is behind the flat card. The material
+  has the two shaders of grass, but their shares of the colour follow the sun (`starbreaker_to_sun`). When the sun and the normal are on two sides of the
+  card, the shader on the side of the sun, with the normal `M`, has the share `max(0, N·L) / (M·L)`, which is at most 1. The other one has the rest of the
+  light of an even sky, a share from 0.75 to 2. Else, and with no attribute, the shares are those of grass. `use_bump_map_correction` is off. The light
+  that comes through a card (`translucency`) still comes only from the side from which the normal leans away.
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
@@ -4193,8 +4205,15 @@ renders and for the 3D views in the rendered mode.
 - **One switch.** The compositor tree `Display` has a Switch node `Game Display or AgX`. On, the default, is the display of the game. Off is the AgX view of a new Blender
   file, equal to it within 0.01 of 255. No other setting changes: with the switch off the scene keeps the view transform `Standard`, because the tree takes its effect back.
 - **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
-  `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). For an area it is the sun through the air / 4 + the light of the sky,
-  at the height of the ground of its centre. For a whole body it is the sun / 4: the camera is in space. It does **not** follow when you turn the sun or change its strength.
+  `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). It is a number for
+  the camera and the sun of the package: it does **not** follow when you turn the sun, change its strength or move the camera.
+- **Light on the ground** (WOR-5032, `crates/starbreaker-3d/src/planet/light_meter.rs`). The game measures a small ball in the scene, and the side to the camera counts more.
+  Of a light from the direction `l` it takes the part `1/4 + c·l / 6`, where `c` is the way from the scene to the camera: 1/12 to 5/12. For an area the lights are the sun
+  through the air at the height of the camera, and the ground and the sky on all sides of the camera. The ground has its hills and its far colours, in the
+  sun and the light of the sky. For a whole body it is only the sun: the body itself is less than 1 % of the light there. A package from before WOR-5032 has
+  sun / 4 + the light of the sky, and sun / 4 for a whole body.
+- **The 3D view.** Through the camera a 3D view shows the display only inside the camera frame. The 3D view shows plants as plain white boxes (WOR-4696), and these boxes also
+  change the exposure there.
 - **The Auto Exposure button of the add-on** reads `Light On Ground` from this tree for its own meter. It turns the display on and sets the exposure of the view to 0, so
   that the scene has one exposure (WOR-5018). The add-on finds the tree by the input `Light On Ground` and the label `Game Display or AgX`: a change of these names changes `runtime/view_exposure.py` too.
 - **Chart.** The entities of the game with a `ColorGradientComponentParams` name the charts, each with a `priority` and a `radius` in metres around its container. The package has the one of the
@@ -4210,8 +4229,11 @@ Not as in the game, or not known:
 
 - The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not. So the disc of the sun in an area can be its brightest pixel.
   With a light of 16 added to pictures of microTech, the sun at 30, 6 and 1 degrees in a view of 70 degrees, the picture half of the meter moves by 0, 0 and 0.14 stops.
-- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`): the sun at the height of the camera, with its shadows, the sky, and the light probes of
-  the scene. The package has no probes, so it has less light and its picture is a little too bright. Light for the sun of the frame, game and package: `nyx1` 11.53 and 9.46, `stanton4` 0.405 and 0.294.
+- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`). Places in the shade of a hill get no sun, which makes its mean 2 to 5 % smaller.
+  The package has the value of a place in the sun, with no objects, no shadows and no air in front of the ground. With the camera and the sun of three frames, package and game:
+  `nyx1` 7.19 and 7.21, `stanton4` 0.450 and 0.427, `stanton2b` 0.501 and 0.514.
+- The game takes a picture of the ground and the sky (a light probe) when you arrive at a place, and it can do that before the ground has its colours. Then the picture of the
+  game is darker than that of the package: in one frame of Nyx I the light is 11.8, and about 9 by our rule (WOR-5048). The package has the light after the ground has loaded.
 - The exposure of the game moves slowly to a new value. The tree has the end value at once.
 - Bloom, lens flares and grain are not there.
 - `stanton1b` has two charts of one priority. The package takes the one with the smaller radius there; what the game does is not known.
@@ -4342,7 +4364,7 @@ area from the south, 25° down, or steeper where a hill is in the way. Both are 
 
 | Field | Meaning |
 | --- | --- |
-| `object` | Name of the object with the ground. |
+| `object` | Name of the object with the ground. Its mesh is in the body's own axes, from `origin`. The object has the turn to the axes of the scene. |
 | `latitude`, `longitude` | Of the centre, in degrees. |
 | `width`, `step` | Width of the square, and the distance from one point to the next. |
 | `points` | Points of the ground, with those of the rings. |
@@ -4418,7 +4440,7 @@ haze. A copy of a model that you place by hand has none either.
   normal leans. So the surface takes the light on the side of the viewer, and a Translucent BSDF (`Light On The Other Side`) the light on the other side (WOR-4993).
   The one to which the normal does not lean has the normal along the blade and the share `1 - |cos|` of the colour (`cos`: between the normal and the face). Under an
   even sky that is all the light of the game. From the sun a blade can differ, but the mean over all directions is right. The Cycles setting
-  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both.
+  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both, and the cards of far trees, with other shares.
 - A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
   `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
 - A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.

@@ -36,10 +36,7 @@ impl Library {
     /// Put the finished `tree` of a material behind the air of its planet. `false`: it has no lighting group, and does not
     /// change. The surface then has a glow for the camera: Cycles must not take its faces for lamps.
     pub fn put_behind_air(&mut self, ptrs: &mut PtrAlloc, tree: &mut NodeTree, air: &AirInside) -> bool {
-        let surfaces: Vec<(usize, usize)> = tree.nodes().iter().enumerate()
-            .filter_map(|(node, data)| Some((node, self.with_ptr(data.id_ptr).filter(|_| data.id_ptr != 0)?)))
-            .filter(|(_, group)| self.groups[*group].name().starts_with(SURFACE_GROUP_PREFIX))
-            .collect();
+        let surfaces = self.surfaces(tree);
         if surfaces.is_empty() {
             return false;
         }
@@ -91,6 +88,14 @@ impl Library {
         arrange(tree);
         self.mark_used(tree);
         true
+    }
+
+    /// The nodes of `tree` that are a lighting group, each with its group.
+    pub(crate) fn surfaces(&self, tree: &NodeTree) -> Vec<(usize, usize)> {
+        tree.nodes().iter().enumerate()
+            .filter_map(|(node, data)| Some((node, self.with_ptr(data.id_ptr).filter(|_| data.id_ptr != 0)?)))
+            .filter(|(_, group)| self.groups[*group].name().starts_with(SURFACE_GROUP_PREFIX))
+            .collect()
     }
 
     /// The group with the air in front of the instance that is drawn. With no attributes, as in the file of the models, there is none.

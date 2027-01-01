@@ -22,7 +22,10 @@ use starbreaker_nodes::{
 };
 use starbreaker_p4k::MappedP4k;
 
+use super::air::Air;
 use super::ground::{Area, AreaCells, AreaMesh, AreaTextures, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
+use super::ground_view::GroundView;
+use super::light_meter::Surroundings;
 use super::shot::{Shot, facing};
 use super::sun::Sky;
 use super::export::package_file;
@@ -63,6 +66,7 @@ pub(super) struct AreaGround<'a> {
     /// To the sun, in the axes of the scene.
     pub sun: DVec3,
     pub shot: Shot,
+    surroundings: Surroundings,
     pub mesh: MeshData,
     /// The smooth rest of the body, in its own axes and around its centre.
     pub rest: MeshData,
@@ -106,9 +110,10 @@ impl<'a> AreaGround<'a> {
         if let Some(reason) = area.blocked() {
             return Err(planet_error(&planet.container, reason));
         }
-        let ground = BodyGround::load(p4k, planet)?;
+        let view = GroundView::load(p4k, planet)?;
+        let ground = &view.ground;
         let (scale, offset) = (f64::from(planet.height_scale), f64::from(planet.height_negative_offset));
-        let surface = Surface { ground: &ground, radius: planet.radius.into(), sea: sea_level.map(|level| (level - offset) * scale) };
+        let surface = Surface { ground, radius: planet.radius.into(), sea: sea_level.map(|level| (level - offset) * scale) };
         let origin = surface.point(area.centre().into(), area.step());
         let frame = Frame { axes: area.axes(), origin };
 
@@ -128,7 +133,7 @@ impl<'a> AreaGround<'a> {
             (place.to_array().map(units), colors, (height / scale + offset) as f32, soil)
         });
         let soils: Vec<_> = points.iter().map(|(.., soil)| *soil).collect();
-        let textures = match &ground {
+        let textures = match ground {
             // The points of the square come first.
             BodyGround::V4(_) => AreaTextures::of(p4k, planet, &soils[..(area.side() as usize).pow(2)])?.map(Textures::ByClimate),
             BodyGround::V5(ground) => Some(Textures::OnCells(AreaCells::of(p4k, ground, area)?)),
@@ -165,6 +170,10 @@ impl<'a> AreaGround<'a> {
         let day_turn = sun.y.atan2(sun.x).to_degrees() - area.place()[1] - MORNING;
         let turned = sky.rotation * DQuat::from_rotation_z(day_turn.to_radians());
         let to_system = turned * DQuat::from_mat3(&frame.axes);
+        let shot = Shot::of_area(surface.radius, area.width(), |south| {
+            let up = (origin - frame.axes.y_axis * south).normalize();
+            (frame.axes.transpose() * (surface.point(up, area.step()) - origin)).z
+        });
         Ok(Self {
             area,
             frame,
@@ -174,10 +183,8 @@ impl<'a> AreaGround<'a> {
             textures,
             to_system,
             sun: to_system.inverse() * sky.sun.direction,
-            shot: Shot::of_area(surface.radius, area.width(), |south| {
-                let up = (origin - frame.axes.y_axis * south).normalize();
-                (frame.axes.transpose() * (surface.point(up, area.step()) - origin)).z
-            }),
+            surroundings: Surroundings::of(&view, origin + frame.axes * shot.position),
+            shot,
             mesh: with(vertices, mesh.faces, layers),
             rest: with(rest, mesh.rest_faces, Vec::new()),
         })
@@ -192,6 +199,12 @@ impl<'a> AreaGround<'a> {
     /// The origin of the scene, in metres from the centre of the body and in the axes of the body.
     pub(super) fn origin(&self) -> DVec3 {
         self.frame.origin
+    }
+
+    /// What the light meter of the game reads at the camera, for a sun of 1 W/m2 in front of the air. `air_radius` is the ground of the air in metres.
+    pub(super) fn meter_light(&self, air: &Air, air_radius: f64) -> DVec3 {
+        let [to_camera, sun] = [self.shot.position.normalize(), self.sun].map(|way| self.frame.axes * way);
+        self.surroundings.light(air, air_radius, to_camera, sun).into_iter().sum()
     }
 
     /// The axes of the body in those of the scene.

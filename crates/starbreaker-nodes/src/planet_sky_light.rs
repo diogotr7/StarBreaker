@@ -8,6 +8,10 @@
 //! - a ray for the light from all around gets the light of the sky, equal from all directions. What stands in the way blocks it;
 //! - a ray to the sun lamp loses what the air takes from the sun.
 //!
+//! On a body with clouds the first of the two is only for clouds that are off (`clouds_3d`). Else the ray sees what a camera at its start would see: the sky with the shadow of
+//! the clouds in it, and the clouds ([`crate::planet_clouds_way`]). The game does so near the camera: a small picture of the surroundings, the planet
+//! probe, lights the ground in place of the light of the sky (`MergedTiledShading`, WOR-5073). Without the clouds the ground under them is too blue.
+//!
 //! No material needs to know of it, and both follow the lamp, because the shell does. The ground then must not have the two in
 //! its own material too. In EEVEE no ray meets the shell, so the ground keeps them there: each of the two materials has a
 //! second output for Cycles ([`Library::cycles_output`]).
@@ -16,15 +20,15 @@ use std::f64::consts::PI;
 
 use starbreaker_blend::node_tree::SocketRef;
 
-use crate::builder::{Builder, Setting};
+use crate::builder::{Builder, Operand, Setting};
 use crate::library::Library;
 use crate::planet_air::{AirSeen, AirShell};
 use crate::planet_air_inside::AirInside;
 
 impl Library {
     /// The inner side of the shell for Cycles. `sky` is the shader that the camera sees. A ray that starts outside the air gets
-    /// nothing.
-    pub(crate) fn lights_inside(&mut self, builder: &mut Builder, shell: &AirShell, inside: &AirInside, sky: SocketRef) -> SocketRef {
+    /// nothing. `clouds_on`: 1 if the clouds of the body are on, `None` for a body with none.
+    pub(crate) fn lights_inside(&mut self, builder: &mut Builder, shell: &AirShell, inside: &AirInside, sky: SocketRef, clouds_on: Option<SocketRef>) -> SocketRef {
         let geometry = builder.add("ShaderNodeNewGeometry");
         let [position, back] = ["Position", "Incoming"].map(|name| builder.output(geometry, name));
         let path = builder.add("ShaderNodeLightPath");
@@ -46,7 +50,14 @@ impl Library {
         let dims = builder.number("MULTIPLY", &[starts_inside.into(), is_shadow.into()], "");
         let through = builder.mixed([1.0; 3].into(), sun.into(), dims, "Sun On All");
         let lit = builder.shows_air(&AirSeen { through, light });
-        builder.mix_shader(is_camera, lit, sky, "Light Or Sky")
+        let sees_sky = match clouds_on {
+            Some(is_on) => {
+                let bounces = builder.sees_all_around(is_on.into());
+                builder.number("MAXIMUM", &[is_camera.into(), bounces.into()], "Sees Sky")
+            }
+            None => is_camera,
+        };
+        builder.mix_shader(sees_sky, lit, sky, "Light Or Sky")
     }
 
     /// An output that Cycles takes in place of the one for all engines.
@@ -58,6 +69,13 @@ impl Library {
 }
 
 impl Builder<'_> {
+    /// 1 for a ray that brings a surface the light from all around, where that light has the clouds in it: `is_on` is 1 if they are on.
+    pub(crate) fn sees_all_around(&mut self, is_on: Operand) -> SocketRef {
+        let path = self.add("ShaderNodeLightPath");
+        let is_diffuse = self.output(path, "Is Diffuse Ray");
+        self.number("MULTIPLY", &[is_diffuse.into(), is_on], "Sees All Around")
+    }
+
     /// `shader` for all rays but those to a lamp, which it lets through.
     pub(crate) fn with_no_shadow(&mut self, shader: SocketRef) -> SocketRef {
         let path = self.add("ShaderNodeLightPath");

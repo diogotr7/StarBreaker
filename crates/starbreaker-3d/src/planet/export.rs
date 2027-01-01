@@ -21,6 +21,7 @@ use super::area_export::{AreaGround, area_package, euler};
 use super::chart::chart_at;
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
+use super::light_meter::share;
 use super::object_export::ObjectFiles;
 use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
@@ -37,7 +38,7 @@ use crate::skybox::export_world;
 /// place; here it is outside the body and in sight.
 const LAMP_PLACE: f64 = 1.5;
 /// The luminance weights of the light meter of the game.
-const METER: DVec3 = DVec3::new(0.2126, 0.7152, 0.0722);
+pub(super) const METER: DVec3 = DVec3::new(0.2126, 0.7152, 0.0722);
 
 /// Export-root-relative path of the `scene.json` of a body.
 pub fn planet_scene_path(planet: &Planet) -> String {
@@ -147,15 +148,10 @@ fn export(
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
     let sun_color = air.sun_color.to_array();
-    // The meter of the game takes the light on all sides of a small thing in the scene: the sun shines on a quarter of a ball. In space there is
-    // only the sun, and no air in front of it.
+    // The camera looks at the origin of the scene. From space there is no air in front of the sun, and the body is less than 1 % of the light.
     let on_ball = match &area {
-        Some((_, area)) => {
-            // The air starts at its own ground, which can be over the real one.
-            let height = (area.origin().length() / planet.air_radius()).max(1.0);
-            air.sun_light(height, area.sun.z) / 4.0 + air.sky_light(height, area.sun.z)
-        }
-        None => DVec3::ONE / 4.0,
+        Some((_, area)) => area.meter_light(&air, planet.air_radius()),
+        None => DVec3::splat(share(shot.position.normalize(), sun_direction)),
     };
     let light_on_ground = METER.dot(sky.sun.light() * on_ball);
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
