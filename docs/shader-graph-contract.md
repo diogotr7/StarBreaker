@@ -2383,9 +2383,10 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - Two parts of the light on plants, because a Blender material does not know the
   direction of a light. From a lamp or the sun, the light through a thin sheet
   wraps round its edge (`dot(-N, L) + 0.2`); the light of a Translucent BSDF ends
-  where `dot(-N, L)` is 0. Grass (lighting model 6) has its own lobes for these
-  lights, of the third power of `dot(N, L)`; here it is a standard surface that
-  is lit from both sides of its flat face (`translucent.rs` in `starbreaker-nodes`).
+  where `dot(-N, L)` is 0. For grass (lighting model 6) `ShadeLib` has lobes of
+  the third power of `dot(N, L)`, but nothing in the source calls them, and a
+  captured frame follows `dot(N, L)` (WOR-4993). Here grass is a standard surface
+  that is lit from both sides of its flat face (`translucent.rs` in `starbreaker-nodes`).
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.

@@ -4189,8 +4189,11 @@ haze. A copy of a model that you place by hand has none either.
 - The light of the sky and the sunlight that the air has dimmed are not in these materials: the shell gives both, see [From inside the air](#air).
 - Each material with haze has the Cycles setting `emission_sampling` `NONE`, as the ground. So an object that gives light itself is no lamp for Cycles.
 - The light through a leaf is a shader beside that surface. It has a second copy for the camera too (`Light Behind Air`), dimmed by the same air.
-- Grass (a graph with the output `grass`) is lit by its normal alone, as in the game: its material has a Translucent BSDF of weight 0.001, without which
-  Cycles gives a blade no light from behind its flat face, and the Cycles setting `use_bump_map_correction` off. No other material has that setting.
+- Grass (a graph with the output `grass`) is lit by its normal alone, as in the game. Cycles gives a shader only the light from the side of the face to which its
+  normal leans. So the surface takes the light on the side of the viewer, and a Translucent BSDF (`Light On The Other Side`) the light on the other side (WOR-4993).
+  The one to which the normal does not lean has the normal along the blade and the share `1 - |cos|` of the colour (`cos`: between the normal and the face). Under an
+  even sky that is all the light of the game. From the sun a blade can differ, but the mean over all directions is right. The Cycles setting
+  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both.
 - A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
   `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
 - A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.
