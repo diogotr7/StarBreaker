@@ -30,6 +30,14 @@ fn png(image: DynamicImage) -> Vec<u8> {
     file.into_inner()
 }
 
+/// The tree of a material with `graph`. The library then lists the mip groups, as it lists only what a material uses.
+fn material_tree(library: &mut Library, ptrs: &mut PtrAlloc, graph: &ShaderGraph, textures: &FxHashMap<&str, Option<String>>) -> NodeTree {
+    let Value::Object(values) = json!({"Bias": 1.0}) else { unreachable!() };
+    library.material_tree(ptrs, graph, MaterialInputs {
+        values: &values, textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
+    })
+}
+
 #[test]
 fn a_read_at_a_level_uses_the_mip_group_of_its_image() {
     let (graph, mut library, mut ptrs) = (graph(), Library::default(), PtrAlloc::new(0x1000));
@@ -41,10 +49,7 @@ fn a_read_at_a_level_uses_the_mip_group_of_its_image() {
         library.add_mips(&mut ptrs, &graph, &textures, |_| Some(png(DynamicImage::new_rgb8(8, 4)))).unwrap();
     }
 
-    let Value::Object(values) = json!({"Bias": 1.0}) else { unreachable!() };
-    let tree = library.material_tree(&mut ptrs, &graph, MaterialInputs {
-        values: &values, textures: &textures, instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false, decal: None, palette: None, slots: &FxHashMap::default(), face: None,
-    });
+    let tree = material_tree(&mut library, &mut ptrs, &graph, &textures);
     let mip_groups = library.groups().filter(|group| group.name().starts_with("SB Mip ")).count();
     assert_eq!((mip_groups, library.images().count()), (4, 4 * 4), "four textures, each with its file and three levels");
     let names: Vec<_> = library.images().take(4).map(|image| (&*image.name, &*image.path)).collect();
@@ -84,6 +89,7 @@ fn a_larger_image_keeps_no_more_results_waiting() {
     let most = [8, 256].map(|width| {
         let (mut library, mut ptrs) = (Library::default(), PtrAlloc::new(0x1000));
         library.add_mips(&mut ptrs, &graph, &textures, |_| Some(png(DynamicImage::new_rgb8(width, width)))).unwrap();
+        material_tree(&mut library, &mut ptrs, &graph, &textures);
         let tree = &library.groups().find(|group| group.name() == "SB Mip Map.png (stored)").unwrap().tree;
         for ((from, output), (to, input)) in tree.links() {
             let (source, reader) = (tree.node_ref(from), tree.node_ref(to));
