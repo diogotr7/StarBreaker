@@ -4130,6 +4130,8 @@ moves, turns its lens or has an animation. The points have no distance in them. 
   card, the shader on the side of the sun, with the normal `M`, has the share `max(0, N·L) / (M·L)`, which is at most 1. The other one has the rest of the
   light of an even sky, a share from 0.75 to 2. Else, and with no attribute, the shares are those of grass. `use_bump_map_correction` is off. The light
   that comes through a card (`translucency`) still comes only from the side from which the normal leans away.
+  Limit: the shares know only the sun. The light of a lamp that you add is right on the side of the cards that the camera sees. When the lamp is
+  behind the cards, some leaves are about 3 times too bright and others stay dark (WOR-5057).
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
