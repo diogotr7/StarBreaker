@@ -12,6 +12,8 @@ use crate::dna::layout;
 const BLOCK_HEAD: usize = 32;
 /// `RV3D_CAMOB` in `RegionView3D.persp`: the view of the camera.
 const VIEW_OF_CAMERA: u8 = 2;
+/// `V3D_SHADING_USE_COMPOSITOR_ALWAYS` in `View3DShading.use_compositor`.
+const COMPOSITE_ALWAYS: u8 = 2;
 
 pub const STARTUP_UI_SCREEN_PTR: u64 = 0x1e42_868e_10d0_f740;
 
@@ -320,8 +322,9 @@ pub fn startup_ui_prefix_bytes() -> Vec<u8> {
 }
 
 /// [`startup_ui_prefix_bytes`] with each 3D view looking through the camera object at `camera`. A
-/// view also clips at `clip_start` and `clip_end` (in units of the scene) when it leaves the camera.
-pub fn startup_ui_through_camera(camera: u64, clip_start: f32, clip_end: f32) -> Vec<u8> {
+/// view also clips at `clip_start` and `clip_end` (in units of the scene) when it leaves the camera. With `composited` a view
+/// in the rendered mode shows the picture through the compositor tree of the scene, also when it leaves the camera.
+pub fn startup_ui_through_camera(camera: u64, clip_start: f32, clip_end: f32, composited: bool) -> Vec<u8> {
     let mut bytes = startup_ui_prefix_bytes();
     let (view, region) = (layout("View3D"), layout("RegionView3D"));
     let mut head = 0;
@@ -334,6 +337,9 @@ pub fn startup_ui_through_camera(camera: u64, clip_start: f32, clip_end: f32) ->
             put(view.offset("camera"), &camera.to_le_bytes());
             put(view.offset("near"), &clip_start.to_le_bytes());
             put(view.offset("far"), &clip_end.to_le_bytes());
+            if composited {
+                put(view.offset("shading.use_compositor"), &[COMPOSITE_ALWAYS]);
+            }
         } else if sdna == region.sdna_index as usize {
             put(region.offset("persp"), &[VIEW_OF_CAMERA]);
         }
@@ -367,7 +373,7 @@ mod tests {
 
     #[test]
     fn each_view_looks_through_the_camera() {
-        let bytes = startup_ui_through_camera(0x1234, 2.0, 4000.0);
+        let bytes = startup_ui_through_camera(0x1234, 2.0, 4000.0, true);
         assert_eq!(bytes.len(), startup_ui_prefix_bytes().len());
         let file = BlendFile::parse(&[BLEND_MAGIC, &bytes].concat()).unwrap();
         let blocks = |name: &str| file.blocks().filter(|block| block.sdna == layout(name).sdna_index).collect::<Vec<_>>();
@@ -377,6 +383,7 @@ mod tests {
         for view in views {
             assert_eq!((ptr_at(view.data, at("camera")), f32_at(view.data, at("near")), f32_at(view.data, at("far"))), (0x1234, 2.0, 4000.0));
             assert_eq!(f32_at(view.data, at("lens")), 50.0, "other fields stay");
+            assert_eq!(view.data[at("shading.use_compositor")], COMPOSITE_ALWAYS);
         }
         assert!(regions.iter().all(|region| region.data[layout("RegionView3D").offset("persp")] == VIEW_OF_CAMERA));
     }

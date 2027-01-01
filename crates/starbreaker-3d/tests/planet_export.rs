@@ -91,7 +91,7 @@ fn a_package_has_its_files_and_finds_its_images() {
     assert_eq!([&air["inside"], &air["sky"]], [&serde_json::Value::Null; 2], "only for an area, and the first for clouds too");
     let images = [
         &scene["world"]["environment"], &surface["climate_map"]["image"], &surface["near_colors"][0], &surface["near_colors"][1], &air["rayleigh"], &air["mie"],
-        &air["light"],
+        &air["light"], &planet["display"]["chart"]["image"],
     ];
     assert_eq!(blend.ids(b"IM").count(), images.len());
     for image in images {
@@ -115,8 +115,8 @@ fn each_gas_giant_has_its_clouds_and_its_tint() {
             assert!(!file(surface[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        // The sky, the two above and the three of the air.
-        assert_eq!(blend.ids(b"IM").count(), 6 + of_clouds(&planet)[0], "{}", planet.id);
+        // The sky, the two above, the three of the air and the colour chart.
+        assert_eq!(blend.ids(b"IM").count(), 7 + of_clouds(&planet)[0], "{}", planet.id);
     }
 }
 
@@ -137,8 +137,8 @@ fn each_frozen_sea_has_its_level_and_its_ice() {
             assert!(!file(sea[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        // The sky, the climate, two tables, three of the air and the two above.
-        assert_eq!(blend.ids(b"IM").count(), 9 + of_clouds(&planet)[0], "{}", planet.id);
+        // The sky, the climate, two tables, three of the air, the two above and the colour chart.
+        assert_eq!(blend.ids(b"IM").count(), 10 + of_clouds(&planet)[0], "{}", planet.id);
         let snow = image::load_from_memory(file(sea["snow_share"]["image"].as_str().unwrap())).unwrap().into_luma8();
         let share = snow.iter().map(|texel| f64::from(*texel) / 255.0).sum::<f64>() / f64::from(snow.width() * snow.height());
         if planet.id == "stanton4" {
@@ -180,9 +180,9 @@ fn each_sea_of_water_has_its_level_and_its_colours() {
         assert!(!file(sea["height_map"]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         assert!(sea.get("ice").is_none() && sea.get("snow_share").is_none(), "{sea}");
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        // The sky, the climate, two tables, three of the air and the height map.
+        // The sky, the climate, two tables, three of the air, the height map and the colour chart.
         let [cloud_images, cloud_objects] = of_clouds(&planet);
-        assert_eq!(blend.ids(b"IM").count(), 8 + cloud_images, "{}", planet.id);
+        assert_eq!(blend.ids(b"IM").count(), 9 + cloud_images, "{}", planet.id);
         // The body, the lamp, the air, the camera and the three empties of the water.
         assert_eq!(blend.ids(b"OB").count(), 7 + cloud_objects, "{}", planet.id);
         let water = &sea["water"];
@@ -282,6 +282,31 @@ fn the_clouds_are_in_the_package() {
     let near = clouds["forward_through"][0].as_f64().unwrap();
     assert!((near - 0.942).abs() < 0.01, "{near}");
     assert!((place - 4.77).abs() < 0.05 && (seen - 5.45).abs() < 0.05, "{place} {seen}");
+}
+
+/// The charts that the GPU frames of `nyx1` and `stanton4` near the ground have (WOR-4992), one of each kind, and the ones from space: the camera of a
+/// whole body is farther away than the charts of `stanton4` reach, and that system has none.
+#[test]
+fn a_package_has_the_display_of_the_game_at_its_camera() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    for (id, at, in_area, in_space, factor) in [
+        ("nyx1", "31.113020,135.527004", "1_nyx1_hcc.dds", "nyx_system_hcc.dds", 12.6664), ("stanton4", "New Babbage", "4_microtech_cch.dds", "default_hcc.dds", 1.0),
+    ] {
+        let planet = find_planet(&p4k, id).unwrap();
+        let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 2000.0, Some(50.0)).unwrap();
+        let near = (export_planet_area(&p4k, &db, &planet, &area, None).unwrap(), area_scene_path(&planet, &area), in_area, factor);
+        let far = (export_planet(&p4k, &db, &planet).unwrap(), format!("Packages/{id}/scene.json"), in_space, 1.0);
+        for (export, path, chart, factor) in [near, far] {
+            let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+            let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+            let (display, sun) = (&scene["planet"]["display"], &scene["planet"]["sun"]);
+            let source = display["chart"]["source"].as_str().unwrap();
+            assert!(source.to_lowercase().ends_with(chart), "{id}: {source}");
+            assert!(!file(display["chart"]["image"].as_str().unwrap()).is_empty() && display["light_on_ground"].as_f64().unwrap() > 0.1, "{display}");
+            assert!((sun["altitude_factor"].as_f64().unwrap() - factor).abs() < 1e-3, "{id}: {sun}");
+        }
+    }
 }
 
 /// The places of the close captures of the game (WOR-4743).

@@ -9,6 +9,8 @@
   object and a new mesh.
 - `view_objects.json`: the fields of a new camera, a new sun lamp and their objects, for the scene of a planet.
   `blender_addon/scripts/view_object_data.py` records it; it needs no tag.
+- `compositor_nodes.json`: a new node of each type of the compositor that the display of a planet scene uses (`src/display.rs`), in the form of
+  `node_catalogue.json`. `blender_addon/scripts/compositor_node_data.py` records it; it needs no tag. Recorded with Blender 5.3: the file is the only one here that is not from 5.1.
 
 `blender_addon/scripts/dump_node_data.py` recorded the first three with Blender 5.1, from the material code that the add-on had
 at the git tag `last-material-builder`. The header of that script has the format; `mesh_object_data.py` beside it makes

@@ -18,6 +18,9 @@ use starbreaker_blend::node_tree::{NodeSpec, SocketRange, SocketSpec, SocketValu
 /// stamps.
 pub const FIXED_GROUPS_JSON: &str = include_str!("../data/fixed_groups.json");
 
+/// Each node type of the compositor that the display of a planet scene uses, as `node_catalogue.json` has those of a material.
+const COMPOSITOR_NODES_JSON: &str = include_str!("../data/compositor_nodes.json");
+
 /// Each node type that a material uses: its number, storage, settings and sockets.
 pub const NODE_CATALOGUE_JSON: &str = include_str!("../data/node_catalogue.json");
 
@@ -25,6 +28,11 @@ pub const NODE_CATALOGUE_JSON: &str = include_str!("../data/node_catalogue.json"
 pub struct Catalogue {
     /// The version of the graph groups: a new number when `emit` makes other nodes for a graph.
     pub emitter_version: i32,
+    pub nodes: FxHashMap<String, CatalogueNode>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CompositorNodes {
     pub nodes: FxHashMap<String, CatalogueNode>,
 }
 
@@ -120,6 +128,12 @@ pub fn catalogue() -> &'static Catalogue {
     &DATA
 }
 
+pub fn compositor_nodes() -> &'static CompositorNodes {
+    static DATA: LazyLock<CompositorNodes> =
+        LazyLock::new(|| serde_json::from_str(COMPOSITOR_NODES_JSON).expect("compositor_nodes.json is as its script writes it"));
+    &DATA
+}
+
 pub fn fixed_groups() -> &'static FixedGroups {
     static DATA: LazyLock<FixedGroups> =
         LazyLock::new(|| serde_json::from_str(FIXED_GROUPS_JSON).expect("fixed_groups.json is as the dump script writes it"));
@@ -193,7 +207,8 @@ fn socket_value(default: &'static StoredDefault) -> SocketValue {
         ("bNodeSocketValueInt", &[v]) => SocketValue::Int(v as i32),
         ("bNodeSocketValueMenu", &[v]) => SocketValue::Menu(v as i32),
         ("bNodeSocketValueBoolean", &[v]) => SocketValue::Bool(v != 0.0),
-        ("bNodeSocketValueVector", &[x, y, z, ..]) => SocketValue::Vector([x, y, z]),
+        // Blender 5.3 has whole numbers in the size of a picture. The DNA of 5.1 has no such socket: there it is a vector.
+        ("bNodeSocketValueVector" | "bNodeSocketValueIntVector", &[x, y, z, ..]) => SocketValue::Vector([x, y, z]),
         ("bNodeSocketValueRGBA", &[r, g, b, a]) => SocketValue::Color([r, g, b, a]),
         ("bNodeSocketValueRotation", &[x, y, z]) => SocketValue::Rotation([x, y, z]),
         (name, _) => panic!("the writer has no socket value for {name} {:?}", default.value),

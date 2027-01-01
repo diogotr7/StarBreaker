@@ -146,7 +146,7 @@ impl Library {
         let shows = builder.number("GREATER_THAN", &[under.rock_shows.into(), 0.5.into()], "");
         let alone = builder.is_before(under_rock, NO_TEXTURE.into(), "No Rock Around");
         let other = builder.number("MULTIPLY", &[shows.into(), alone.into()], "");
-        let image = builder.between(own, under_rock, other.into(), "Ground Image");
+        let image = builder.between(own, under_rock, other, "Ground Image");
 
         let axes = flat_axes(cells.origin);
         let geometry = builder.add("ShaderNodeNewGeometry");
@@ -269,15 +269,15 @@ impl Builder<'_> {
         });
         let is_side = self.number("GREATER_THAN", &[view.into(), 0.5.into()], "");
         let along_u = self.number("GREATER_THAN", &[view.into(), 1.5.into()], "");
-        let side = self.between(v, u, along_u.into(), "");
-        let of_cell = self.between(up, side, is_side.into(), "");
+        let side = self.between(v, u, along_u, "");
+        let of_cell = self.between(up, side, is_side, "");
         let not_u = self.number("MAXIMUM", &[v.into(), up.into()], "");
         let most = self.number("MAXIMUM", &[u.into(), not_u.into()], "");
         let over = self.number("SUBTRACT", &[most.into(), of_cell.into()], "");
         let other = self.number("GREATER_THAN", &[over.into(), OTHER_VIEW.into()], "Looks Another Way");
         let own_u = self.number("GREATER_THAN", &[u.into(), not_u.into()], "");
         let own_side = self.number("GREATER_THAN", &[most.into(), up.into()], "");
-        View { is_side: self.between(is_side, own_side, other.into(), "From The Side"), along_u: self.between(along_u, own_u, other.into(), "From The Side Along U") }
+        View { is_side: self.between(is_side, own_side, other, "From The Side"), along_u: self.between(along_u, own_u, other, "From The Side Along U") }
     }
 
     /// The place on the image before the cell turns it. `rise` is the height over the origin.
@@ -286,8 +286,8 @@ impl Builder<'_> {
         let start = (-height * cells.side_repeats).rem_euclid(1.0);
         let up = self.number("MULTIPLY_ADD", &[rise.into(), (-cells.side_repeats).into(), start.into()], "Repeats Down The Side");
         let [u, v, _] = self.split("ShaderNodeSeparateXYZ", flat);
-        let across = self.between(u, v, view.along_u.into(), "");
-        let down = self.between(v, up, view.is_side.into(), "");
+        let across = self.between(u, v, view.along_u, "");
+        let down = self.between(v, up, view.is_side, "");
         let uv = self.combine(across, down, "");
         // A turn by 90 degrees keeps whole numbers whole.
         self.vector("FRACTION", &[uv.into()], "Ground Image UV")

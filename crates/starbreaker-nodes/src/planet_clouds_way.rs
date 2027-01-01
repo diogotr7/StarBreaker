@@ -155,7 +155,7 @@ impl Builder<'_> {
                 let object = self.number("ADD", &[ray.length.into(), distance.into()], "");
                 let object = self.number("MULTIPLY", &[object.into(), scale.into()], "Way To Object");
                 let nearer = self.number("MINIMUM", &[way.to.into(), object.into()], "");
-                let to = self.between(way.to, nearer, is_hit.into(), "End At Object");
+                let to = self.between(way.to, nearer, is_hit, "End At Object");
                 (way.from, to, self.is_first_surface(clouds, &camera, ray.is_back))
             }
             CloudPart::Rest => {
@@ -164,7 +164,7 @@ impl Builder<'_> {
                 let shows = self.number("MULTIPLY", &[ray.is_back.into(), is_mesh.into()], "");
                 let shows = self.number("MULTIPLY", &[shows.into(), is_needed.into()], "");
                 let [in_air, in_space] = self.cloud_switches(clouds);
-                let is_on = self.between(in_air, in_space, camera.in_space.into(), "Clouds Are On");
+                let is_on = self.between(in_air, in_space, camera.in_space, "Clouds Are On");
                 (from, way.over.leave, self.number("MULTIPLY", &[shows.into(), is_on.into()], "Shows Clouds"))
             }
         };
@@ -196,8 +196,8 @@ impl Builder<'_> {
         let goes_under = self.number("MULTIPLY", &[under.hits.into(), is_ahead.into()], "");
         let goes_under = self.number("MULTIPLY", &[goes_under.into(), is_over_bottom.into()], "Goes Under Clouds");
         let first = self.number("MAXIMUM", &[over.enter.into(), 0.0.into()], "");
-        let from = self.between(first, under.leave, is_under.into(), "Start Of Layer");
-        let to = self.between(over.leave, under.enter, goes_under.into(), "End Of Layer");
+        let from = self.between(first, under.leave, is_under, "Start Of Layer");
+        let to = self.between(over.leave, under.enter, goes_under, "End Of Layer");
         FreeWay { over, under, from, to, goes_under }
     }
 
@@ -288,7 +288,7 @@ impl Builder<'_> {
         let surface = self.number("MAXIMUM", &[way.from.into(), dome.into()], "");
         let enters_air = self.crossings(line, air_top).enter;
         let enters_air = self.number("MAXIMUM", &[enters_air.into(), 0.0.into()], "");
-        let surface = self.between(surface, enters_air, camera.in_space.into(), "First Surface");
+        let surface = self.between(surface, enters_air, camera.in_space, "First Surface");
 
         let surface = self.number("MULTIPLY", &[surface.into(), (1.0 / scale).into()], "");
         let length = self.number("SUBTRACT", &[ray.length.into(), surface.into()], "");
@@ -300,10 +300,10 @@ impl Builder<'_> {
         // Of a line that goes under the clouds the first part has only the near side.
         let is_near = self.number("LESS_THAN", &[last.into(), way.under.enter.into()], "");
         let is_near = self.number("MULTIPLY", &[is_near.into(), is_hit.into()], "Object On Near Side");
-        let far_side = self.between(way.under.leave, last, is_near.into(), "");
-        let from = self.between(way.from, last, is_hit.into(), "");
-        let from = self.between(from, far_side, way.goes_under.into(), "");
-        let from = self.between(from, way.from, has_no_dome.into(), "Start Of Rest");
+        let far_side = self.between(way.under.leave, last, is_near, "");
+        let from = self.between(way.from, last, is_hit, "");
+        let from = self.between(from, far_side, way.goes_under, "");
+        let from = self.between(from, way.from, has_no_dome, "Start Of Rest");
         let is_needed = self.number("ADD", &[is_hit.into(), way.goes_under.into()], "");
         (from, self.clamped("ADD", &[is_needed.into(), has_no_dome.into()], "First Part Ended"))
     }

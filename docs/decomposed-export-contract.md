@@ -3602,6 +3602,7 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<container>.cloud_property.png`, `…cloud_still.png`, `…cloud_types.png` | Bodies with clouds (`cloud_still.png`: only those with a stencil or a type offset map). The maps of the clouds as a volume, 8-bit, linear, see [Clouds as a volume](#clouds-as-a-volume). |
 | `Data/<noise>.slices.png` | Bodies with clouds. The shape noise and the erosion noise, 8-bit, linear, beside their path in the game data. Bodies with the same noise share the file. |
 | `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
+| `Data/<colour chart>.chart.exr` | The colour chart of the game at the camera, 1024 × 32, 32-bit float, linear, see [Display](#display). |
 
 The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
 [Path Rules](#path-rules).
@@ -3664,7 +3665,12 @@ rest. All lengths are in metres.
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
 | `sun.color`, `sun.brightness` | Linear colour, and the factor on it at this distance. |
 | `sun.curve_covers_distance` | `false` when the body is outside the brightness curve of the star; see below. |
-| `sun.lamp_strength` | Strength of the Blender sun lamp: π × `brightness`. |
+| `sun.altitude_factor` | The factor of the body on `brightness` at the height of the camera; 1 on most bodies, see [Sun, world and camera](#sun-world-and-camera). |
+| `sun.lamp_strength` | Strength of the Blender sun lamp: π × `brightness` × `altitude_factor`. |
+| `display` | How the scene is shown, see [Display](#display). |
+| `display.default` | The display that the file opens with: `"game"`. |
+| `display.chart` | `source`, the game file, and `image`, the exported one. `entity`, `container`, `priority` and `radius` say where the chart comes from; `entity` is `null` for the chart of the engine. |
+| `display.light_on_ground` | Luminance of the light at the place, in the unit of the game: one half of the light meter. |
 | `area` | The package of an area only, see [Area of the ground](#area-of-the-ground). |
 | `camera` | `position`, `target` and `up` from the centre of the body in the axes of the star system; `lens_mm`, `sensor_width_mm`, `resolution` in pixels, `clip_start`, `clip_end`. |
 
@@ -4118,10 +4124,47 @@ the slope of its small bumps, so each far pixel was a mix of snow and rock: grey
   brightness comes from the curve of the star, see
   [System skybox index](#system-skybox-index-dataskyboxesjson). The game's diffuse light is albedo × light with no division by π;
   Blender divides by π, so the lamp has π × `brightness`. Where the lamp stands has no effect.
+- On a body with `SunIntensityByAltitude` on (`nyx1` only) the sun gets brighter on the way down. With `S` the luminance of the light of the star
+  (weights 0.2126729, 0.7151522, 0.072175), the luminance is `Intensity × (S / Intensity)^t`, with
+  `t = clamp((height − LowAltitude) / (HighAltitude − LowAltitude), 0, 1)` and the height of the camera over the sphere in kilometres. The colour stays.
+  `sun.altitude_factor` is that luminance divided by `S`. The lamp, the air and the clouds all have it. It agrees with 13 heights in the game to 0.01 % (WOR-5001).
+  The package has the sun for its own camera: it does not change when you move the camera in Blender.
 - The world is the sky of the star system, with the strength of the `world` record.
 - The camera is a choice, not game data: a 50 mm lens on a 36 mm sensor, 1920 × 1080, the disc on 80 % of the
   height, as far north as the sun and 45° to the east of it, so that day and night both show. It sees from
   1 % of its height above the ground to twice the distance to the far side of the body.
+
+### Display
+
+`scene.blend` shows the scene as the game shows it (WOR-5002): a compositor tree with the light meter, the exposure, the local exposure, the colour chart
+and the curve of the game, and the view transform `Standard` for the sRGB scale of the screen. `docs/game-tone-map-and-exposure.md` has the rules. The compositor is on for
+renders and for the 3D views in the rendered mode.
+
+- **The scene around it.** Renders go through the compositor (`use_compositing` is on). The scene has the render views `left` and `right` of a new Blender file: without them
+  Blender 5.3 crashes when a 3D view reads the image of the chart.
+- **One switch.** The compositor tree `Display` has a Switch node `Game Display or AgX`. On, the default, is the display of the game. Off is the AgX view of a new Blender
+  file, equal to it within 0.01 of 255. No other setting changes: with the switch off the scene keeps the view transform `Standard`, because the tree takes its effect back.
+- **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
+  `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). For an area it is the sun through the air / 4 + the light of the sky,
+  at the height of the ground of its centre. For a whole body it is the sun / 4: the camera is in space. It does **not** follow when you turn the sun or change its strength.
+- **Chart.** The entities of the game with a `ColorGradientComponentParams` name the charts, each with a `priority` and a `radius` in metres around its container. The package has the one of the
+  highest priority whose radius holds the camera: first those in the container of the body, then those in the container of the star. When no chart holds the camera it is the
+  one that the program of the game names, `default_hcc.dds`. Stanton has no chart for the system, so the whole bodies there have that one.
+- **Image of the chart.** 32 slices of 32 × 32 side by side. Red goes to the right in a slice, green goes down, and blue goes from slice to slice. The place of a light `c` (0 to 25) is
+  `31 × (1 + log2(c / 25 + 2^−13.5) / 13.5)`. A chart of the newer kind (`_hcc`) is that image in the game data. One of the older kind (`_cch`, 16 × 16 × 16, sRGB) is made into it by
+  the rule of the game's shader `GradingLutGenCS`.
+- The package of a star has no such display: it is shown through AgX, as before.
+- **Tested in Blender 5.3.1 only.** The data of the nodes was recorded in Blender 5.3. Blender 5.1, the oldest that the add-on supports, was not tested.
+
+Not as in the game, or not known:
+
+- The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not.
+- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`): the sun at the height of the camera, with its shadows, the sky, and the light probes of
+  the scene. The package has no probes, so it has less light and its picture is a little too bright. Light for the sun of the frame, game and package: `nyx1` 11.53 and 9.46, `stanton4` 0.405 and 0.294.
+- The exposure of the game moves slowly to a new value. The tree has the end value at once.
+- Bloom, lens flares and grain are not there.
+- `stanton1b` has two charts of one priority. The package takes the one with the smaller radius there; what the game does is not known.
+- The exposure from space and on the night side was not compared with a frame.
 
 ### Area of the ground
 
@@ -4367,7 +4410,7 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 - The clouds of a gas giant are a layer of their own, see [Clouds](#clouds). They were not in this comparison.
   `pyro5` has the same rule but was not compared with a capture.
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
-  point. No capture shows what the game does there; `sun.curve_covers_distance` is `false`.
+  point. The game does that too on `nyx1`, 90 km over the ground (WOR-5001); `pyro1` and `pyro2` were not captured. `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
 
 The sea of ice, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
@@ -4436,7 +4479,7 @@ The air, compared in WOR-4664 with the game's near view of microTech, same camer
   the mean, the mean error of its disc is 6.1 of 255, as before.
 - EEVEE has no such rays: its picture did not change.
 - Some bodies have switches whose effect is in the program of the game and is not known; the exporter does not apply them:
-  `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`) and `SunIntensityByAltitude` (`nyx1`).
+  `Radiometry.UseRadianceToLuminanceConversion` (`pyro2`).
 
 Check a package with `blender_addon/scripts/planet_package_check.py`: move the export root, then open
 `scene.blend` with `--factory-startup`. It compares the camera, the lamp and the images with `scene.json`, and

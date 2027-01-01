@@ -313,8 +313,20 @@ impl<'a> Reader<'a> {
                 let [u, v, _] = a();
                 if filters { picture.sample([u, v], repeats) } else { picture.texel([u, v]) }
             }
+            "CompositorNodeMapUV" => {
+                let (_, picture) = self.pictures.iter().find(|(label, _)| *label == data.label).unwrap();
+                let [u, v, _] = b();
+                picture.sample([u, v], false)
+            }
+            // A number that comes from the whole picture: the test works it out. Its outputs are the three values.
+            "CompositorNodeLevels" => [self.known_number(&data.label)[output]; 3],
+            "CompositorNodeNormalize" | "CompositorNodeBlur" => self.known_number(&data.label),
             idname => panic!("{idname}"),
         }
+    }
+
+    fn known_number(&self, label: &str) -> [f64; 3] {
+        self.instance.iter().find(|(name, _)| *name == label).unwrap_or_else(|| panic!("no value for {label}")).1
     }
 }
 
