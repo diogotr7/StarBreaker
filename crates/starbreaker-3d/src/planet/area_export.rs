@@ -23,7 +23,7 @@ use starbreaker_nodes::{
 use starbreaker_p4k::MappedP4k;
 
 use super::ground::{Area, AreaCells, AreaMesh, AreaTextures, BodyGround, FULL_RELIEF, Faces, NO_RELIEF, TEXTURE_FADE};
-use super::shot::Shot;
+use super::shot::{Shot, facing};
 use super::sun::Sky;
 use super::export::package_file;
 use super::{Planet, planet_error};
@@ -214,6 +214,13 @@ impl<'a> AreaGround<'a> {
     /// The XYZ Euler angles from the axes of the scene to those of the sky.
     pub(super) fn sky_turn(&self) -> [f64; 3] {
         euler(self.to_system)
+    }
+
+    /// The XYZ Euler angles from the axes of the sun lamp to those of a star with this rotation in the system.
+    pub(super) fn star_turn(&self, rotation: DQuat) -> [f64; 3] {
+        let [x, y, z] = facing(self.sun);
+        let lamp = DQuat::from_euler(EulerRot::ZYX, z, y, x);
+        euler(lamp.inverse() * self.to_system.inverse() * rotation)
     }
 
     /// The record `planet.area`. `name` is the object.

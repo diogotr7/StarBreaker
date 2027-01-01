@@ -8,7 +8,7 @@
 //! are those of the star system; the body object has the rotation of the body.
 //!
 //! With an area ([`AreaScene`]) the scene stands on the ground instead: the area is a second object at the origin, and the body is around a
-//! point below it, without the part of its sphere that the area covers.
+//! point below it, without the part of its sphere that the area covers. Its camera sees the disc of the sun too (`planet_sun_disc.rs`).
 
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
@@ -19,6 +19,7 @@ use starbreaker_nodes::{
 
 use super::placed_objects::PlacedScene;
 use super::planet_clouds::{write_collection, CloudSun, PlanetClouds};
+use super::planet_sun_disc::SunDisc;
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
 use super::*;
@@ -92,6 +93,7 @@ pub(crate) struct AreaScene<'a> {
     pub colors: AreaColors<'a>,
     /// For a camera near the ground. The path of its image is relative to the export root.
     pub air: AirInside<'a>,
+    pub sun_disc: SunDisc<'a>,
 }
 
 /// The content of the scene. Lengths are in metres, image paths are relative to the export root.
@@ -155,11 +157,7 @@ impl PlanetScene<'_> {
                 let (tree, shell) = self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut groups, &mut blocks)?;
                 (tree, self.area.map(|_| shell))
             }
-            BodySurface::Star(star) => {
-                let path = star.image.map(|image| self.from_package(image.path));
-                let image = star.image.zip(path.as_deref()).map(|(image, path)| StarImage { path, ..image });
-                (library.star_tree(&mut ptrs, &StarSurface { image, ..star }), None)
-            }
+            BodySurface::Star(star) => (self.star_tree(&star, &mut ptrs, &mut library), None),
         };
         let linked = self.placed.map(|placed| self.write_placed(&placed, air_shell, &mut ptrs, &mut objects, &mut blocks)).transpose()?;
         let camera = object("Camera", Shows::Camera(camera_data), self.camera).write(&mut ptrs, &mut blocks);
@@ -271,6 +269,7 @@ impl PlanetScene<'_> {
             material.hide_from_light_samples(ptrs);
             material.write(blocks, &name, material_ptr)?;
             area.ground.write(ptrs, blocks, mesh, &name, material_ptr);
+            objects.extend(self.write_sun_disc(&area.sun_disc, sun.angle, lamp, ptrs, library, blocks)?);
         }
         let tree = library.air_tree(ptrs, &AirShell {
             rayleigh: &rayleigh, mie: &mie, light: &air_light, ground_radius: units(self.radius).into(), top: air.top, mie_g: air.mie_g,
@@ -289,6 +288,13 @@ impl PlanetScene<'_> {
         Sun { name: "Sun", color: sun.color.map(|channel| channel as f32), strength: sun.strength as f32, angle: sun.angle as f32 }
             .write(blocks, light);
         Ok((ground_tree, shell))
+    }
+
+    /// The tree of a star whose image has its path from the export root.
+    pub(super) fn star_tree(&self, star: &StarSurface, ptrs: &mut PtrAlloc, library: &mut Library) -> NodeTree {
+        let path = star.image.map(|image| self.from_package(image.path));
+        let image = star.image.zip(path.as_deref()).map(|(image, path)| StarImage { path, ..image });
+        library.star_tree(ptrs, &StarSurface { image, ..*star })
     }
 
     /// Three empties on the axes of the object `parent` that turn with the lamp.
@@ -598,12 +604,14 @@ mod tests {
         let air = AirInside {
             light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None, cells: None }, air };
+        let noise = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };
+        let sun_disc = SunDisc { surface: StarSurface { color: [1.0, 0.5, 0.25], strength: 18.0, image: Some(noise) }, rotation: [0.1, 0.2, 0.3] };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None, cells: None }, air, sun_disc };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
-        // The faces of the area are no lamps for Cycles.
-        assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 1);
-        has_images(&on_ground, &["air_sky.exr", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        // The faces of the area and the disc of the sun are no lamps for Cycles.
+        assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 2);
+        has_images(&on_ground, &["air_sky.exr", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "noise.exr", "r.exr", "sky.world.exr"]);
         // The air in front of the sky and of the ground has the shadow of the clouds, if a camera in the air sees them.
         let under_clouds = BlendFile::parse(&PlanetScene { area: Some(area), surface, ..scene.clone() }.write().unwrap()).unwrap();
         let in_air = ["moon1", "moon1 Air", "moon1 Area"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
@@ -615,7 +623,7 @@ mod tests {
         };
         let textured = AreaScene { colors: AreaColors { textures: Some(textures), ..area.colors }, ..area };
         let textured = BlendFile::parse(&PlanetScene { area: Some(textured), ..scene.clone() }.write().unwrap()).unwrap();
-        has_images(&textured, &["air_sky.exr", "bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
+        has_images(&textured, &["air_sky.exr", "bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "noise.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
         // So are those of the small cells of a tech v5 body.
         let faces = [CubeFace { axis: 2, negative: false, mirrored: false, first: [0; 2], size: [2; 2], row: 0 }];
         let cells = GroundCells {
@@ -624,15 +632,28 @@ mod tests {
         };
         let on_cells = AreaScene { colors: AreaColors { cells: Some(cells), ..area.colors }, ..area };
         let on_cells = BlendFile::parse(&PlanetScene { area: Some(on_cells), ..scene.clone() }.write().unwrap()).unwrap();
-        has_images(&on_cells, &["air_sky.exr", "bumps.png", "cells.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png"]);
+        has_images(&on_cells, &["air_sky.exr", "bumps.png", "cells.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "noise.exr", "r.exr", "sky.world.exr", "textures.png"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
-        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);
+        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Sun Disc Turn", "Sun Disc", "Camera"]);
         let place = |object: usize, field: &str| [0, 4, 8].map(|at| f32_at(objects[object].data, layout("Object").offset(field) + at));
         // Its air dims the sun lamp, and that of a whole body does not.
         assert_eq!(hidden(objects[2].data) & HIDE_SHADOW, 0);
         assert_eq!([place(0, "loc"), place(6, "loc")], [[0.0, 0.0, -295.5], [0.0; 3]]);
         assert_eq!([place(0, "rot"), place(6, "rot")], [[0.0, 0.0, 1.5]; 2]);
+        // The disc of the sun is where the lamp shines from and turns with it. It has the size of the sun, and only the camera sees it.
+        let constraint = on_ground.list(objects[7].data, layout("Object").offset("constraints"))[0];
+        let copy = on_ground.block(ptr_at(constraint.data, layout("bConstraint").offset("data"))).unwrap();
+        assert_eq!(ptr_at(copy.data, layout("bRotateLikeConstraint").offset("tar")), objects[1].old_ptr);
+        assert_eq!(ptr_at(objects[8].data, layout("Object").offset("parent")), objects[7].old_ptr);
+        let only_camera = starbreaker_nodes::HIDE_DIFFUSE | starbreaker_nodes::HIDE_GLOSSY | starbreaker_nodes::HIDE_TRANSMISSION | starbreaker_nodes::HIDE_VOLUME | HIDE_SHADOW;
+        assert_eq!(hidden(objects[8].data) & !hidden(objects[0].data), only_camera);
+        assert_eq!([place(7, "loc"), place(8, "rot")], [[0.0; 3], [0.1, 0.2, 0.3]]);
+        let [x, y, distance] = place(8, "loc");
+        assert!(x == 0.0 && y == 0.0 && distance > 295.0 * 2.02, "behind all of the air: {distance}");
+        let disc = file_mesh(&on_ground, ptr_at(objects[8].data, layout("Object").offset("data"))).mesh.arrays.positions;
+        let radius = disc.iter().map(|point| point.iter().map(|axis| axis * axis).sum::<f32>().sqrt()).fold(0.0, f32::max);
+        assert!((radius / distance - 0.035_f32.sin()).abs() < 1e-5, "{radius}");
         let points = |object: usize| {
             let mesh = file_mesh(&on_ground, ptr_at(objects[object].data, layout("Object").offset("data")));
             mesh.mesh.arrays.positions

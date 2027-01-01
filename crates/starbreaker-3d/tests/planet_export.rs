@@ -334,6 +334,12 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         assert!((length(three(&record["origin"])) - radius - height).abs() < 1e-6);
         let sun = three(&record["sun_direction"]);
         assert!((length(sun) - 1.0).abs() < 1e-9 && sun[2] > 0.3, "{id}: it is day, {sun:?}");
+        // The light of the disc is that of the package of the star.
+        let disc = &scene["planet"]["sun"]["disc"];
+        assert_eq!(*disc, serde_json::json!({ "object": "Sun Disc", "light": three(&disc["light"]), "image": null }));
+        for (light, game) in three(&disc["light"]).into_iter().zip([18.0, 16.284, 14.525]) {
+            assert!((light - game).abs() < 0.001, "{id}: {disc}");
+        }
 
         let blend = BlendFile::parse(file(&path.replace("scene.json", "scene.blend"))).unwrap();
         let [body, ground] = [id.to_owned(), format!("{id} Area")].map(|name| StoredMesh::read(&blend, &name).unwrap().mesh);

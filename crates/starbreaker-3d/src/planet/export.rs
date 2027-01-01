@@ -25,11 +25,12 @@ use super::object_export::ObjectFiles;
 use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
 use super::sun::Sky;
-use super::{ColorMip, ObjectPlan, Planet, far_colors, planet_error};
+use super::star::find_star;
+use super::{ColorMip, ObjectPlan, Planet, far_colors, planet_error, stem};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, insert_json_file, normalize_source_path, replace_extension};
 use crate::pipeline::{DecomposedExport, ObjectAir};
-use crate::pipeline::blend_assembly::{AreaScene, BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, area_object, units};
+use crate::pipeline::blend_assembly::{AreaScene, BodySurface, METERS_PER_UNIT, Place, PlanetAir, PlanetBody, PlanetScene, SUN_DISC, SunDisc, SunLamp, area_object, units};
 use crate::skybox::export_world;
 
 /// How far from the centre the sun lamp stands, in radii. A sun lamp lights the same from each
@@ -137,6 +138,14 @@ fn export(
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
+    // The camera of an area looks at its sky, so the sun has a disc there.
+    let star = area.as_ref().map(|(_, area)| {
+        let container = &sky.sun.container;
+        let star = find_star(p4k, db, stem(container))?.ok_or_else(|| planet_error(container, "no star is in it"))?;
+        let image = star.export_image(p4k, &mut files)?;
+        let turn = area.star_turn(star.rotation);
+        Ok::<_, Error>((star, image, turn))
+    }).transpose()?;
     let place = |position: DVec3| Place { position: position.to_array(), rotation: facing(position.normalize()) };
     let (sky_image, sky_strength) = world_sky(&planet.container, &world)?;
     let scene = PlanetScene {
@@ -144,8 +153,9 @@ fn export(
         body: &planet.id,
         radius,
         body_rotation: body.rotation,
-        area: area.as_ref().zip(inside).map(|((_, area), air)| AreaScene {
+        area: area.as_ref().zip(inside).zip(star.as_ref()).map(|(((_, area), air), (star, image, turn))| AreaScene {
             body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, colors: area.colors(), air,
+            sun_disc: SunDisc { surface: star.nodes(image.as_deref()), rotation: *turn },
         }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),
@@ -180,6 +190,9 @@ fn export(
     }
     if let Some((_, area)) = &area {
         record["area"] = area.record(&area_object(&planet.id));
+    }
+    if let Some((star, image, _)) = &star {
+        record["sun"]["disc"] = json!({ "object": SUN_DISC, "light": star.light(), "image": image });
     }
     for (name, image) in [("inside", &light_inside), ("sky", &sky_inside)] {
         if let Some(image) = image {
