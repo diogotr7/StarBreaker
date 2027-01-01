@@ -387,7 +387,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use crate::pipeline::blend_assembly::planet_clouds::PlanetCloudVolume;
-    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, SunStep, TextureAtlas, Water};
+    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CloudSunMap, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, SunStep, TextureAtlas, Water};
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -496,6 +496,7 @@ mod tests {
             },
             air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, fog: None, sun: [4.5; 3] },
             edge: CloudEdgeRule { amplitude: 0.5, density_ramp: 1.0, density_falloff: 1.0, depth_falloff: 0.1, occlusion: 0.5 },
+            sun_map: CloudSunMap { weight: 10.0, deepest: 9.0, to_ground: true, near: None },
             local_length: 1.0,
         };
         let clouds = PlanetClouds {

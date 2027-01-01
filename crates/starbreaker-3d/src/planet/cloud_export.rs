@@ -9,12 +9,12 @@
 //! - what the clouds as a volume need ([`VolumeImages`]).
 
 use serde_json::{Value as Json, json};
-use starbreaker_nodes::{AirInside, CloudPhases};
+use starbreaker_nodes::{AirInside, CloudPhases, CloudSunMap};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::{Air, GAME_RADIUS};
 use super::air_images::AirImages;
-use super::cloud_images::{VolumeImages, edge_rule};
+use super::cloud_images::{VolumeImages, edge_rule, sun_map};
 use super::cloud_map::{CloudMap, texel_length};
 use super::cloud_volume::Volume;
 use super::clouds::{CloudRule, Map, VolumeClouds};
@@ -52,6 +52,7 @@ pub(super) struct CloudImages<'a> {
     turns_per_second: Option<f64>,
     /// `LocalAsymmetryEstimateUnitLength` in kilometres of the game.
     local_length: f64,
+    sun_map: CloudSunMap,
 }
 
 impl<'a> CloudImages<'a> {
@@ -97,6 +98,7 @@ impl<'a> CloudImages<'a> {
             volume,
             turns_per_second: clouds.moves().then(|| clouds.turns_per_second(planet.air_radius())),
             local_length: rule.local_length,
+            sun_map: sun_map(clouds, planet),
         }))
     }
 
@@ -115,7 +117,7 @@ impl<'a> CloudImages<'a> {
             turns_per_second: self.turns_per_second,
             volume: PlanetCloudVolume {
                 density: self.volume.density(self.clouds), air: inside, edge: edge_rule(self.clouds),
-                local_length: self.local_length,
+                sun_map: self.sun_map, local_length: self.local_length,
             },
             scatter: self.scatter,
             extinction: self.extinction,

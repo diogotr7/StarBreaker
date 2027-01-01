@@ -3831,8 +3831,8 @@ shows. Only what the camera sees directly has this air: a reflection of the sky 
 
 For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from there in 32 steps, with the noise at the level of 1 km of the game. Its change stands for that of all steps, so this
 part has noise. Fewer steps jump over clouds at a low sun, and the air in their shadow is then too bright: 8 steps gave twice the light of the game at 6 degrees (WOR-5077). What the air lets through does not change. A way to the sun in each step has no room in Cycles.
-Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: without it the materials need up to 219
-of the 255 numbers that Cycles has room for, and with it 95. With more than 255 Cycles draws nothing, and only the log says so ("out of SVM stack space").
+Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: Cycles has room for 255 numbers in a material. With it an
+area of microTech needs at most 113, and its clouds 109. Without it the ground and the clouds need more than 255: Cycles then draws nothing, and only the log says so ("out of SVM stack space").
 The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
 shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, where a camera in the air sees no clouds, for a camera outside the air, and in the air in front of placed objects.
 
@@ -4003,6 +4003,7 @@ The images are PNG files with 8 bits. Each channel is a linear number, **alpha t
 | `lean` | `turns`: the turn of both noises at the top, a part of a turn. `scale`, `bias`: `ShapeImpactScale` and `ShapeImpactBias`. |
 | `edge`, `occlusion` | `EdgeAlbedoControl` and `Ao`, for each kilometre of the game. |
 | `extinction_to_sun` | The largest of the three numbers of `clouds.extinction`. |
+| `sun_map` | How the game keeps the sunlight in the clouds, see "The depth to the sun" below. `weight`: `OpticalDensityWeight`. `deepest`: −ln(`FullShadowTransmittanceThreshold`). `to_ground`: the body has a low fog. `near`: `LocalShadows` with its `steps`, its `length` in metres and its `growth` (`Nonlinearity`), or `null` where it is off. |
 | `local_length` | `LocalAsymmetryEstimateUnitLength`, in metres. |
 | `phases` | The numbers of the octaves as the package uses them. `air_octaves` is `UseSunlightOctaveAttenuation`. |
 
@@ -4028,7 +4029,20 @@ The level of a noise for a length *l* between two pixels, in kilometres of the g
 It was not seen for a wind under 0, which only ArcCorp has.
 On microTech it moves nothing: its part is over 0 only for a shape value under 0.2, and each cloud of its type map has more. Pyro I and Pyro IV have the `MaxOffset` 0.
 
-**In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
+**The depth to the sun** of a point in the clouds (WOR-5097, WOR-5100). The game keeps the sunlight along each ray of the sun in a map, as only 4 cosine waves. So the light is smeared along the ray, and a cloud **behind** a point darkens that point too.
+The exact depth gives the clouds themselves 1.2 to 1.4 times the light of the game with the sun 6 degrees over the horizon. Lengths are kilometres of the game, along the ray of the sun that goes through the point:
+
+1. The waves start at the first cloud of the ray. They end at the ground if the ray meets it and `to_ground` is on, because the low fog counts as cloud there. If not they end at the last cloud of the ray. The case of a body with no low fog (`stanton2`, `pyro2`, `pyro5`, `ellis3`) is not
+   compared with the game.
+2. *t*(*x*) = exp(−*depth* / `weight`), with the depth from the sun to the part *x* of the way from that start to that end: the largest of the three numbers of `clouds.extinction` × the density × the way.
+3. *c*ₖ = 2 × the mean of (*t*(*x*) − 1) × cos(*k*π*x*) over that way, for *k* = 0 to 3. The value at *n* is *v* = 1 + (*c*₀ / 2 + Σ *c*ₖ cos(*k*π*n*)) × clamp(*n* / 0.01).
+4. *n* is the place that is `near.length` nearer to the sun than the point, held from 0 to 1. The depth of the map is −`weight` × ln(*v*), from 0 to `deepest`. With no cloud, or with *n* = 0, it is 0.
+5. On top comes the real depth of the last `near.length`, in `near.steps` steps. Their edges are at (2^(`near.growth` × part) − 1) / (2^`near.growth` − 1) of it, and each reads the density in its middle.
+
+`near.length` in kilometres of the game is that in the file × `game_kilometres`: GPU frames of `stanton1`, `stanton2` and `stanton4` have it. `pyro2` also has a running mean of the density along the ray
+(`OpticalDensityMovingExponentialAverageWeight` 0.3), which the package does not have.
+
+**In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_sun.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
 The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
 Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship, and for the rays that bring the light from all around to a surface in the air.
 Reflections, shadows and EEVEE have the flat layer.
@@ -4050,7 +4064,8 @@ Reflections, shadows and EEVEE have the flat layer.
 - A camera within the gap between a flat face and the exact sphere has the dome, so no height is without clouds.
 - There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. Each step waits for all
   that the one before it keeps (`Edge After Step`). **Keep that if you change the nodes**: without it Cycles has no room for the numbers of 32 steps, draws no clouds, and only the log says so ("out of SVM stack space").
-- Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 24 steps to the sun. Each of these steps waits for the one before it too (`Starts After`).
+- Two of the steps, picked at random by what they add to the picture, get the light of the sun. For the depth to the sun the group `SB Cloud To Sun` makes the 4 waves for that point, with no map: 32 steps from the top of the layer to
+  the point and 8 behind it, with the noise at the level of 2 km of the game, and then the steps near the point. Each of these steps waits for the one before it too (`Starts After`).
 - The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
   The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.
 - A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length

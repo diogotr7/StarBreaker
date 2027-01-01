@@ -255,6 +255,10 @@ pub(super) fn volume_clouds() -> Value {
             "ShapeNoiseMap": "textures/moon/s.tif", "ShapeNoiseMin": -0.5, "ShapeNoiseMax": 1.5, "ErosionNoiseMap": "textures/moon/h.dds",
             "MipBias": { "ShapeNoise": -1.0, "ErosionNoise": -2.0 },
         },
+        "Shadows": {
+            "OpticalDensityWeight": 8.0, "FullShadowTransmittanceThreshold": 0.001,
+            "LocalShadows": { "Enabled": true, "NumSteps": 3, "TotalDistance": 0.5, "Nonlinearity": 2.0 },
+        },
         "AtmosphereLuts": {
             "MinCloudHeightScale": 0.5, "MaxCloudHeightScale": 1.5, "BetaScale": 0.5, "Albedo": 0.7, "Coverage": 0.8, "DensityMean": 0.3,
             "DensityStd": 0.05, "DensityGradientControl": 4.0, "CloudPatchSize": 2.0,
@@ -293,6 +297,7 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     assert_eq!(clouds.wind, CloudWind { speed: 90.0, noise_ratio: 0.25 });
     assert_eq!(clouds.shape.lean, CloudLean { max_offset: 4.0, scale: -2.0, bias: 0.75 });
     assert_eq!((clouds.stencil.as_deref(), clouds.type_offset), (Some(r"Data\Textures\Moon\h.dds"), None));
+    assert_eq!(clouds.sun_map, SunMap { weight: 8.0, darkest: 0.001, near: SunMapNear { enabled: true, steps: 3, length: 0.5, growth: 2.0 } });
     assert_eq!(clouds.shape_noise, CloudNoise { path: r"Data\Textures\Moon\s.dds".into(), range: [-0.5, 1.5], level_bias: -1.0 });
     assert_eq!((clouds.erosion_noise.range, clouds.erosion_noise.level_bias), ([0.0, 1.0], -2.0));
 

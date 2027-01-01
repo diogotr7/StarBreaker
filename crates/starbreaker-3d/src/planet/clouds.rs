@@ -60,6 +60,7 @@ pub struct VolumeClouds {
     pub scattering: CloudScattering,
     pub shape: CloudShape,
     pub in_air: CloudsInAir,
+    pub sun_map: SunMap,
     pub wind: CloudWind,
 }
 
@@ -89,6 +90,32 @@ impl VolumeClouds {
     pub fn moves(&self) -> bool {
         self.wind.speed != 0.0
     }
+}
+
+/// How the game keeps the sunlight in the clouds: `Shadows` of the file. The nodes have the rule (`planet_clouds_sun.rs` of `starbreaker-nodes`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SunMap {
+    #[serde(rename(deserialize = "OpticalDensityWeight"))]
+    pub weight: f32,
+    /// The map does not go under this part of the light.
+    #[serde(rename(deserialize = "FullShadowTransmittanceThreshold"))]
+    pub darkest: f32,
+    #[serde(rename(deserialize = "LocalShadows"))]
+    pub near: SunMapNear,
+}
+
+/// The real steps over the last part of the way to a point. Where they are off the map goes to the point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SunMapNear {
+    #[serde(rename(deserialize = "Enabled"))]
+    pub enabled: bool,
+    #[serde(rename(deserialize = "NumSteps"))]
+    pub steps: u32,
+    /// In kilometres of the body: GPU frames of `stanton1`, `stanton2` and `stanton4` have it as `LocalShadowOffset` × `RangeDepth` (WOR-5100).
+    #[serde(rename(deserialize = "TotalDistance"))]
+    pub length: f32,
+    #[serde(rename(deserialize = "Nonlinearity"))]
+    pub growth: f32,
 }
 
 /// The mean cloud layer that the game puts into its table of the light that the air scatters many times (`AtmosphereLuts`). It is
