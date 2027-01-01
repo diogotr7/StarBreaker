@@ -76,7 +76,7 @@ pub(crate) fn sum(camera: [f64; 3], sight: [f64; 3], length: f64) -> [[f64; 3]; 
 fn shell() -> (Library, NodeTree) {
     let mut library = Library::default();
     let shell = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: RADIUS, top: AIR_INSIDE.top, mie_g: 0.5, sun: AIR_INSIDE.sun };
-    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE));
+    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE), None);
     (library, tree)
 }
 

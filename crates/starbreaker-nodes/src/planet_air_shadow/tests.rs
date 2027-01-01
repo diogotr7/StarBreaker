@@ -1,0 +1,234 @@
+//! The nodes against the same sum with many fine steps, each with its own way to the sun, for an even cloud.
+
+use std::f64::consts::{PI, TAU};
+
+use starbreaker_blend::node_tree::NodeTree;
+
+use super::*;
+use crate::has_setting;
+use crate::planet::tests::{Picture, Reader, AIR};
+use crate::planet_air_inside::tests::{light_at, picture, AIR_INSIDE, RADIUS};
+use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
+use crate::{AirShell, Ground, GroundAir, LightInside, PlanetSurface};
+
+const AXES: [u64; 3] = [0xE1, 0xE2, 0xE3];
+const EXTINCTION: [f64; 3] = [0.03, 0.02, 0.01];
+const COVER: f64 = 0.5;
+
+fn clouds() -> CloudShade<'static> {
+    // The noise does not count: the cloud is as dense as the maps say.
+    let density = CloudDensity { erosion: 0.0, shape_control: 1e6, detail: ByShape { scale: 1.0, bias: 0.0 }, ..CLOUDS };
+    CloudShade { density, extinction: EXTINCTION, sun_shell: AIR.shell, sun_axes: AXES, controls: CloudControls { object: 0xD1, volume: "clouds_3d", time: Some(("cloud_time", 0.25)) } }
+}
+
+fn shell() -> (Library, NodeTree) {
+    let mut library = Library::default();
+    let shell = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: RADIUS, top: AIR_INSIDE.top, mie_g: 0.5, sun: AIR_INSIDE.sun };
+    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE), Some(&clouds()));
+    (library, tree)
+}
+
+fn ground() -> (Library, NodeTree) {
+    let mut library = Library::default();
+    let ground = Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] };
+    let surface = PlanetSurface { ground, sea: None, reflectance: [0.03; 3], air: GroundAir { inside: Some(AIR_INSIDE), clouds: Some(clouds()), ..AIR } };
+    let tree = library.planet_tree(&mut PtrAlloc::new(0x1000), &surface);
+    (library, tree)
+}
+
+type Turn = [[f64; 3]; 3];
+
+/// The axes of an object that is turned by these parts of a turn around Z and then around X.
+fn axes(first: f64, second: f64) -> Turn {
+    let ((a, b), (c, d)) = ((TAU * first).sin_cos(), (TAU * second).sin_cos());
+    [[b, a * d, a * c], [-a, b * d, b * c], [0.0, -c, d]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+fn along(from: [f64; 3], way: [f64; 3], length: f64) -> [f64; 3] {
+    std::array::from_fn(|axis| from[axis] + way[axis] * length)
+}
+
+/// The places of the empties with these addresses, from the centre.
+fn empties(addresses: [u64; 3], axes: Turn) -> Vec<(u64, [f64; 3])> {
+    addresses.into_iter().zip(axes.map(|axis| axis.map(|part| part * RADIUS))).collect()
+}
+
+/// The light and what comes through for a point at `length` ground radii from the camera, by the label of the group. The sun is at +Z.
+fn seen((library, tree): &(Library, NodeTree), label: &str, [camera, sight]: [[f64; 3]; 2], length: f64, is_on: bool) -> [[f64; 3]; 2] {
+    let air = picture();
+    let [property, still, types, one] = [[0.5, 0.5, 1.0], [0.0, 1.0, 0.0], [COVER, 0.0, 0.0], [1.0; 3]].map(Picture::one);
+    let mut pictures = vec![("Cloud Property", &property), ("Cloud Still", &still), ("Cloud Types", &types), ("Cloud Types Alpha", &one)];
+    pictures.extend(["Cloud Shape Noise", "Cloud Shape Noise Alpha", "Cloud Erosion Noise", "Cloud Erosion Noise Alpha"].map(|label| (label, &one)));
+    pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &air)));
+    let point = along(camera, sight, length).map(|axis| axis * RADIUS);
+    let values = [("Clouds As Volume", [f64::from(is_on); 3]), ("Turn Of Clouds", [0.0; 3])];
+    let empties = empties(AXES, axes(0.2, 0.15));
+    let reader = Reader {
+        incoming: sight.map(|axis| -axis), view_distance: length * RADIUS, in_shell: point, empties: &empties, instance: &values, library: Some(library),
+        ..Reader::of_body(tree, point, &pictures)
+    };
+    let group = reader.node(label);
+    [0, 1].map(|output| reader.output((group, output)))
+}
+
+/// What clouds with the density [`COVER`] and this extinction to the sun change of the light, in fine steps.
+pub(crate) fn change(camera: [f64; 3], sight: [f64; 3], length: f64, extinction_to_sun: f64) -> [f64; 3] {
+    let crate::AirInside { rayleigh, mie, mie_g: g, mie_ramp: [start, distance], sun, .. } = AIR_INSIDE;
+    let layer = AIR_INSIDE.layer.unwrap();
+    let ramp = ((length - start) / distance).clamp(0.0, 1.0);
+    let cosine = sight[2];
+    let both = 1.0 + cosine * cosine;
+    let phases = [3.0 / (16.0 * PI) * both, ramp * 3.0 / (8.0 * PI) * (1.0 - g * g) / (2.0 + g * g) * both / (1.0 + g * g - 2.0 * g * cosine).powf(1.5)];
+    let (mut change, mut through, steps) = ([0.0; 3], [1.0; 3], 4000);
+    let step = length / f64::from(steps);
+    for index in 0..steps {
+        let point = along(camera, sight, step * (f64::from(index) + 0.5));
+        let radius = dot(point, point).sqrt();
+        let height = radius - 1.0;
+        let [thick, thin] = [rayleigh, mie].map(|part| (-height / part.scale).exp());
+        let absorbs = (-6.0 * ((height - layer.height) / layer.half_thickness).abs().powf(2.5)).exp();
+        let sunlight = light_at(LightInside::Mie, radius, point[2] / radius);
+
+        // To the sun, in kilometres of the game.
+        let [bottom, top] = CLOUDS.layer.map(|sphere| {
+            let sphere = sphere / CLOUDS.ground;
+            if radius < sphere { ((point[2] * point[2] - radius * radius + sphere * sphere).sqrt() - point[2]) * CLOUDS.ground } else { 0.0 }
+        });
+        let depth = ((top - bottom) * COVER * extinction_to_sun).min(11.5);
+        let (lets, m) = ((-depth).exp(), (point[2] / radius).clamp(0.0, 1.0));
+        let under = (2.0 + 3.0 * m + (2.0 - 3.0 * m) * (-0.75 * depth).exp()) / (4.0 + 3.0 * depth * m);
+        let more = m * (under - lets).clamp(0.0, 1.0) / (2.0 * PI);
+        for channel in 0..3 {
+            let [first, second] = [rayleigh.scatter[channel] * thick, mie.scatter[channel] * thin];
+            let source = (first * phases[0] + second * phases[1]) * (lets - 1.0) + (first + second * ramp) * more;
+            let extinction = rayleigh.extinction[channel] * thick + mie.extinction[channel] * thin + layer.extinction[channel] * absorbs;
+            change[channel] += through[channel] * source * sunlight[channel] * step * sun[channel];
+            through[channel] *= (-extinction * step).exp();
+        }
+    }
+    change
+}
+
+const SHADED: &str = "Air In Front With Shadow";
+
+/// The mean of many samples is the sum with a way to the sun in each step. The layer is from 0.0019 to 0.012 over the ground.
+#[test]
+fn the_picked_steps_stand_for_all() {
+    let shell = shell();
+    let up = [0.6, 0.0, 0.8];
+    for (height, sight, length) in [(0.0002, [0.0, 0.6, 0.8], 0.03), (0.0002, [-0.8, 0.0, 0.6], 0.2), (0.02, [-0.6, 0.0, -0.8], 0.019), (0.006, [0.0, 0.6, 0.8], 0.02)] {
+        let camera = up.map(|axis| axis * (1.0 + height));
+        let samples = 500;
+        let [mut with, mut plain] = [[0.0; 3]; 2];
+        for index in 0..samples {
+            // Other random numbers for nearly the same line.
+            let line = [camera, along(sight, [1e-7, 0.0, 0.0], f64::from(index))];
+            let [light, through] = seen(&shell, SHADED, line, length, true);
+            let [plain_light, plain_through] = seen(&shell, "Air In Front", line, length, true);
+            assert!((0..3).all(|channel| (through[channel] - plain_through[channel]).abs() < 1e-5), "{through:?}, not {plain_through:?}");
+            with = along(with, light, 1.0 / f64::from(samples));
+            plain = along(plain, plain_light, 1.0 / f64::from(samples));
+        }
+        let wanted = change(camera, sight, length, EXTINCTION[0]);
+        for channel in 0..3 {
+            let got = with[channel] - plain[channel];
+            assert!((got - wanted[channel]).abs() < 0.02 * plain[channel], "{height} {sight:?}: {got} and {wanted:?} of {plain:?}");
+        }
+        // The case says something: the clouds change more than the test lets pass.
+        assert!(wanted.iter().zip(plain).any(|(change, plain)| change.abs() > 0.06 * plain), "{height} {sight:?}: {wanted:?} of {plain:?}");
+    }
+}
+
+/// With the property of the clouds at 0 a camera in the air sees none of them, and no shadow of them.
+#[test]
+fn clouds_that_are_off_give_no_shadow() {
+    let line = [[0.6, 0.0, 0.8].map(|axis| axis * 1.0002), [0.0, 0.6, 0.8]];
+    let shell = shell();
+    let [off, plain, on] = [(SHADED, false), ("Air In Front", true), (SHADED, true)].map(|(label, is_on)| seen(&shell, label, line, 0.03, is_on));
+    let near = |one: [[f64; 3]; 2]| one.into_iter().flatten().zip(plain.into_iter().flatten()).all(|(one, plain)| (one - plain).abs() < 1e-5);
+    assert!(near(off) && !near(on), "{off:?}, {on:?} and {plain:?}");
+}
+
+/// The clouds have axes of their own: the user can turn them, and the shell of the air turns with the sun.
+#[test]
+fn the_line_of_sight_is_in_the_axes_of_the_clouds() {
+    let (own, of_clouds) = (axes(0.35, 0.1), axes(0.2, 0.15));
+    let (point, sight) = ([300.0, -500.0, 812.0], [0.36, 0.48, 0.8]);
+    let to_shell = |vector: [f64; 3]| -> [f64; 3] { std::array::from_fn(|part| (0..3).map(|axis| vector[axis] * own[axis][part]).sum()) };
+    let to_clouds = |vector: [f64; 3]| of_clouds.map(|axis| dot(axis, vector));
+    let both: Vec<_> = empties(AIR.sun_axes, own).into_iter().chain(empties(AXES, of_clouds)).collect();
+    let near = |got: [f64; 3], wanted: [f64; 3], size: f64| assert!((0..3).all(|axis| (got[axis] - wanted[axis]).abs() < 1e-9 * size), "{got:?}, not {wanted:?}");
+    // The mesh of the sky has the axes of the shell, and that of the ground its own.
+    for ((library, tree), in_shell, sight_in_shell) in [(ground(), to_shell(point), to_shell(sight)), (shell(), point, sight)] {
+        let reader = Reader { incoming: sight.map(|axis| -axis), in_shell, empties: &both, library: Some(&library), ..Reader::of_body(&tree, point, &[]) };
+        let of = |label: &str| reader.output((reader.node(label), 0));
+        near(of("Position In Clouds"), to_clouds(in_shell), RADIUS);
+        near(of("Sight In Clouds"), to_clouds(sight_in_shell), 1.0);
+        let group = reader.node(SHADED);
+        near(reader.input(group, 2), to_clouds([0.0, 0.0, 1.0]), 1.0);
+    }
+}
+
+/// A camera in the air sees no clouds in EEVEE, so the air has no shadow there.
+#[test]
+fn only_cycles_has_the_shadow() {
+    for (_, tree) in [shell(), ground()] {
+        let output = |in_cycles: bool| tree.nodes().iter().position(|node| node.idname() == "ShaderNodeOutputMaterial" && has_setting(node, "target", "CYCLES") == in_cycles).unwrap();
+        assert_eq!([true, false].map(|in_cycles| needs(&tree, output(in_cycles), |label| label == SHADED)), [true, false]);
+    }
+}
+
+/// If the node needs one with such a label.
+fn needs(tree: &NodeTree, node: usize, wanted: impl Fn(&str) -> bool) -> bool {
+    let (mut open, mut needs) = (vec![node], std::collections::BTreeSet::new());
+    while let Some(node) = open.pop() {
+        if needs.insert(node) {
+            open.extend(tree.links().filter(|(_, (to, _))| *to == node).map(|((from, _), _)| from));
+        }
+    }
+    needs.into_iter().any(|node| wanted(&tree.node_ref(node).label))
+}
+
+/// As for the light in `planet_air_inside/tests.rs`: else all steps keep what they picked for the second shader, and Cycles has no room for it.
+#[test]
+fn what_comes_through_waits_for_the_shadow() {
+    let (library, _) = shell();
+    let tree = &library.groups().find(|group| group.name() == "SB Air On Way With Shadow").unwrap().tree;
+    let end = tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+    assert!(needs(tree, tree.source((end, 1)).unwrap().0, |label| label == "Change By Clouds"));
+}
+
+/// All sockets that this one needs, in the same tree.
+fn sources(tree: &NodeTree, from: SocketRef) -> Vec<SocketRef> {
+    let (mut open, mut sources) = (vec![from], vec![]);
+    while let Some(socket) = open.pop() {
+        if !sources.contains(&socket) {
+            sources.push(socket);
+            open.extend((0..tree.node_ref(socket.0).inputs().len()).filter_map(|index| tree.source((socket.0, index))));
+        }
+    }
+    sources
+}
+
+/// Steps that do not wait for each other hold their numbers at the same time, and Cycles has no room for them: see [`Builder::start_after`].
+#[test]
+fn a_step_of_the_air_waits_for_the_one_before_it() {
+    let (library, _) = shell();
+    let tree = |name: &str| &library.groups().find(|group| group.name() == name).unwrap().tree;
+    let step = tree("SB Air Step With Shadow");
+    let end = step.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+    let start_after = 2 + PICKED.len();
+    let waits_for = sources(step, step.source((end, start_after)).unwrap());
+    for index in 0..start_after {
+        assert!(waits_for.contains(&step.source((end, index)).unwrap()), "output {index}");
+    }
+    let way = tree("SB Air On Way With Shadow");
+    let steps: Vec<usize> = (1..=12).map(|index| way.nodes().iter().position(|node| node.label == format!("Step {index}")).unwrap()).collect();
+    for pair in steps.windows(2) {
+        assert_eq!(way.source((pair[1], 2)), Some((pair[0], start_after)));
+    }
+}

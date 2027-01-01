@@ -34,6 +34,7 @@ use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
 use crate::planet::LINEAR;
 use crate::planet_air_inside::AirInside;
+use crate::planet_air_shadow::CloudShade;
 use crate::surface::TextureFile;
 
 /// The size of the images: chosen, not game data. A read between the texels is then within 2 % of
@@ -163,6 +164,8 @@ pub struct GroundAir<'a> {
     pub sun_axes: [u64; 3],
     /// The air between the ground and a camera inside it. `None`: the ground is only for a camera outside.
     pub inside: Option<AirInside<'a>>,
+    /// The clouds that shade that air, in Cycles.
+    pub clouds: Option<CloudShade<'a>>,
 }
 
 /// The light on the ground.
@@ -177,8 +180,9 @@ pub(crate) struct GroundLight {
 
 impl Library {
     /// The material of the shell: the light of the air over what is behind it. The inner side shows the sky of `inside` and lights
-    /// what is in the air, or does nothing without that. With `inside` the object must cast shadows: they dim the sun.
-    pub fn air_tree(&mut self, ptrs: &mut PtrAlloc, shell: &AirShell, inside: Option<&AirInside>) -> NodeTree {
+    /// what is in the air, or does nothing without that. With `inside` the object must cast shadows: they dim the sun. The sky has the shadow of `clouds`
+    /// in Cycles: EEVEE shows a camera in the air no clouds.
+    pub fn air_tree(&mut self, ptrs: &mut PtrAlloc, shell: &AirShell, inside: Option<&AirInside>, clouds: Option<&CloudShade>) -> NodeTree {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
         let layout = AirLayout::new(shell.top);
@@ -190,7 +194,7 @@ impl Library {
             Some(inside) => {
                 let coordinates = builder.add("ShaderNodeTexCoord");
                 let position = builder.output(coordinates, "Object");
-                let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into());
+                let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into(), None);
                 builder.shows_air(&seen)
             }
             None => (builder.clear(""), 0),
@@ -200,6 +204,15 @@ impl Library {
         let mut both = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
         if let Some(inside) = inside {
             both = builder.with_no_shadow(both);
+            let inner = match clouds {
+                Some(clouds) => {
+                    let position = builder.position_from(0);
+                    let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
+                    let seen = self.air_under_clouds(&mut builder, inside, clouds, [position, line.sight], axes);
+                    builder.shows_air(&seen)
+                }
+                None => inner,
+            };
             let inner = self.lights_inside(&mut builder, shell, inside, inner);
             let in_cycles = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
             self.cycles_output(&mut builder, in_cycles);
