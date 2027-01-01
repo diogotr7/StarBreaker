@@ -4181,8 +4181,15 @@ renders and for the 3D views in the rendered mode.
 - **One switch.** The compositor tree `Display` has a Switch node `Game Display or AgX`. On, the default, is the display of the game. Off is the AgX view of a new Blender
   file, equal to it within 0.01 of 255. No other setting changes: with the switch off the scene keeps the view transform `Standard`, because the tree takes its effect back.
 - **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
-  `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). For an area it is the sun through the air / 4 + the light of the sky,
-  at the height of the ground of its centre. For a whole body it is the sun / 4: the camera is in space. It does **not** follow when you turn the sun or change its strength.
+  `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). It is a number for
+  the camera and the sun of the package: it does **not** follow when you turn the sun, change its strength or move the camera.
+- **Light on the ground** (WOR-5032, `crates/starbreaker-3d/src/planet/light_meter.rs`). The game measures a small ball in the scene, and the side to the camera counts more.
+  Of a light from the direction `l` it takes the part `1/4 + c·l / 6`, where `c` is the way from the scene to the camera: 1/12 to 5/12. For an area the lights are the sun
+  through the air at the height of the camera, and the ground and the sky on all sides of the camera. The ground has its hills and its far colours, in the
+  sun and the light of the sky. For a whole body it is only the sun: the body itself is less than 1 % of the light there. A package from before WOR-5032 has
+  sun / 4 + the light of the sky, and sun / 4 for a whole body.
+- **The 3D view.** Through the camera a 3D view shows the display only inside the camera frame. The 3D view shows plants as plain white boxes (WOR-4696), and these boxes also
+  change the exposure there.
 - **The Auto Exposure button of the add-on** reads `Light On Ground` from this tree for its own meter. It turns the display on and sets the exposure of the view to 0, so
   that the scene has one exposure (WOR-5018). The add-on finds the tree by the input `Light On Ground` and the label `Game Display or AgX`: a change of these names changes `runtime/view_exposure.py` too.
 - **Chart.** The entities of the game with a `ColorGradientComponentParams` name the charts, each with a `priority` and a `radius` in metres around its container. The package has the one of the
@@ -4198,8 +4205,11 @@ Not as in the game, or not known:
 
 - The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not. So the disc of the sun in an area can be its brightest pixel.
   With a light of 16 added to pictures of microTech, the sun at 30, 6 and 1 degrees in a view of 70 degrees, the picture half of the meter moves by 0, 0 and 0.14 stops.
-- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`): the sun at the height of the camera, with its shadows, the sky, and the light probes of
-  the scene. The package has no probes, so it has less light and its picture is a little too bright. Light for the sun of the frame, game and package: `nyx1` 11.53 and 9.46, `stanton4` 0.405 and 0.294.
+- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`). Places in the shade of a hill get no sun, which makes its mean 2 to 5 % smaller.
+  The package has the value of a place in the sun, with no objects, no shadows and no air in front of the ground. With the camera and the sun of three frames, package and game:
+  `nyx1` 7.19 and 7.21, `stanton4` 0.450 and 0.427, `stanton2b` 0.501 and 0.514.
+- The game takes a picture of the ground and the sky (a light probe) when you arrive at a place, and it can do that before the ground has its colours. Then the picture of the
+  game is darker than that of the package: in one frame of Nyx I the light is 11.8, and about 9 by our rule (WOR-5048). The package has the light after the ground has loaded.
 - The exposure of the game moves slowly to a new value. The tree has the end value at once.
 - Bloom, lens flares and grain are not there.
 - `stanton1b` has two charts of one priority. The package takes the one with the smaller radius there; what the game does is not known.
@@ -4330,7 +4340,7 @@ area from the south, 25° down, or steeper where a hill is in the way. Both are 
 
 | Field | Meaning |
 | --- | --- |
-| `object` | Name of the object with the ground. |
+| `object` | Name of the object with the ground. Its mesh is in the body's own axes, from `origin`. The object has the turn to the axes of the scene. |
 | `latitude`, `longitude` | Of the centre, in degrees. |
 | `width`, `step` | Width of the square, and the distance from one point to the next. |
 | `points` | Points of the ground, with those of the rings. |

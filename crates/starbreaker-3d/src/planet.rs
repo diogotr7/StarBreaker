@@ -23,7 +23,7 @@
 //! of the game: [`Ground`] for a tech v4 body and [`GroundV5`] for a tech v5 body. [`named_places`] lists the places on it and [`find_place`] finds one.
 //! [`find_player`] finds the place of a player from the position that the game shows. [`plan_area`] makes an [`Area`] around a place
 //! and says what it costs, and [`export_planet_area`] writes the package with it: `area_export` puts the ground into the scene.
-//! [`GroundView`] draws the body and an area from above, to choose on.
+//! [`GroundView`] draws the body and an area from above, to choose on. `light_meter` works out the light that the exposure of the game reads there.
 //!
 //! [`ObjectRules`] places the rocks, trees and plants of an area where the game has them, and in a layer of its own the
 //! grass and the small stones. [`PlacedObjects`] is the list of them for the scene, with what their materials take from
@@ -55,6 +55,7 @@ mod far_colors;
 mod ground;
 mod ground_view;
 mod images;
+mod light_meter;
 mod material;
 mod object_export;
 mod objects;
