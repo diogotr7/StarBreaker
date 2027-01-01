@@ -3830,8 +3830,8 @@ shows. Only what the camera sees directly has this air: a reflection of the sky 
 1. The sunlight that the air scatters one time, Rayleigh and Mie, is multiplied by *T*. The light of the night is not.
 2. The light that is scattered many times gets sun × *m* × clamp(*F* − *T*, 0, 1) / 2π on top, with *F* = (2 + 3*m* + (2 − 3*m*) × exp(−0.75 *d*)) / (4 + 3 *d* *m*).
 
-For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from there in 32 steps, with the noise at the level of 1 km of the game. Its change stands for that of all steps, so this
-part has noise. Fewer steps jump over clouds at a low sun, and the air in their shadow is then too bright: 8 steps gave twice the light of the game at 6 degrees (WOR-5077). What the air lets through does not change. A way to the sun in each step has no room in Cycles.
+For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from a random place in it in 32 steps, with the noise at the level of 1 km of the game. Its change stands for that of all steps, so this
+part has noise. From the middle of the step the clear sky had hard edges where low fog changes the length of a step (WOR-5108). Fewer steps jump over clouds at a low sun, and the air in their shadow is then too bright: 8 steps gave twice the light of the game at 6 degrees (WOR-5077). What the air lets through does not change. A way to the sun in each step has no room in Cycles.
 Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: Cycles has room for 255 numbers in a material. With it an
 area of microTech needs at most 113, and its clouds 109. Without it the ground and the clouds need more than 255: Cycles then draws nothing, and only the log says so ("out of SVM stack space").
 The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
