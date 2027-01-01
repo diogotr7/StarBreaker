@@ -4108,8 +4108,9 @@ of the ground textures, see "Ground textures".
 - `<body> Area` is the ground: the square, and rings around it. `<body>` is the smooth rest of the sphere, with its centre far under the origin. The
   two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
   This package always has the three empties `<body> Sun X`, `Y` and `Z`: the haze over the ground finds the way to the sun with them.
-- `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages), so there is no glow around it. Cycles does not show a
-  lamp to the camera. It stands 3 radii of the body from the origin, behind the air and the clouds, and has the `angular_diameter` of the record there. So the
+- `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages), with no glow of its own. The soft ring
+  around it in the [display](#display) of the game is the local exposure: a dark pixel gets some of the light around it.
+  Cycles does not show a lamp to the camera. The disc stands 3 radii of the body from the origin, behind the air and the clouds, and has the `angular_diameter` of the record there. So the
   materials of the air and the clouds dim and colour it, and the ground hides it. Only the camera sees it: the lamp is the one light of the sun. Its parent,
   the hidden empty `Sun Disc Turn`, has the rotation of the lamp. A camera whose clip end is nearer than the disc does not show it. It has the light of the star, without `sun.altitude_factor`:
   what the game does with the disc on such a body (`nyx1`) was not compared with a frame.
