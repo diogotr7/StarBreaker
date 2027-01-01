@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{build_material_with_node_tree_and_properties, write_idprop_blocks, IdPropValue, Properties, PtrAlloc};
-use starbreaker_nodes::{lit_by_normal_alone, to_python_json, AirInside, Canvas, Library, Palette};
+use starbreaker_nodes::{lit_by_normal_alone, to_python_json, AirInside, Canvas, GroundFog, Library, Palette};
 use starbreaker_shadergraph::ShaderGraph;
 
 use super::decal_rules::Role;
@@ -538,7 +538,9 @@ impl SceneMaterials {
     pub(super) fn put_behind_air(&mut self, ptrs: &mut PtrAlloc, package: &Package) {
         let Some(object_air) = package.files.object_air else { return };
         let light = scene_library_blend_path(package.name, &object_air.image);
-        let air = AirInside { light: &light, ..object_air.air };
+        let fog_map = object_air.fog_map.as_deref().map(|path| scene_library_blend_path(package.name, path));
+        let fog = object_air.air.fog.zip(fog_map.as_deref()).map(|(fog, map)| GroundFog { map, ..fog });
+        let air = AirInside { light: &light, fog, ..object_air.air };
         // The addresses follow the order, so an export gives the same file each time.
         let mut materials: Vec<_> = self.materials.iter_mut().collect();
         materials.sort_by_key(|(name, _)| *name);
@@ -663,11 +665,18 @@ impl SceneMaterials {
             }
             Surface::Translated { template, translation, graph } => {
                 let mut tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));
-                // Grass keeps its exact shadows.
-                if let Some(scene) = package.files.object_air.filter(|_| key.is_cards && graph.outputs.grass.is_none()) {
+                // Grass keeps its exact shadows, and has its light on both sides already.
+                let cards = package.files.object_air.filter(|_| key.is_cards && graph.outputs.grass.is_none());
+                if let Some(scene) = cards {
+                    if !lit_by_normal_alone(graph) {
+                        self.library.light_cards_by_normal(ptrs, &mut tree);
+                    }
                     self.library.add_shadow_gap(ptrs, &mut tree, scene.shadow_texel);
                 }
-                let material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                let mut material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                if cards.is_some() {
+                    material.set_in_cycles(ptrs, "use_bump_map_correction", IdPropValue::Bool(false));
+                }
                 SceneMaterial { counted: missing_on_screen.unwrap_or(Counted::Translated), ..material }
             }
         };

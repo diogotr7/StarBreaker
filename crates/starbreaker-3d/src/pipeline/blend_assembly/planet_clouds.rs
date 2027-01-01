@@ -16,7 +16,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeGroup;
 use starbreaker_nodes::{
     cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShade, CloudShell, CloudVolume,
-    Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
+    GroundFog, Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
 use super::planet_scene::{Place, PlanetAir, PlanetScene, object, units};
@@ -32,9 +32,9 @@ pub(super) const CLOUD_TIME: &str = "cloud_time";
 pub(super) const CLOUD_VOLUME: &str = "clouds_3d";
 /// 1 if a camera outside the air sees the clouds as a volume, 0 for the flat layer: a custom property of the shell.
 pub(super) const CLOUD_VOLUME_SPACE: &str = "clouds_3d_space";
-/// The volume is for what the camera sees, also through glass. Light and reflections have the flat layer. The material ends the clouds at the first object that
-/// a Raycast node finds, which must not be one of these meshes.
-const HIDDEN_FROM: i16 = HIDE_DIFFUSE | HIDE_GLOSSY | HIDE_SHADOW | HIDE_RAYCAST;
+/// The volume is for what the camera sees, also through glass, and for the light from all around in the air. The sun lamp and reflections have the flat
+/// layer. The material ends the clouds at the first object that a Raycast node finds, which must not be one of these meshes.
+const HIDDEN_FROM: i16 = HIDE_GLOSSY | HIDE_SHADOW | HIDE_RAYCAST;
 /// The shell of the rest is this much further out than the top shell, in metres, so that no ray meets both at the same place.
 const REST_GAP: f64 = 3.0;
 
@@ -196,7 +196,10 @@ impl PlanetScene<'_> {
     ) -> Result<Vec<u64>, Error> {
         let density = &volume.density;
         let air = self.from_package(volume.air.light);
-        let volume = CloudVolume { air: AirInside { light: &air, ..volume.air }, ..*volume };
+        let fog_map = volume.air.fog.map(|fog| self.from_package(fog.map));
+        // The volume has the axes of the body itself, so the fog needs no empties here.
+        let fog = volume.air.fog.zip(fog_map.as_deref()).map(|(fog, map)| GroundFog { map, ..fog });
+        let volume = CloudVolume { air: AirInside { light: &air, fog, ..volume.air }, ..*volume };
         let meters = volume.air.ground_radius * METERS_PER_UNIT / density.ground;
         let [bottom, top] = density.layer.map(|radius| radius * meters);
         let top = radius_around(top);
@@ -225,7 +228,12 @@ impl PlanetScene<'_> {
                 Some((name, modifier)) => Shows::Modified { ptr: mesh, name, modifier },
                 None => Shows::Mesh { ptr: mesh, slots: &[0] },
             };
-            let object = SceneObject { parent: layer, hidden_from: HIDDEN_FROM, index: kind.index(), ..object(&name, shows, Place::default()) }.write(ptrs, blocks);
+            let hidden_from = match kind {
+                CloudMesh::Inner | CloudMesh::Top => HIDDEN_FROM,
+                // A ray for the light from all around starts at any place, and the dome is only around the camera. In space it has the flat layer.
+                CloudMesh::Dome | CloudMesh::Space => HIDDEN_FROM | HIDE_DIFFUSE,
+            };
+            let object = SceneObject { parent: layer, hidden_from, index: kind.index(), ..object(&name, shows, Place::default()) }.write(ptrs, blocks);
             match radius {
                 Some(radius) => write_sphere(ptrs, blocks, mesh, &name, units(radius), material),
                 // The modifier makes the mesh.

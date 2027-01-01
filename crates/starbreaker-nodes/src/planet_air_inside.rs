@@ -11,13 +11,15 @@
 //! The nodes are three groups: the way from the camera to the point, in it a way with a known start and length, which the clouds use
 //! too ([`Library::air_on_way`]), and in that one step of the sum. The first gives no light and
 //! lets all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
-//! from the camera: such a ray finds the light of the sky in the shell ([`crate::planet_sky_light`]). A placed object gets them in its
+//! from the camera: such a ray finds the light of the sky in the shell ([`crate::planet_sky_light`]). With clouds a diffuse ray has the air too, from
+//! the place where it starts. A placed object gets them in its
 //! own material ([`crate::object_air`]).
 //!
 //! The steps are short near the lowest point of the way, where the air is dense: the way from there grows with the square
 //! of the step.
 //!
 //! On a body with clouds the three groups are there a second time, with the shadow of the clouds in the air ([`crate::planet_air_shadow`]).
+//! On a body with low fog each step has that too ([`crate::planet_air_fog`]). All directions are then in the axes of the body.
 
 use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue};
 use starbreaker_blend::PtrAlloc;
@@ -26,6 +28,7 @@ use crate::builder::{group_node_name, Builder, Operand};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet_air::{side_of, AirSeen};
+use crate::planet_air_fog::{GroundFog, Scatters};
 use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS, START_AFTER};
 use crate::planet_clouds_volume::SPREAD;
 
@@ -73,6 +76,7 @@ pub struct AirInside<'a> {
     /// The Mie light starts at the first length of the way, and is whole after the second one more. That one is 0 where all ways have it.
     pub mie_ramp: [f64; 2],
     pub layer: Option<AirLayer>,
+    pub fog: Option<GroundFog<'a>>,
     /// The light of the sun lamp times the tint of the air.
     pub sun: [f64; 3],
 }
@@ -137,6 +141,16 @@ const STEP_INPUTS: [&str; 14] = [
 ];
 /// The first of them that is a vector.
 const LIGHT_BEFORE: usize = 12;
+/// The inputs after them that only the low fog needs. The first three are vectors: the line of sight, and [`Builder::loss_sun`].
+const FOG_INPUTS: [&str; 4] = ["Camera", "Sight", "Loss Sun", "Fog Phase"];
+
+/// The inputs of the group of one step, before those of [`PICK_INPUTS`].
+fn step_inputs(air: &AirInside) -> Vec<(&'static str, SocketValue)> {
+    let socket = |name, is_vector| (name, if is_vector { SocketValue::Vector([0.0; 3]) } else { SocketValue::Float(0.0) });
+    let own = STEP_INPUTS.into_iter().enumerate().map(|(index, name)| socket(name, index >= LIGHT_BEFORE));
+    let of_fog = FOG_INPUTS.into_iter().enumerate().map(|(index, name)| socket(name, index < 3)).filter(|_| air.fog.is_some());
+    own.chain(of_fog).collect()
+}
 
 impl Library {
     /// The air between the camera and the point `position`, from the centre of the body in units of the mesh. `sight` is
@@ -178,13 +192,28 @@ impl Library {
         let distance = builder.output(node, "View Distance");
         let distance = builder.number("MULTIPLY", &[distance.into(), (1.0 / air.ground_radius).into()], "Way To Point");
         let position = builder.scaled(position.into(), (1.0 / air.ground_radius).into(), "Position");
+        let (distance, bounces) = match &shade {
+            Some(shade) => {
+                let bounces = builder.sees_all_around(shade.is_on);
+                // The camera is not where such a ray starts.
+                let node = builder.add("ShaderNodeLightPath");
+                let length = builder.output(node, "Ray Length");
+                let length = builder.number("MULTIPLY", &[length.into(), (1.0 / air.ground_radius).into()], "");
+                (builder.between(distance, length, bounces, "Way To Point Or Of Ray"), Some(bounces))
+            }
+            None => (distance, None),
+        };
         let back = builder.scaled(sight.into(), distance.into(), "");
         let camera = builder.vector("SUBTRACT", &[position.into(), back.into()], "Camera");
         let radius_squared = builder.measure("DOT_PRODUCT", &[camera.into(), camera.into()], "Radius Squared");
         let is_inside = builder.number("GREATER_THAN", &[(air.top * air.top).into(), radius_squared.into()], "Camera In Air");
         let node = builder.add("ShaderNodeLightPath");
         let is_camera_ray = builder.output(node, "Is Camera Ray");
-        let shows = builder.number("MULTIPLY", &[is_inside.into(), is_camera_ray.into()], "");
+        let sees = match bounces {
+            Some(bounces) => builder.number("MAXIMUM", &[is_camera_ray.into(), bounces.into()], "Sees Air"),
+            None => is_camera_ray,
+        };
+        let shows = builder.number("MULTIPLY", &[is_inside.into(), sees.into()], "");
         // A way with no length has no light and lets all through.
         let way = builder.number("MULTIPLY", &[distance.into(), shows.into()], "Way");
         let seen = self.air_on_way(&mut builder, air, [camera, sight], to_sun.into(), way, shade.as_ref());
@@ -216,6 +245,11 @@ impl Library {
         let [rayleigh_phase, mie_phase] = builder.phases(to_sun, air.mie_g);
         let ramp = builder.mie_ramp(way, air.mie_ramp);
         let mie_phase = builder.number("MULTIPLY", &[mie_phase.into(), ramp], "Mie Phase");
+        let of_fog: Vec<Operand> = air.fog.map_or_else(Vec::new, |fog| {
+            let [_, phase] = builder.phases(to_sun, fog.mie_g);
+            let phase = builder.number("MULTIPLY", &[phase.into(), ramp], "Fog Phase");
+            vec![camera.into(), sight.into(), builder.loss_sun(&fog, sun), phase.into()]
+        });
 
         let lowest = builder.number("MULTIPLY", &[along.into(), (-1.0).into()], "");
         let lowest = builder.number("MAXIMUM", &[lowest.into(), 0.0.into()], "");
@@ -241,17 +275,17 @@ impl Library {
                 from, to, start.into(), rate.into(), lowest.into(), radius_squared.into(), along.into(), sun_height.into(), to_sun.into(), rayleigh_phase.into(),
                 mie_phase.into(), ramp, light, through,
             ];
-            values.into_iter().enumerate().for_each(|(input, value)| builder.connect(value, (node, input)));
+            values.into_iter().chain(of_fog.iter().copied()).enumerate().for_each(|(input, value)| builder.connect(value, (node, input)));
             seen = [(node, 0).into(), (node, 1).into()];
             if let Some(seed) = seed {
                 let more = [seed.into(), (index as f64).into()].into_iter().chain(picked);
-                more.enumerate().for_each(|(input, value)| builder.connect(value, (node, STEP_INPUTS.len() + input)));
+                more.enumerate().for_each(|(input, value)| builder.connect(value, (node, STEP_INPUTS.len() + of_fog.len() + input)));
                 picked = std::array::from_fn(|output| (node, 2 + output).into());
                 start = (node, 2 + PICKED.len());
             }
         }
         if let Some(shade) = &shade {
-            let change = self.light_lost_in_shade(&mut builder, shade, [camera, sight, sun], picked);
+            let change = self.light_lost_in_shade(&mut builder, air, shade, [camera, sight, sun], picked);
             seen[0] = builder.vector("ADD", &[seen[0], change.into()], "Light With Shadow").into();
         }
         let light = builder.vector("MULTIPLY", &[seen[0], air.sun.into()], "Air Light");
@@ -269,7 +303,8 @@ impl Library {
     /// With `picks` it also keeps what the shadow of the clouds needs.
     fn step_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside, picks: bool) -> usize {
         let (vector, float) = (SocketValue::Vector([0.0; 3]), SocketValue::Float(0.0));
-        let mut inputs: Vec<_> = STEP_INPUTS.iter().enumerate().map(|(index, name)| (*name, if index < LIGHT_BEFORE { float } else { vector })).collect();
+        let mut inputs = step_inputs(air);
+        let first_pick = inputs.len();
         let mut outputs = vec![("Light", vector), ("Through", vector)];
         if picks {
             inputs.extend([&PICK_INPUTS[..], &PICKED].into_iter().flat_map(picked_sockets));
@@ -312,14 +347,33 @@ impl Library {
             let absorbs = builder.absorbs(height, &layer);
             extinction = builder.vector("ADD", &[extinction.into(), absorbs.into()], "Extinction With Layer");
         }
-
-        let from_rayleigh = builder.scaled(rayleigh_light.into(), rayleigh_phase.into(), "");
-        let from_rayleigh = builder.vector("ADD", &[from_rayleigh.into(), many.into()], "");
-        let from_mie = builder.scaled(mie_light.into(), mie_phase.into(), "");
-        let many = builder.scaled(many.into(), ramp.into(), "");
-        let from_mie = builder.vector("ADD", &[from_mie.into(), many.into()], "");
-        let from_mie = builder.vector("MULTIPLY", &[from_mie.into(), mie[0].into()], "");
-        let source = builder.vector("MULTIPLY_ADD", &[from_rayleigh.into(), rayleigh[0].into(), from_mie.into()], "Scattered Light");
+        let own = [(rayleigh[0], rayleigh_phase.into(), 1.0.into()), (mie[0], mie_phase.into(), ramp.into())].map(|(scatter, phase, even)| Scatters { scatter, phase, even });
+        let in_fog = air.fog.map(|fog| {
+            let [camera, sight, loss_sun, phase] = std::array::from_fn(|index| (input, STEP_INPUTS.len() + index));
+            let place = builder.scaled(sight.into(), way.into(), "");
+            let place = builder.vector("ADD", &[camera.into(), place.into()], "Place");
+            let here = self.fog_at(&mut builder, &fog, place, height, loss_sun.into());
+            let mut all = own.to_vec();
+            for ((part, density), (phase, even)) in fog.parts().into_iter().zip(here.density).zip([(own[0].phase, own[0].even), (phase.into(), ramp.into())]) {
+                let Some(part) = part else { continue };
+                let [scatter, more] = [part.scatter, part.extinction].map(|coefficient| builder.scaled(coefficient.into(), density.into(), ""));
+                extinction = builder.vector("ADD", &[extinction.into(), more.into()], "Extinction With Fog");
+                all.push(Scatters { scatter, phase, even });
+            }
+            builder.light_in_fog(&fog, &here, &all, [rayleigh_light, mie_light, many], sun_height)
+        });
+        let source = match &in_fog {
+            Some(fog) => fog.source,
+            None => {
+                let from_rayleigh = builder.scaled(rayleigh_light.into(), rayleigh_phase.into(), "");
+                let from_rayleigh = builder.vector("ADD", &[from_rayleigh.into(), many.into()], "");
+                let from_mie = builder.scaled(mie_light.into(), mie_phase.into(), "");
+                let many = builder.scaled(many.into(), ramp.into(), "");
+                let from_mie = builder.vector("ADD", &[from_mie.into(), many.into()], "");
+                let from_mie = builder.vector("MULTIPLY", &[from_mie.into(), mie[0].into()], "");
+                builder.vector("MULTIPLY_ADD", &[from_rayleigh.into(), rayleigh[0].into(), from_mie.into()], "Scattered Light")
+            }
+        };
 
         // The light of a step with a constant density.
         let depth = builder.scaled(extinction.into(), length.into(), "");
@@ -334,13 +388,10 @@ impl Library {
         if picks {
             // The light of the night is not that of the sun, so this is the band of the Mie part for both.
             let sun = builder.vector("MULTIPLY", &[weight.into(), mie_light.into()], "");
-            let [direct, even] = [[rayleigh_phase.into(), mie_phase.into()], [1.0.into(), ramp.into()]].map(|parts: [Operand; 2]| {
-                let [rayleigh, mie] = [(rayleigh[0], parts[0]), (mie[0], parts[1])].map(|(scatter, part)| builder.scaled(scatter.into(), part, ""));
-                let scatter = builder.vector("ADD", &[rayleigh.into(), mie.into()], "");
-                builder.vector("MULTIPLY", &[scatter.into(), sun.into()], "")
-            });
-            let [seed, step] = std::array::from_fn(|index| (input, STEP_INPUTS.len() + index));
-            let before = std::array::from_fn(|index| (input, STEP_INPUTS.len() + PICK_INPUTS.len() + index));
+            let scattered = in_fog.map_or_else(|| builder.scattered(&own), |fog| fog.scattered);
+            let [direct, even] = scattered.map(|scatter| builder.vector("MULTIPLY", &[scatter.into(), sun.into()], ""));
+            let [seed, step] = std::array::from_fn(|index| (input, first_pick + index));
+            let before = std::array::from_fn(|index| (input, first_pick + PICK_INPUTS.len() + index));
             let picked = builder.pick_step([seed, step], before, &SunlitStep { way, direct, even });
             picked.into_iter().enumerate().for_each(|(index, value)| builder.link(value, (output, 2 + index)));
             let start = builder.start_after([light, through], picked, start);
@@ -360,8 +411,8 @@ impl Library {
     }
 
     /// The light of the sun and that of the sky on flat ground at `position`, from the centre of the body in units of the mesh, in axes with
-    /// the sun at +Z.
-    pub(crate) fn light_at_height(&mut self, builder: &mut Builder, air: &AirInside, position: SocketRef) -> [SocketRef; 2] {
+    /// the sun at +Z. `shell` is the address of their object, or 0 in its own material.
+    pub(crate) fn light_at_height(&mut self, builder: &mut Builder, air: &AirInside, position: SocketRef, shell: u64) -> [SocketRef; 2] {
         let position = builder.scaled(position.into(), (1.0 / air.ground_radius).into(), "Position To Sun");
         let square = builder.measure("DOT_PRODUCT", &[position.into(), position.into()], "");
         let radius = builder.number("SQRT", &[square.into()], "Radius");
@@ -370,7 +421,11 @@ impl Library {
         let place = builder.place_inside(air, square, radius, sun_height);
         let sun = builder.in_height_band(air, place, LightInside::Mie as usize, BANDS);
         let sky = builder.in_height_band(air, place, 0, 1);
-        [(air.light, sun, "Sun Through Air"), (air.sky, sky, "Sky Light")].map(|(path, address, label)| self.air_image(builder, path, address, label))
+        let [sun, sky] = [(air.light, sun, "Sun Through Air"), (air.sky, sky, "Sky Light")].map(|(path, address, label)| self.air_image(builder, path, address, label));
+        let Some(fog) = air.fog.filter(|fog| fog.dims_sun) else { return [sun, sky] };
+        let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
+        let height = builder.number("MAXIMUM", &[height.into(), 0.0.into()], "Height");
+        [self.sun_under_fog(builder, &fog, [position, height, sun_height, sun], shell), sky]
     }
 }
 

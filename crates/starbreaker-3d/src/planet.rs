@@ -14,6 +14,7 @@
 //! [`export_planet`] writes the package of a body: `sun` finds the star and the place of the
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
 //! `air` works out the light of the air, and `air_images` puts it into images.
+//! `ground_fog` has the low fog in that air.
 //! `sea` reads the sea, of ice or water, and `sea_snow` works out the snow on its ice.
 //! `chart` finds the colour chart of the game at the camera.
 //! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat, `cloud_images` has the images
@@ -53,6 +54,7 @@ mod detail;
 mod export;
 mod far_colors;
 mod ground;
+mod ground_fog;
 mod ground_view;
 mod images;
 mod light_meter;
@@ -82,6 +84,7 @@ pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors, middle_colors};
 pub use ground::{Area, AreaCost, BodyGround, Ground, GroundColors, GroundSettings, GroundV5, GroundV5Settings, plan_area};
+pub use ground_fog::{FogDissipation, FogGradient, FogHeights, FogMie, FogRayleigh, FogTextures, GroundFog};
 pub use ground_view::{GroundView, Picture};
 pub use material::SurfaceMaterial;
 pub use objects::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, ObjectRules, ObjectRulesV5, ScatteredObject, plan_objects};
@@ -147,6 +150,7 @@ pub struct Planet {
     pub ocean: Option<Ocean>,
     pub cloud_layer: Option<CloudLayer>,
     pub volume_clouds: Option<VolumeClouds>,
+    pub ground_fog: Option<GroundFog>,
 }
 
 impl Planet {
@@ -373,7 +377,7 @@ fn read_text(p4k: &MappedP4k, entry: &P4kEntry) -> Result<Option<(String, Vec<u8
 
 /// `v5` is the text of `source` for a tech v5 body, which has more settings of its ground.
 fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: Option<&[u8]>) -> Result<Planet, Error> {
-    let ale::Data { general, atmosphere, clouds, volume_clouds, ocean, near_colors, bedrock_colors, splat_size, object_presets, ground_textures } =
+    let ale::Data { general, atmosphere, clouds, volume_clouds, ground_fog, ocean, near_colors, bedrock_colors, splat_size, object_presets, ground_textures } =
         source.data;
     let sphere = general.sphere;
     if !(sphere.radius.is_finite() && sphere.radius > 0.0) {
@@ -436,6 +440,10 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             })
         })
         .transpose()?;
+    let mut ground_fog = GroundFog::parse(ground_fog).map_err(|error| planet_error(file, format!("groundFogParams: {error}")))?;
+    if let Some(FogTextures { map }) = ground_fog.as_mut().map(|fog| &mut fog.textures) {
+        *map = image_path(p4k, file, "globalHeightMap", map)?;
+    }
     let surface = SurfaceMaterial::load(p4k, file, &sphere.material)?;
     let v5 = v5.map(|json| GroundV5Settings::load(p4k, file, json, &surface.path)).transpose()?;
     Ok(Planet {
@@ -484,6 +492,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
         ocean,
         cloud_layer,
         volume_clouds,
+        ground_fog,
     })
 }
 

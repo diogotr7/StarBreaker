@@ -12,13 +12,15 @@
 //! each side: the surface for the side of the viewer, and a Translucent BSDF for the other. Cycles also dims the
 //! light by the angle between the normal and the face, and only a setting of the material stops that
 //! ([`lit_by_normal_alone`]). The box of a model that is a grid of pictures ([`is_picture_box`]) is the same: its
-//! faces are not those of the object in the picture. A leaf keeps the setting: its normal is near that of its face.
+//! faces are not those of the object in the picture. A leaf keeps the setting: its normal is near that of its face. The
+//! cards of a far tree, which have a picture of many leaves, also need the direction of the sun (`card_light.rs`).
 
 use starbreaker_blend::node_tree::SocketRef;
 
 use starbreaker_shadergraph::ShaderGraph;
 
 use crate::builder::Builder;
+use crate::card_light::Sides;
 use crate::group_copy::{named_input, Fed};
 
 /// The node of the light through a sheet.
@@ -67,7 +69,8 @@ impl Builder<'_> {
     /// which the normal leans, the shader keeps the normal and all the colour. On the other side the nearest normal that gets
     /// light there lies in the face. It has the share `1 - |lean|`, where `lean` is the cosine between the normal and that of
     /// the face: then the two sides together get all the light of an even sky, `(1 + |lean|) / 2` and `(1 - |lean|) / 2`.
-    pub(crate) fn light_from_both_sides(&mut self, shader: SocketRef, lighting: usize) -> SocketRef {
+    /// `knows_sun`: the direction of the sun changes these shares (`card_light.rs`).
+    pub(crate) fn light_from_both_sides(&mut self, shader: SocketRef, lighting: usize, knows_sun: bool) -> SocketRef {
         let [albedo, normal, reflectance] = ["Albedo", "Normal", "Reflectance"].map(|name| self.fed(lighting, name));
         // With no link the normal is that of the mesh: no light comes from behind it.
         let Fed::Link(normal) = normal else { return shader };
@@ -81,14 +84,7 @@ impl Builder<'_> {
         let near = self.vector("ADD", &[normal.into(), push.into()], "");
         let near = self.vector("NORMALIZE", &[near.into()], "Normal, Side Of The Viewer");
         let share = self.number("ADD", &[1.0.into(), lean.into()], "");
-        let share = self.number("MINIMUM", &[share.into(), 1.0.into()], "Share, Side Of The Viewer");
-        let colour = self.vector_math("MULTIPLY", 2, "Albedo, Side Of The Viewer");
-        self.feed(albedo, (colour, 0));
-        self.link(share, (colour, 1));
-        for (name, from) in [("Albedo", (colour, 0)), ("Normal", near)] {
-            let input = named_input(self.tree, lighting, name).expect("each lighting group has the inputs of a surface");
-            self.tree.relink(self.ptrs, from, input);
-        }
+        let near_share = self.number("MINIMUM", &[share.into(), 1.0.into()], "Share, Side Of The Viewer");
 
         // A Translucent BSDF takes the light from behind its normal.
         let excess = self.number("ADD", &[lean.into(), LEAN.into()], "");
@@ -97,9 +93,21 @@ impl Builder<'_> {
         let far = self.vector("SUBTRACT", &[push.into(), normal.into()], "");
         let far = self.vector("NORMALIZE", &[far.into()], "Normal, Other Side, Turned");
         let share = self.number("SUBTRACT", &[1.0.into(), lean.into()], "");
-        let share = self.number("MINIMUM", &[share.into(), 1.0.into()], "Share, Other Side");
+        let far_share = self.number("MINIMUM", &[share.into(), 1.0.into()], "Share, Other Side");
+
+        let sides = Sides { normal, face, lean, normals: [near, far], shares: [near_share, far_share] };
+        let [near_share, far_share] = if knows_sun { self.shares_by_sun(&sides) } else { sides.shares };
+
+        let colour = self.vector_math("MULTIPLY", 2, "Albedo, Side Of The Viewer");
+        self.feed(albedo, (colour, 0));
+        self.link(near_share, (colour, 1));
+        for (name, from) in [("Albedo", (colour, 0)), ("Normal", near)] {
+            let input = named_input(self.tree, lighting, name).expect("each lighting group has the inputs of a surface");
+            self.tree.relink(self.ptrs, from, input);
+        }
+
         let diffuse = self.diffuse_share(lighting, reflectance);
-        let share = self.number("MULTIPLY", &[share.into(), diffuse.into()], "");
+        let share = self.number("MULTIPLY", &[far_share.into(), diffuse.into()], "");
         let colour = self.vector_math("MULTIPLY", 2, "Albedo, Other Side");
         self.feed(albedo, (colour, 0));
         self.link(share, (colour, 1));
@@ -141,7 +149,7 @@ impl Builder<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use rustc_hash::FxHashMap;
     use serde_json::{json, Map, Value};
     use starbreaker_blend::node_tree::NodeTree;
@@ -156,7 +164,7 @@ mod tests {
     }
 
     /// The material of a graph with these outputs, and the groups that it uses.
-    fn made(changes: Value) -> (Library, NodeTree) {
+    pub(crate) fn made(changes: Value) -> (Library, NodeTree) {
         let mut graph = json!({
             "contract_version": starbreaker_shadergraph::CONTRACT_VERSION,
             "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},

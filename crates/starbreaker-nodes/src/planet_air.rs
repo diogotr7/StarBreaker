@@ -193,8 +193,14 @@ impl Library {
         let inner = match inside {
             Some(inside) => {
                 let coordinates = builder.add("ShaderNodeTexCoord");
-                let position = builder.output(coordinates, "Object");
-                let seen = self.air_in_front(&mut builder, inside, position, line.sight, [0.0, 0.0, 1.0].into(), None);
+                let mut way = [builder.output(coordinates, "Object"), line.sight];
+                let mut sun = Operand::from([0.0, 0.0, 1.0]);
+                if let Some(fog) = inside.fog {
+                    let axes = builder.axes_in_shell(0, fog.sun_axes);
+                    way = [(way[0], "Position On Body"), (way[1], "Sight On Body")].map(|(vector, label)| builder.from_shell(vector, axes, label));
+                    sun = builder.way_to_sun(0, fog.sun_axes).into();
+                }
+                let seen = self.air_in_front(&mut builder, inside, way[0], way[1], sun, None);
                 builder.shows_air(&seen)
             }
             None => (builder.clear(""), 0),
@@ -204,16 +210,17 @@ impl Library {
         let mut both = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
         if let Some(inside) = inside {
             both = builder.with_no_shadow(both);
-            let inner = match clouds {
+            let (inner, clouds_on) = match clouds {
                 Some(clouds) => {
                     let position = builder.position_from(0);
                     let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
                     let seen = self.air_under_clouds(&mut builder, inside, clouds, [position, line.sight], axes);
-                    builder.shows_air(&seen)
+                    let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume");
+                    (builder.shows_air(&seen), Some(is_on))
                 }
-                None => inner,
+                None => (inner, None),
             };
-            let inner = self.lights_inside(&mut builder, shell, inside, inner);
+            let inner = self.lights_inside(&mut builder, shell, inside, inner, clouds_on);
             let in_cycles = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
             self.cycles_output(&mut builder, in_cycles);
         }
@@ -255,7 +262,7 @@ impl Library {
         builder.tree.node_mut(coordinates).id_ptr = air.shell;
         let position = builder.output(coordinates, "Object");
         let [sun, sky] = match &air.inside {
-            Some(inside) => self.light_at_height(builder, inside, position),
+            Some(inside) => self.light_at_height(builder, inside, position, air.shell),
             None => {
                 let up = builder.vector("NORMALIZE", &[position.into()], "Up To Sun");
                 let sun_height = builder.split("ShaderNodeSeparateXYZ", up)[2];

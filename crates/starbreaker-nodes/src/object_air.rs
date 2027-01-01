@@ -36,10 +36,7 @@ impl Library {
     /// Put the finished `tree` of a material behind the air of its planet. `false`: it has no lighting group, and does not
     /// change. The surface then has a glow for the camera: Cycles must not take its faces for lamps.
     pub fn put_behind_air(&mut self, ptrs: &mut PtrAlloc, tree: &mut NodeTree, air: &AirInside) -> bool {
-        let surfaces: Vec<(usize, usize)> = tree.nodes().iter().enumerate()
-            .filter_map(|(node, data)| Some((node, self.with_ptr(data.id_ptr).filter(|_| data.id_ptr != 0)?)))
-            .filter(|(_, group)| self.groups[*group].name().starts_with(SURFACE_GROUP_PREFIX))
-            .collect();
+        let surfaces = self.surfaces(tree);
         if surfaces.is_empty() {
             return false;
         }
@@ -93,8 +90,16 @@ impl Library {
         true
     }
 
+    /// The nodes of `tree` that are a lighting group, each with its group.
+    pub(crate) fn surfaces(&self, tree: &NodeTree) -> Vec<(usize, usize)> {
+        tree.nodes().iter().enumerate()
+            .filter_map(|(node, data)| Some((node, self.with_ptr(data.id_ptr).filter(|_| data.id_ptr != 0)?)))
+            .filter(|(_, group)| self.groups[*group].name().starts_with(SURFACE_GROUP_PREFIX))
+            .collect()
+    }
+
     /// The group with the air in front of the instance that is drawn. With no attributes, as in the file of the models, there is none.
-    fn object_air(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
+    pub(crate) fn object_air(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
         const NAME: &str = "SB Air In Front Of Object";
         if let Some(group) = self.group(NAME) {
             return group;
@@ -119,6 +124,12 @@ impl Library {
         let position = builder.vector("ADD", &[position.into(), far.into()], "Position");
         let sight = builder.scaled(to_viewer.into(), (-1.0).into(), "Sight");
         let to_sun = builder.output(to_sun, "Vector");
+        // The map of the low fog has the axes of the body.
+        let [position, sight, to_sun] = match air.fog {
+            Some(fog) => [(position, "Position On Body"), (sight, "Sight On Body"), (to_sun, "Sun On Body")]
+                .map(|(vector, label)| builder.from_shell(vector, fog.body_axes, label)),
+            None => [position, sight, to_sun],
+        };
         let seen = self.air_in_front(&mut builder, air, position, sight, to_sun.into(), None);
         builder.link(seen.light, (output, 0));
         builder.link(seen.through, (output, 1));

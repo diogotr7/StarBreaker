@@ -248,6 +248,8 @@ pub struct ExportOptions {
 pub struct ObjectAir {
     /// Export-root-relative path of the image of `air`, which has no path itself.
     pub image: String,
+    /// The same for the map of the low fog of `air`, if it has that.
+    pub fog_map: Option<String>,
     pub air: starbreaker_nodes::AirInside<'static>,
     /// Metres in one Blender unit of the scene that places the objects. Their own file is in metres.
     pub meters_per_unit: f64,

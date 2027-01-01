@@ -3596,6 +3596,7 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
 | `Data/<container>.air_inside.exr` | The package of an area, and that of a body with clouds. The light at each height of the air, for a camera inside it, for the sun on all that stands in the air and for the clouds as a volume, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.air_sky.exr` | The package of an area only. The light of the sky on flat ground at each height of the air, 32-bit float, linear, see [Air](#air). |
+| `Data/<fog map>.exr` | The package of an area on a body with low fog. The global map of that fog, 32-bit float, linear, see [Air](#air), "The low fog". Red and green are its two values. |
 | `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map as the game reads it, see [Clouds](#clouds). |
 | `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
 | `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
@@ -3643,6 +3644,7 @@ rest. All lengths are in metres.
 | `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
 | `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air, see [Air](#air). |
 | `air.sky` | The package of an area only: the light of the sky at each height, see [Air](#air). |
+| `air.ground_fog` | The package of an area on a body with low fog only, see [Air](#air), "The low fog". `source` and `image` are its map, `lowest_top` and `highest_top` the heights of its top in metres over `air.ground_radius` where red is 0 and 1. `dims_sun`: the fog takes light from the sun, which is so on a body with clouds. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
@@ -3834,11 +3836,26 @@ of the 255 numbers that Cycles has room for, and with it 95. With more than 255 
 The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
 shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, where a camera in the air sees no clouds, for a camera outside the air, and in the air in front of placed objects.
 
+**The low fog** (WOR-5030). 15 bodies have a fog near the ground (`groundFogParams`: `nyx1`, `pyro1`, `pyro3`, `pyro4`, `pyro5a`, `pyro5b`, `pyro5d`, `pyro5e`, `pyro5f`, `pyro6`, `stanton1`, `stanton1b`,
+`stanton2b`, `stanton3`, `stanton4`). In the package of an area it is in the air of each step above, in the group `SB Ground Fog`. A map of the whole body (`air.ground_fog`) says how high its top is (red) and how much of it there is (green).
+It has a Rayleigh and a Mie part. With *h* the depth under the top, *L* the `GradientLength` and *n* = `GradientScale` × *L* (at most 10), the density of a part is green × (2^(*n* × clamp(*h* / *L*, 0, 1)) − 1) / (2^*n* − 1). Heights are
+real kilometres, and the coefficients are per kilometre of the planet of 6360 km, as for the air. As in the game:
+
+1. The fog scatters and absorbs light as the air does: its Rayleigh part with the same phase, and its Mie part with its own `G`. It does not scatter the light of the night.
+2. The light that is scattered many times gets weaker under the fog: × exp(−√(3*a*(*a* + *s*))) / (1 + 0.75 *s*). *a* is what the fog straight over the point absorbs, and *s* what it scatters, × (1 − `G`) for the Mie part.
+3. On a body with clouds the fog is in the shadow of the clouds: the depth of the fog to the sun is added to *d* of the paragraph before this one. That depth is the fog straight over the point divided by the sine of the height of
+   the sun, which counts as at least 0.05. So the sunlight on the ground and on all that stands there is dimmed too. On a body with no clouds (`pyro5a` to `pyro6` and `stanton2b` in the list) the fog takes nothing from the sun.
+4. On `nyx1` the sun takes a part of the fog away by day: `Dissipation.Scale` × 2^−(2^(−`Slope` × (*e* + `Bias`))) less green. *e* is the cosine between up and the sun after a turn of `PhaseShift` × 360° around the axis of the body.
+
+The fog follows the sun lamp, as the air does. A camera outside the air sees none of it. The materials of placed objects have it with the turn of the body that the package has: if you turn `<body>`, their fog does not follow.
+
 **The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
 the shell gets them for the place where it starts, with its height in the air (WOR-4995): a mountain has more sun and a darker sky than the land under it.
 
-- A ray for the light from all around finds the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- A ray for the light from all around finds, on a body with no clouds, the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- On a body with clouds, and while `clouds_3d` is 1, that ray finds **the sky as a camera sees it** (WOR-5073): the air of `air.inside` with the shadow of the clouds in it, and the clouds as a volume in front.
+  So snow under clouds gets their white light and not the blue of a clear sky. With `clouds_3d` 0 it finds `air.sky`, as on a body with no clouds.
 - A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`. So this shell casts a shadow; that of a whole body does not.
 - A ray that starts outside the air gets no light on its way out and loses nothing there.
 
@@ -3846,7 +3863,12 @@ Turn the lamp, and both follow. No other material needs a change: do not add the
 Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, from the same two images, and the objects have neither.
 The two lower bands of `air.light` are for the package of a whole body: no material of an area reads them.
 
-The even light of the sky also comes to water, and to what a surface reflects. That was not compared with the game.
+To water, and to what a surface reflects, comes the even light of the sky, `air.sky`, also on a body with clouds. That was not compared with the game.
+
+The game does the same with a picture of all directions around the camera (a light probe), which takes the place of its sky light on the ground. It makes that picture from time to time, so
+it can be older than the frame: in one frame of microTech it was from before the shadow of the clouds was there, and was 1.2 to 1.4 times as bright from above as in a frame 7.5 minutes later. The package has no such delay.
+The table for many times scattered light in `air.inside` has the clouds in the air, and that of `air.sky` has not. So also at a clear place of a body with clouds the light from all around is a little less blue than `air.sky`:
+on flat ground 0.060, 0.097, 0.122 and not 0.061, 0.111, 0.179 on microTech.
 
 `air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
 and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
@@ -3913,7 +3935,7 @@ The add-on shows it in its panel, with buttons that move it and a button for a k
 
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
-| `clouds_3d` | in the air | 1 | the volume | no clouds, and no shadow of them in the air: the flat layer shows nothing from inside. Much faster |
+| `clouds_3d` | in the air | 1 | the volume | no clouds, no shadow of them in the air, and no light from them on the ground: the flat layer shows nothing from inside. Much faster |
 | `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
@@ -4008,7 +4030,7 @@ On microTech it moves nothing: its part is over 0 only for a shape value under 0
 
 **In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
 The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
-Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship.
+Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship, and for the rays that bring the light from all around to a surface in the air.
 Reflections, shadows and EEVEE have the flat layer.
 
 | Object | What it is | Pass index | Material | It draws for a camera |
@@ -4020,7 +4042,7 @@ Reflections, shadows and EEVEE have the flat layer.
 | `<body> Clouds Space` | a sphere around the air | 4 | `<body> Clouds First` | outside the air, with its front faces, if `clouds_3d_space` is 1 |
 
 - The materials tell the meshes apart by the **pass index** of the object: do not change it.
-- All five are off for shadow, diffuse and glossy rays and **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
+- All five are off for shadow and glossy rays, `Clouds Dome` and `Clouds Space` also for diffuse rays, and all five **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
   Ground, plants, rocks and ships stay on.
   Blender 5.2.6 and 5.3.1 have that switch and 5.1.2 does not, so these clouds need Blender 5.2 or newer.
 - **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
@@ -4103,6 +4125,11 @@ moves, turns its lens or has an animation. The points have no distance in them. 
   `e_ShadowTexelWidthInPixels` (`[default]` of `sys_spec_ShadowMaps.cfg`: 3) pixels of the picture at that distance, so the gap grows with the
   distance and is 0 with no camera. 1.5 and 18° are start values in the program. The mesh says what a card is (`starbreaker-3d/src/picture_cards.rs`),
   and the placeholder material of its slot in the mesh file has the property `starbreaker_picture_cards`. Leaves, grass and small plants have exact shadows.
+- **Light on cards** (WOR-5061). The game lights a card by the normal in its texture, `max(0, N·L)`, also when the sun is behind the flat card. The material
+  has the two shaders of grass, but their shares of the colour follow the sun (`starbreaker_to_sun`). When the sun and the normal are on two sides of the
+  card, the shader on the side of the sun, with the normal `M`, has the share `max(0, N·L) / (M·L)`, which is at most 1. The other one has the rest of the
+  light of an even sky, a share from 0.75 to 2. Else, and with no attribute, the shares are those of grass. `use_bump_map_correction` is off. The light
+  that comes through a card (`translucency`) still comes only from the side from which the normal leans away.
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.
@@ -4404,7 +4431,7 @@ haze. A copy of a model that you place by hand has none either.
   normal leans. So the surface takes the light on the side of the viewer, and a Translucent BSDF (`Light On The Other Side`) the light on the other side (WOR-4993).
   The one to which the normal does not lean has the normal along the blade and the share `1 - |cos|` of the colour (`cos`: between the normal and the face). Under an
   even sky that is all the light of the game. From the sun a blade can differ, but the mean over all directions is right. The Cycles setting
-  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both.
+  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both, and the cards of far trees, with other shares.
 - A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
   `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
 - A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.
@@ -4455,6 +4482,17 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. The game does that too on `nyx1`, 90 km over the ground (WOR-5001); `pyro1` and `pyro2` were not captured. `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
+
+The low fog, by the shaders and buffers of the game (WOR-5027, WOR-5030):
+
+- The 12 steps against a fine sum, calculated for all 15 bodies with flat fog at its full amount, over 50 views each from the ground to 300 m over the fog. On 13 bodies the light is 0.3 to 1.6 % off in the mean
+  and at most 16 % in one view. On `stanton1` it is 3.6 % in the mean, and up to 56 % in a view a few degrees down from inside the fog. On `nyx1`, where the fog is up to 30 times as thick, it is 23 % in the
+  mean: a camera in the fog sees up to 2.5 times the light above, and too little a few degrees under the horizon. With less fog the error is smaller.
+- Against a frame of microTech 500 m over its ground air, on the ground 10 km away and more: the fog changes the light × 0.910 / 0.894 / 0.906 (red, green, blue), and in the game × 0.917 / 0.900 / 0.919.
+  That ground is 4 to 8 % too bright with the fog, and 17 to 19 % without it. The sky 1 to 4° over the horizon is 1 to 5 % too bright, and 4 to 13 % without it.
+- `stanton3` can have no package of an area yet, because its ground has the hemisphere mapping. So no package has its fog.
+- On `nyx1` the game has another rule for the light of the sky on the ground, with the clouds and the fog in it (`ExtendedLightPass`). The package has the light of a clear sky there.
+- `planet.display.light_on_ground` does not have the fog, nor the shadow of the clouds.
 
 The sea of ice, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
 

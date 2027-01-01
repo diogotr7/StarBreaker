@@ -177,11 +177,14 @@ impl Builder<'_> {
         let is_long = self.number("GREATER_THAN", &[length.into(), SHORTEST.into()], "");
         let shows = self.number("MULTIPLY", &[shows.into(), is_long.into()], "");
         let sees = self.sees_clouds();
+        // From space such a ray has the flat layer, which is on the outer side of its shell.
+        let around = self.sees_all_around(camera.in_air.into());
+        let sees = self.number("MAXIMUM", &[sees.into(), around.into()], "Sees Volume");
         let shows = self.number("MULTIPLY", &[shows.into(), sees.into()], "Shows Volume");
         CloudPiece { from, to, shows, in_air: camera.in_air }
     }
 
-    /// 1 for a ray that shows what the camera sees: one from the camera, also through the glass of a ship. All others have the flat layer.
+    /// 1 for a ray that shows what the camera sees: one from the camera, also through the glass of a ship.
     pub(crate) fn sees_clouds(&mut self) -> SocketRef {
         let path = self.add("ShaderNodeLightPath");
         let [is_camera, is_through, diffuse, glossy] =
@@ -282,6 +285,9 @@ impl Builder<'_> {
         let apart = self.measure("LENGTH", &[apart.into()], "From Active Camera");
         let [nearest, farthest] = DOME_FACES.map(|part| self.number("MULTIPLY", &[radius.into(), part.into()], ""));
         let has_no_dome = self.number("GREATER_THAN", &[apart.into(), farthest.into()], "");
+        // The dome is hidden from a diffuse ray, also from one that starts in it.
+        let around = self.sees_all_around(1.0.into());
+        let has_no_dome = self.number("MAXIMUM", &[has_no_dome.into(), around.into()], "");
         let has_no_dome = self.number("MULTIPLY", &[has_no_dome.into(), camera.in_layer.into()], "Has No Dome");
 
         // The surface that drew the first part. An object in front of it did not end that part.
