@@ -26,11 +26,12 @@ use crate::planet_clouds::extinction_to_sun;
 use crate::planet_clouds_density::{group_inputs, CloudDensity, CloudView};
 use crate::planet_clouds_volume::{CloudControls, SPREAD};
 
-/// The steps to the sun through the layer. Chosen, not game data: 4 give 3 % too much light in a frame of microTech (WOR-5026).
-const SUN_STEPS: usize = 8;
-/// The length between two pixels for the level of the noise, in kilometres of the game. Chosen, not game data: the shadow is a mean over a long way, and
-/// the sky is the same within 0.3 % with no fine noise at all (WOR-5026).
-const SMOOTH: f64 = 4.0;
+/// The steps to the sun through the layer. Chosen, not game data. At a sun of 1 degree the way is 100 km long and crosses a few small clouds. Steps that jump
+/// over them let too much light through: 2.4 to 2.9 times that of 192 steps with 8, and 1.1 to 1.2 times with 32, at 6 and 1 degrees (WOR-5077).
+const SUN_STEPS: usize = 32;
+/// The length between two pixels for the level of the noise, in kilometres of the game. Chosen, not game data: it is about a pixel of the cloud shadow map of
+/// the game near the camera. Smooth noise makes holes in the clouds: with 4 km a sun of 6 degrees comes through 1.2 times as much as in that map, and with 1 km 1.03 times (WOR-5077).
+const SMOOTH: f64 = 1.0;
 /// The game does not count more cloud than that on the way to the sun.
 pub(crate) const DEEPEST: f64 = 11.5;
 /// Other white noises than those of the steps of the clouds, which have a whole number more than 0.37.
@@ -207,6 +208,7 @@ impl Library {
         let level = SMOOTH.log2();
         let mut depth = Operand::from(0.0);
         for index in 0..SUN_STEPS {
+            let jitter = builder.after(depth, jitter);
             let part = builder.number("ADD", &[jitter.into(), (index as f64).into()], "");
             let part = builder.number("MULTIPLY", &[part.into(), (1.0 / SUN_STEPS as f64).into()], "");
             let way = builder.number("MULTIPLY_ADD", &[part.into(), length.into(), start.into()], "");
