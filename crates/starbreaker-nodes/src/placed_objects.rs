@@ -260,7 +260,7 @@ mod tests {
         let modifier = placed_objects_modifier(&mut ptrs, &group);
         let object = SceneObject {
             name: "things", shows: Shows::Modified { ptr: 0x99, name: PLACED_OBJECTS_MODIFIER, modifier }, parent: 0, location: [0.0; 3],
-            rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false, properties: Vec::new(),
+            rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false, properties: Vec::new(), followers: Vec::new(),
         };
         let mut out = BLEND_MAGIC.to_vec();
         object.write(&mut ptrs, &mut out);
