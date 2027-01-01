@@ -9,7 +9,7 @@ use glam::DVec3;
 use rayon::prelude::*;
 use starbreaker_p4k::MappedP4k;
 
-use super::ground::{Area, BodyGround, longitude_latitude_uv};
+use super::ground::{Area, BodyGround, highest_ground, longitude_latitude_uv};
 use super::places::direction;
 use super::sea::{Sea, SeaLook};
 use super::{Planet, planet_error};
@@ -31,8 +31,9 @@ pub struct Picture {
 
 /// The ground of a body with its sea, ready to draw. It is as large as a [`BodyGround`].
 pub struct GroundView {
-    ground: BodyGround,
+    pub(super) ground: BodyGround,
     radius: f64,
+    highest: f64,
     /// The sea and its height over the radius of the body, in metres.
     sea: Option<(Sea, f64)>,
 }
@@ -44,7 +45,7 @@ impl GroundView {
             let height = (sea.level - f64::from(planet.height_negative_offset)) * f64::from(planet.height_scale);
             (sea, height)
         });
-        Ok(Self { ground: BodyGround::load(p4k, planet)?, radius: planet.radius.into(), sea })
+        Ok(Self { ground: BodyGround::load(p4k, planet)?, radius: planet.radius.into(), highest: highest_ground(planet)?, sea })
     }
 
     /// The whole body: the longitude goes from -180 on the left to 180 on the right, the latitude from 90 at the top to
@@ -89,6 +90,22 @@ impl GroundView {
             })
             .collect();
         Picture { width: area.side(), height: area.side(), rgb }
+    }
+
+    /// The distance of the ground or of the sea from the centre of the body, in metres.
+    pub(super) fn surface(&self, up: DVec3, step: f64) -> f64 {
+        let ground = self.ground.height(up.into(), step);
+        self.radius + self.sea.as_ref().map_or(ground, |(_, level)| ground.max(*level))
+    }
+
+    /// No place of [`Self::surface`] is farther from the centre.
+    pub(super) fn ceiling(&self) -> f64 {
+        self.sea.as_ref().map_or(self.highest, |(_, level)| self.highest.max(self.radius + level))
+    }
+
+    /// The colour of the ground or of the sea, linear, for points that are `step` metres apart.
+    pub(super) fn color_at(&self, up: DVec3, step: f64) -> [f32; 3] {
+        self.color(up, step, self.ground.height(up.into(), step))
     }
 
     /// The colour of the ground or of the sea, linear. `height` is that of the ground.
