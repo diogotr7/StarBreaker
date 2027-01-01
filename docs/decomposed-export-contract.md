@@ -3961,6 +3961,7 @@ The level of a noise for a length *l* between two pixels, in kilometres of the g
 
 `lean.turns` = −`MaxOffset` / (2π × (`air.ground_radius` + `clouds.top_height`)). The game binds this turn in GPU frames of microTech (−10 / 1012 radians), Hurston (−5 / 1015) and Crusader (−35 / 7618), which has no wind.
 It was not seen for a wind under 0, which only ArcCorp has.
+On microTech it moves nothing: its part is over 0 only for a shape value under 0.2, and each cloud of its type map has more. Pyro I and Pyro IV have the `MaxOffset` 0.
 
 **In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_volume.rs` and `planet_clouds_density.rs`). `<body> Clouds` has three children. Each is a sphere whose material goes through a piece of the line of sight, and only camera rays
 in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
