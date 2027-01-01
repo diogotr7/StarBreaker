@@ -10,7 +10,7 @@ use glam::{DQuat, DVec2, DVec3};
 use starbreaker_gfx::uimesh_look::linear_to_srgb;
 use starbreaker_p4k::MappedP4k;
 
-use super::points::{Cell, cell_size, own_number};
+use super::points::{Cell, DEPTHS, cell_size, own_number};
 use super::cover::BENDS;
 use super::rows::HistoryMode;
 use super::{ObjectRulesV5, ScatteredObject};
@@ -91,6 +91,25 @@ fn the_rows_are_those_of_the_game() {
     assert_same("rock", &rocks, &table("r"));
     let chances: Vec<Vec<f64>> = table("c").iter().map(|line| line[1..9].to_vec()).collect();
     assert_same("chances", &rows.size_chances.iter().map(|chances| chances.to_vec()).collect::<Vec<_>>(), &chances);
+}
+
+/// The plants that the ground shows far away. The game keeps what a stage covers in 8 bits.
+#[test]
+fn the_far_plants_are_those_of_the_game() {
+    let Some((p4k, planet)) = body() else { return };
+    let rules = ObjectRulesV5::load(&p4k, &planet).unwrap();
+    let flag = |value: bool| f64::from(u8::from(value));
+    let found: Vec<Vec<f64>> = rules.rows.far.iter().map(|plant| {
+        let levels: u32 = DEPTHS.filter(|depth| plant.fits(2.0 * cell_size(rules.radius) / f64::from(1_u32 << depth))).map(|depth| 1 << depth).sum();
+        vec![flag(plant.cover), plant.size, plant.share, plant.width, levels.into(), flag(plant.covers_all), plant.climate.health_part, plant.season_range]
+    }).collect();
+    let wanted = table("f");
+    assert_eq!(wanted.len(), 49);
+    assert_same("far plant", &found, &wanted.iter().map(|line| line[..8].to_vec()).collect::<Vec<_>>());
+    for (index, (plant, line)) in rules.rows.far.iter().zip(&wanted).enumerate() {
+        let opacity = (0..8).map(|stage| plant.opacity.get(stage).copied().unwrap_or(0.0) * 255.0);
+        assert!(opacity.zip(&line[8..]).all(|(found, wanted)| (found - wanted).abs() < 1.0), "far plant {index}: {:?} is not {:?}", plant.opacity, &line[8..]);
+    }
 }
 
 /// A group counts for the whole model, so its materials that show a cover must all bend to the ground, or none. With a

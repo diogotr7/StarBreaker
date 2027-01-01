@@ -40,6 +40,13 @@ pub(super) struct Under {
     rock: f64,
 }
 
+impl Under {
+    /// The ground with the rock in its images.
+    pub fn baked(&self) -> Rgb {
+        mix(self.bare, self.stone, self.rock)
+    }
+}
+
 /// The kind of the ground at a point, for its colour.
 struct Look {
     /// The part of soil against rock, 0 to 1.
@@ -180,8 +187,7 @@ impl GroundV5 {
         if self.has_snow(shape, soil, cell, step) {
             return DVec3::splat(SNOW);
         }
-        let Under { bare, stone, rock } = self.under_images(up, shape, soil, normal, cell, step);
-        mix(bare, stone, rock)
+        self.under_images(up, shape, soil, normal, cell, step).baked()
     }
 
     /// The colours that the images of the ground change.

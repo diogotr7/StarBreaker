@@ -267,7 +267,7 @@ mod tests {
         let p4k = MappedP4k::open(path).unwrap();
         let planet = find_planet(&p4k, id).unwrap();
         let air = Air::new(&planet.atmosphere, planet.air_radius()).unwrap();
-        let ground = GroundView::load(&p4k, &planet).unwrap();
+        let ground = GroundView::load(&p4k, &planet, 0.0).unwrap();
         let [to_camera, sun] = [-DVec3::from_array(view), DVec3::from_array(sun)].map(DVec3::normalize);
         let light = Surroundings::of(&ground, DVec3::from_array(camera)).light(&air, planet.air_radius(), to_camera, sun);
         let ours = light.map(|light| METER.dot(light * DVec3::from_array(color)));

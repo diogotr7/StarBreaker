@@ -246,7 +246,7 @@ fn the_globe_and_an_area_from_above_show_the_same_ground() {
     let Some(p4k) = p4k() else { return };
     for id in ["stanton2b", "stanton4"] {
         let planet = find_planet(&p4k, id).unwrap();
-        let view = GroundView::load(&p4k, &planet).unwrap();
+        let view = GroundView::load(&p4k, &planet, 0.0).unwrap();
         let globe = view.globe();
         assert_eq!((globe.width, globe.height, globe.rgb.len()), (2048, 1024, 2048 * 1024 * 3));
         // A quarter of an area is a square around another place, so a turned or a mirrored picture does not fit.

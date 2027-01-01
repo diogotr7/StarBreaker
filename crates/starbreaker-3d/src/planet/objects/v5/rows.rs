@@ -12,6 +12,7 @@ use serde::Deserialize;
 use starbreaker_p4k::MappedP4k;
 
 use super::super::presets::kind;
+use super::far_plants::FarPlant;
 use crate::Error;
 use crate::planet::ground::guid_files::files_by_guid;
 use crate::planet::placed::{DetailRule, MeasuredTo, ObjectKind, ObjectModel};
@@ -34,6 +35,8 @@ pub(super) struct Rows {
     /// For each kind of rock how likely one of eight sizes is.
     pub size_chances: Vec<[f64; 8]>,
     pub models: Vec<ObjectModel>,
+    /// The plants again, as the ground far away shows them.
+    pub far: Vec<FarPlant>,
 }
 
 /// How well a plant does by one number of its place: best at `best`, and not at all `range` away from it.
@@ -163,13 +166,13 @@ pub(super) struct Names {
 }
 
 #[derive(Deserialize)]
-struct FigureSource {
+pub(super) struct FigureSource {
     #[serde(rename = "geomPath")]
     geometry: String,
     #[serde(rename = "matPath")]
     material: String,
     #[serde(rename = "bGroundCover")]
-    cover: bool,
+    pub cover: bool,
     #[serde(rename = "bGravityAligned")]
     upright: bool,
     #[serde(rename = "fSlopeAlignmentAmount")]
@@ -181,7 +184,7 @@ struct FigureSource {
     #[serde(rename = "vRandomRotationQuantization")]
     turn_steps: [f64; 3],
     #[serde(rename = "vRandomScale")]
-    scale: [f64; 2],
+    pub scale: [f64; 2],
     #[serde(rename = "fRandomZOffsetMin")]
     lowest: f64,
     #[serde(rename = "fRandomZOffsetMax")]
@@ -192,33 +195,35 @@ struct FigureSource {
 }
 
 #[derive(Deserialize)]
-struct ModelSource {
+pub(super) struct ModelSource {
     #[serde(flatten)]
-    figure: FigureSource,
+    pub figure: FigureSource,
     #[serde(rename = "assetSize")]
-    size: f64,
+    pub size: f64,
     #[serde(rename = "VariantProportion")]
     weight: f64,
     #[serde(rename = "bUseGroundCoverCoverage")]
-    covers_all: bool,
+    pub covers_all: bool,
     #[serde(rename = "bSpawnOceanSurface")]
     on_sea: bool,
     #[serde(rename = "vWidthFromBaseToTopMultiplier")]
-    widths: [f64; 2],
+    pub widths: [f64; 2],
     #[serde(rename = "nGrowthStageBucket")]
-    stages: [i32; 2],
+    pub stages: [i32; 2],
+    /// How much of the ground below it cannot be seen, 0 to 1.
+    pub opacity: f64,
 }
 
 #[derive(Deserialize)]
-struct Stage {
+pub(super) struct Stage {
     #[serde(rename = "shadeDensity")]
     shade: f64,
 }
 
 #[derive(Deserialize)]
-struct SpeciesSource {
+pub(super) struct SpeciesSource {
     #[serde(rename = "subAssets")]
-    models: Vec<ModelSource>,
+    pub models: Vec<ModelSource>,
     #[serde(rename = "minAnnualRainfall")]
     least_rain: f64,
     #[serde(rename = "maxAnnualRainfall")]
@@ -271,7 +276,16 @@ struct SpeciesSource {
     #[serde(rename = "fVitalityFactor")]
     health_part: f64,
     #[serde(rename = "growthStageBuckets")]
-    stages: Vec<Stage>,
+    pub stages: Vec<Stage>,
+    /// The image with its colours from far away.
+    #[serde(rename = "farLUTPath")]
+    pub far_colors: String,
+    /// That of its ground cover, if it is another one.
+    #[serde(rename = "farLUTPathGroundCover", default)]
+    pub far_cover_colors: String,
+    /// How much the place moves its season, in years.
+    #[serde(rename = "fSeasonOffsetRange")]
+    pub season_range: f64,
     // A species that no history changes has none of the three. The game keeps 0 for it.
     #[serde(rename = "historicGrowthFactorsSize0", default)]
     large_history: [f64; 3],
@@ -336,7 +350,7 @@ fn slopes(degrees: [f64; 2]) -> [f64; 2] {
 }
 
 /// The level of a size, counted up from `unit`, and the part of the objects that stands on it.
-fn level(size: f64, unit: f64) -> (i32, f64) {
+pub(super) fn level(size: f64, unit: f64) -> (i32, f64) {
     let level = (size / unit).log2().floor();
     (level as i32, 2.0 - size / (unit * level.exp2()))
 }
@@ -346,12 +360,13 @@ impl Rows {
     pub(super) fn load(p4k: &MappedP4k, file: &str, names: &Names, unit: f64) -> Result<Self, Error> {
         let mut rows = Self::default();
         let species = files_by_guid::<SpeciesSource>(p4k, SPECIES, ".climasset")?;
-        let mut sorted = BTreeMap::new();
+        let (mut sorted, mut sources) = (BTreeMap::new(), Vec::new());
         for (index, guid) in names.species.iter().enumerate() {
             let (path, source) = species.get(guid, file, "species")?;
             if source.stages.len() > STAGES {
                 return Err(planet_error(path, format!("it has {} stages of growth, more than {STAGES}", source.stages.len())));
             }
+            sources.push(source);
             for model in &source.models {
                 let key = (model.figure.cover, level(model.free_space(), unit).0, index, model.stages, model.covers_all);
                 sorted.entry(key).or_insert_with(|| (source, Vec::new())).1.push(model);
@@ -375,6 +390,8 @@ impl Rows {
             rows.plants.push(row);
             rows.cover_start += usize::from(!cover);
         }
+
+        rows.far = FarPlant::table(&sources, unit);
 
         let (kinds, rocks) = (files_by_guid::<RockKindSource>(p4k, ROCK_KINDS, ".geology")?, files_by_guid::<RockSource>(p4k, ROCKS, ".geoasset")?);
         for (index, guid) in names.rocks.iter().enumerate() {
@@ -440,13 +457,13 @@ impl Rows {
 
 impl ModelSource {
     /// Metres of free space that the model needs at its mean scale.
-    fn free_space(&self) -> f64 {
+    pub(super) fn free_space(&self) -> f64 {
         self.size * (self.figure.scale[0] + self.figure.scale[1]) / 2.0
     }
 }
 
 impl SpeciesSource {
-    fn climate(&self) -> Climate {
+    pub(super) fn climate(&self) -> Climate {
         let between = |least: f64, most: f64, power: f64| Taste { best: (least + most) / 2.0, range: (most - least) / 2.0, power };
         Climate {
             rain: between(self.least_rain, self.most_rain, self.rain_power),

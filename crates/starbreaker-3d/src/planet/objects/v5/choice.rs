@@ -71,12 +71,12 @@ struct Growth {
 }
 
 /// The game keeps many chances in 16 bits.
-fn in_16_bits(value: f64) -> f64 {
+pub(super) fn in_16_bits(value: f64) -> f64 {
     f16::from_f32(value as f32).to_f64()
 }
 
 /// The part of the way between two edges, smooth. The first edge can be the higher one. Two equal edges are a step.
-fn smooth(from: f64, to: f64, at: f64) -> f64 {
+pub(super) fn smooth(from: f64, to: f64, at: f64) -> f64 {
     if from == to {
         return f64::from(u8::from(at >= from));
     }
@@ -103,7 +103,7 @@ impl Taste {
     }
 }
 
-fn within([least, most]: [f64; 2], value: f64) -> bool {
+pub(super) fn within([least, most]: [f64; 2], value: f64) -> bool {
     (least..=most).contains(&value)
 }
 
@@ -172,15 +172,7 @@ impl ObjectRulesV5 {
             if share == 0.0 {
                 continue;
             }
-            let fits = if cover {
-                stones(row, loose_rock(site))
-            } else {
-                // Next to a rock there is always another one.
-                let size = if by_rock { 1.0 } else { self.rows.size_chances[row.kind][((row.stones[0] * 8.0) as usize).min(7)] };
-                let soil = smooth(row.most_soil, row.most_soil * 0.5, site.soil_depth).sqrt();
-                size * if soil > LEAST { soil } else { 0.0 } * stones(row, site.ground.stones)
-            };
-            let weight = in_16_bits(fits * share);
+            let weight = in_16_bits(self.rock_fits(row, site, by_rock) * share);
             if weight > 0.0 {
                 total += weight;
                 if seat.draw(factor, (index as u32).wrapping_mul(37) + shift) * total < weight {
@@ -189,8 +181,18 @@ impl ObjectRulesV5 {
             }
         }
         let (index, weight) = chosen?;
-        let stands = if cover { seat.draw(4, 131) < smooth(0.0, FULL_COVER, weight) } else { seat.draw(48, 2231) < weight };
+        let stands = if cover { seat.draw(4, 131) < sure(weight) } else { seat.draw(48, 2231) < weight };
         stands.then_some(index)
+    }
+
+    /// How well a rock fits the place, 0 to 1, without its slope and its size. Next to a rock (`by_rock`) there is always another one.
+    pub(super) fn rock_fits(&self, row: &RockRow, site: &Site, by_rock: bool) -> f64 {
+        if row.cover {
+            return stones(row, loose_rock(site));
+        }
+        let size = if by_rock { 1.0 } else { self.rows.size_chances[row.kind][((row.stones[0] * 8.0) as usize).min(7)] };
+        let soil = smooth(row.most_soil, row.most_soil * 0.5, site.soil_depth).sqrt();
+        size * if soil > LEAST { soil } else { 0.0 } * stones(row, site.ground.stones)
     }
 
     /// The plant of the point. `free`: nothing else stands there, so one can. `light` is in percent.
@@ -216,7 +218,7 @@ impl ObjectRulesV5 {
         for &index in rows {
             let row = &self.rows.plants[index];
             if species != Some(row.species) {
-                (species, possible, suited) = (Some(row.species), can_grow(row, seat.site), None);
+                (species, possible, suited) = (Some(row.species), can_grow(&row.climate, seat.site), None);
             }
             if !possible {
                 continue;
@@ -288,7 +290,7 @@ impl ObjectRulesV5 {
             model = (first + step) % row.models.len();
             sum += row.models[model].weight / row.weight;
         }
-        Picked { row: index, model, health: health(row, seat.site) }
+        Picked { row: index, model, health: health(&row.climate, seat.site) }
     }
 }
 
@@ -324,15 +326,15 @@ fn good_soil(needs: &Climate, site: &Site) -> f64 {
 }
 
 /// How a place is for a species.
-struct Suits {
+pub(super) struct Suits {
     /// 0 to 1, without the light.
-    vitality: f64,
-    light: f64,
+    pub vitality: f64,
+    pub light: f64,
 }
 
-/// Whether the place is in all ranges of the row.
-fn can_grow(row: &PlantRow, site: &Site) -> bool {
-    let (needs, ground) = (&row.climate, &site.ground);
+/// Whether the place is in all ranges of the species.
+pub(super) fn can_grow(needs: &Climate, site: &Site) -> bool {
+    let ground = &site.ground;
     let ([least_soil, ..], [lowest, highest, ..]) = (needs.soil, needs.elevation);
     within(needs.slope, ground.slope) && site.soil_depth >= least_soil && within([lowest, highest], ground.stand)
         && needs.temperature.allows(site.temperature) && needs.rain.allows(site.rain) && needs.stones.allows(ground.stones)
@@ -341,7 +343,7 @@ fn can_grow(row: &PlantRow, site: &Site) -> bool {
 
 /// How the place is for a species that [`can_grow`]. `None` where it still cannot stand. The vitality is a product of one part for each
 /// need, then of the history.
-fn suits(needs: &Climate, site: &Site, light: f64) -> Option<Suits> {
+pub(super) fn suits(needs: &Climate, site: &Site, light: f64) -> Option<Suits> {
     let ground = &site.ground;
     let [least_soil, most_soil, soil_power] = needs.soil;
     let [lowest, highest, low_power, high_power] = needs.elevation;
@@ -376,17 +378,43 @@ fn grow(row: &PlantRow, place: &Suits) -> Growth {
         vitality *= smooth(first - 1.0, first, stage) * smooth(last + 2.0, last + 1.0, stage);
     }
     let in_the_sun = if vitality > LEAST { vitality } else { 0.0 };
-    vitality *= if place.light > LEAST { place.light } else { 0.0 };
-    let chance = if row.covers_all { smooth(0.0, FULL_COVER, vitality) } else { needs.sparsity * vitality };
-    Growth { vitality, in_the_sun, chance }
+    let vitality = place.in_light(vitality);
+    Growth { vitality, in_the_sun, chance: needs.chance(row.covers_all, vitality) }
+}
+
+impl Suits {
+    pub(super) fn in_light(&self, vitality: f64) -> f64 {
+        if self.light > LEAST { vitality * self.light } else { 0.0 }
+    }
+}
+
+impl Climate {
+    /// How likely a plant stands at its place.
+    pub(super) fn chance(&self, covers_all: bool, vitality: f64) -> f64 {
+        if covers_all { sure(vitality) } else { self.sparsity * vitality }
+    }
+}
+
+/// The chance of what covers all of its ground (`GroundCoverViabilityToSpawnChance`).
+pub(super) fn sure(chance: f64) -> f64 {
+    smooth(0.0, FULL_COVER, chance)
 }
 
 /// How healthy a plant is by its place, 0 to 1.
-fn health(row: &PlantRow, site: &Site) -> f64 {
-    if good_soil(&row.climate, site) <= 0.0 {
+pub(super) fn health(needs: &Climate, site: &Site) -> f64 {
+    healthy(needs, site, needs.rain.of(site.rain))
+}
+
+/// The same for the plants in the colour of the ground far away: there the game takes the temperature, as its text says
+/// (`AssessVegetationVitality_BaseImpl`, and the tiles of two places, WOR-4996).
+pub(super) fn far_health(needs: &Climate, site: &Site) -> f64 {
+    healthy(needs, site, needs.temperature.of(site.temperature))
+}
+
+fn healthy(needs: &Climate, site: &Site, part: f64) -> f64 {
+    if good_soil(needs, site) <= 0.0 {
         return 0.0;
     }
-    let rain = row.climate.rain.of(site.rain);
-    let dry = if site.rain >= row.climate.rain.best { 1.0 } else { rain };
-    (rain * dry * site.aspect).clamp(0.0, 1.0)
+    let dry = if site.rain >= needs.rain.best { 1.0 } else { needs.rain.of(site.rain) };
+    (part * dry * site.aspect).clamp(0.0, 1.0)
 }

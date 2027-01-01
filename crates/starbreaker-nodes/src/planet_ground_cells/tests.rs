@@ -237,6 +237,28 @@ fn an_image_changes_the_colour_of_the_ground_as_in_the_game() {
     }
 }
 
+/// The plants and the rocks of the far colour cover a part of the ground, also where its image still shows.
+#[test]
+fn the_plants_far_away_lie_over_the_images() {
+    let faces = one_cell([0; 2]);
+    let tree = area(NORTH, [1; 2], &faces);
+    let (cells, image) = (cell_picture(SAND, 0, NO_TEXTURE), Picture::one([0.7, 0.1, 0.0]));
+    let pictures = [("Ground Cells", &cells), ("Ground Images", &image)];
+    let (plants, uncovered) = ([0.05, 0.3, 0.02], 0.25);
+    let far: [f64; 3] = std::array::from_fn(|channel| plants[channel] * (1.0 - uncovered) + PLAIN[channel] * uncovered);
+    for (distance, part) in [(1e-6, 0.0), (0.05, 0.0), (0.175, 0.5), (0.3, 1.0), (40.0, 1.0)] {
+        let instance = [
+            (GROUND_COLOR_BARE, BARE), (GROUND_COLOR_STONE, STONE), (GROUND_COLOR_ROCK, ROCK_COLOR), ("Ground Colour Close Alpha", [uncovered; 3]),
+            ("Ground Colour Rock Alpha", [0.0; 3]), ("Random For Each Sample", [0.5; 3]), ("Random Cell For Each Sample", [0.5; 3]), ("Pixel Size (persp, X)", [0.001; 3]), ("Pixel Size (ortho, X)", [0.0; 3]),
+        ];
+        let near_color = [far[0], far[1], far[2], 1.0];
+        let reader = Reader { near_color, close_colors: [PLAIN; 2], view_distance: distance, instance: &instance, in_32_bits: true, ..Reader::of_body(&tree, [0.0; 3], &pictures) };
+        let [ground, found] = ["Ground With Images", "Ground With Plants And Rocks"].map(|label| reader.output((reader.node(label), 0)));
+        let wanted = std::array::from_fn(|channel| ground[channel] + (plants[channel] - ground[channel]) * (1.0 - uncovered) * part);
+        assert_close(found, wanted, 1e-5, &format!("at {distance}"));
+    }
+}
+
 /// `NN` of `v5.py` turns the bump back with the cell. It lies on the axes along which the image does.
 #[test]
 fn a_bump_lies_as_its_image() {

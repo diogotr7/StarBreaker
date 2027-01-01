@@ -51,6 +51,10 @@ pub enum PlanetCommand {
         /// Metres from one point of the ground to the next. Without it, the finest detail that fits
         #[arg(long, requires = "at")]
         detail: Option<f64>,
+        /// The season of the plants in the middle of the area, 0 to 1 over a year. Far from the camera they are in the colour of the ground, so the ground has
+        /// the season of the export
+        #[arg(long, requires = "at", default_value_t = 0.0, value_parser = parse_season)]
+        season: f64,
         #[arg(long, requires = "at", value_enum, value_delimiter = ',', value_name = "KINDS", help = OBJECTS_HELP, long_help = objects_long_help())]
         objects: Vec<ObjectSwitch>,
         /// Width in kilometres of the square with grass, small stones and saplings in the middle of the area; 0 for none. Without it, the
@@ -76,6 +80,11 @@ const OBJECTS_HELP: &str = "Add the objects that the game has in the area: rocks
 
 fn objects_long_help() -> String {
     format!("{OBJECTS_HELP}\n\nEach object stands where the game has it. Too many objects are an error that says which width fits.\n\n{OBJECTS_NOTE}")
+}
+
+fn parse_season(text: &str) -> std::result::Result<f64, String> {
+    let season: f64 = text.parse().map_err(|_| format!("{text} is not a number"))?;
+    if (0.0..=1.0).contains(&season) { Ok(season) } else { Err(format!("{season} is not from 0 to 1")) }
 }
 
 /// The choice of the switches. The width is in kilometres.
@@ -114,7 +123,7 @@ impl PlanetCommand {
                 println!("{}", serde_json::to_string_pretty(&planet)?);
                 Ok(())
             }
-            Self::Export { body, output, at, width, detail, objects, ground_cover_width, p4k } => {
+            Self::Export { body, output, at, width, detail, season, objects, ground_cover_width, p4k } => {
                 let (p4k, dcb_bytes) = load_dcb_bytes(p4k.as_deref(), None)?;
                 let p4k = p4k.ok_or_else(|| CliError::MissingRequirement("P4k required for planet export".into()))?;
                 let db = Database::from_bytes(&dcb_bytes)?;
@@ -153,7 +162,7 @@ impl PlanetCommand {
                     };
                     let scene = area.as_ref().map_or_else(|| planet_scene_path(&planet), |area| area_scene_path(&planet, area));
                     with_decomposed_export(&output, &scene, &opts, &p4k, |root, _| Ok(match &area {
-                        Some(area) => export_planet_area(&p4k, &db, &planet, area, plan.as_ref().map(|plan| (plan, root)))?,
+                        Some(area) => export_planet_area(&p4k, &db, &planet, area, season, plan.as_ref().map(|plan| (plan, root)))?,
                         None => export_planet(&p4k, &db, &planet)?,
                     }))?;
                     (planet.id, scene)
@@ -268,6 +277,20 @@ mod tests {
         assert!(parse(&["--objects", "trees"]).unwrap_err().contains("--at"));
         assert!(with(&["--ground-cover-width", "1"]).unwrap_err().contains("--objects"));
         assert!(with(&["--objects", "animals"]).unwrap_err().contains("animals"));
+    }
+
+    #[test]
+    fn the_season_is_a_part_of_a_year_and_0_without_the_option() {
+        let season = |options: &[&str]| {
+            let command = Command::try_parse_from([&["starbreaker", "export", "nyx1", "out"][..], options].concat()).map_err(|error| error.to_string())?;
+            let PlanetCommand::Export { season, .. } = command.planet else { panic!("it is an export") };
+            Ok::<_, String>(season)
+        };
+        let area = ["--at", "1,2", "--width", "10"];
+        assert_eq!(season(&area), Ok(0.0));
+        assert_eq!(season(&[&area[..], &["--season", "0.3"]].concat()), Ok(0.3));
+        assert!(season(&[&area[..], &["--season", "1.5"]].concat()).unwrap_err().contains("not from 0 to 1"));
+        assert!(season(&["--season", "0.3"]).unwrap_err().contains("--at"));
     }
 
     #[test]

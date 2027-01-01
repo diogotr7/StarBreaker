@@ -296,7 +296,7 @@ fn a_package_has_the_display_of_the_game_at_its_camera() {
     ] {
         let planet = find_planet(&p4k, id).unwrap();
         let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 2000.0, Some(50.0)).unwrap();
-        let near = (export_planet_area(&p4k, &db, &planet, &area, None).unwrap(), area_scene_path(&planet, &area), in_area, factor);
+        let near = (export_planet_area(&p4k, &db, &planet, &area, 0.0, None).unwrap(), area_scene_path(&planet, &area), in_area, factor);
         let far = (export_planet(&p4k, &db, &planet).unwrap(), format!("Packages/{id}/scene.json"), in_space, 1.0);
         for (export, path, chart, factor) in [near, far] {
             let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
@@ -319,7 +319,7 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let planet = find_planet(&p4k, id).unwrap();
         let radius = f64::from(planet.radius);
         let (area, cost) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 2000.0, Some(50.0)).unwrap();
-        let export = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
+        let export = export_planet_area(&p4k, &db, &planet, &area, 0.0, None).unwrap();
         let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
         let path = area_scene_path(&planet, &area);
         let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
@@ -423,7 +423,7 @@ fn an_area_of_a_tech_v5_body_has_the_images_of_its_cells() {
     let db = Database::from_bytes(&dcb).unwrap();
     let planet = find_planet(&p4k, "nyx1").unwrap();
     let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, "31.113,135.527").unwrap(), 200.0, Some(5.0)).unwrap();
-    let export = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
+    let export = export_planet_area(&p4k, &db, &planet, &area, 0.0, None).unwrap();
     let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
     let path = area_scene_path(&planet, &area);
     let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
@@ -462,12 +462,12 @@ fn an_area_that_cannot_be_exported_says_why() {
     let moon = find_planet(&p4k, "stanton2b").unwrap();
     let centre = [1.0, 0.0, 0.0];
     let (large, cost) = plan_area(&p4k, &moon, centre, 100_000.0, Some(2.5)).unwrap();
-    let error = export_planet_area(&p4k, &db, &moon, &large, None).err().unwrap().to_string();
+    let error = export_planet_area(&p4k, &db, &moon, &large, 0.0, None).err().unwrap().to_string();
     assert!(error.contains(&cost.blocked.unwrap()) && error.contains("at most 16 million fit"), "{error}");
     let giant = find_planet(&p4k, "stanton2").unwrap();
     assert!(plan_area(&p4k, &giant, centre, 10_000.0, None).unwrap_err().to_string().contains("a gas giant has no ground"));
     let area = Area::new(&giant, centre, 10_000.0, 100.0).unwrap();
-    assert!(export_planet_area(&p4k, &db, &giant, &area, None).err().unwrap().to_string().contains("a gas giant has no ground"));
+    assert!(export_planet_area(&p4k, &db, &giant, &area, 0.0, None).err().unwrap().to_string().contains("a gas giant has no ground"));
 }
 
 /// The middle of the captured forest of `planet_objects.rs`, on microTech. The area is small, so that it has few models.
@@ -479,10 +479,10 @@ fn an_area_has_the_chosen_objects_and_their_models() {
     let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, "36.21,-146.98").unwrap(), 300.0, Some(5.0)).unwrap();
     let root = tempfile::tempdir().unwrap();
     let plan = |choice| plan_objects(&p4k, &planet, &area, choice, &AtomicBool::new(false)).unwrap();
-    let bare = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
+    let bare = export_planet_area(&p4k, &db, &planet, &area, 0.0, None).unwrap();
 
     let all = plan(ObjectChoice { rocks: true, trees: true, plants: true, ground_cover_width: Some(100.0) });
-    let export = export_planet_area(&p4k, &db, &planet, &area, Some((&all, root.path()))).unwrap();
+    let export = export_planet_area(&p4k, &db, &planet, &area, 0.0, Some((&all, root.path()))).unwrap();
     let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
     let mut paths: Vec<String> = export.files.iter().map(|file| file.relative_path.to_lowercase()).collect();
     paths.sort();
@@ -531,6 +531,6 @@ fn an_area_has_the_chosen_objects_and_their_models() {
     assert_eq!(without, bare_scene);
 
     let other = Area::new(&planet, [1.0, 0.0, 0.0], 300.0, 5.0).unwrap();
-    let error = export_planet_area(&p4k, &db, &planet, &other, Some((&all, root.path()))).err().unwrap().to_string();
+    let error = export_planet_area(&p4k, &db, &planet, &other, 0.0, Some((&all, root.path()))).err().unwrap().to_string();
     assert!(error.contains("another area"), "{error}");
 }

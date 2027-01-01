@@ -6,13 +6,15 @@
 use glam::DVec3;
 
 use super::super::mapping::{longitude_latitude_uv, pole_axes};
-use super::GroundV5;
+use super::{GroundV5, Point};
 use super::color::loose_rock;
 use super::rock::{ROCK_MASK, Rock};
 use super::settings::VARIANTS;
 
 /// The numbers of the soils go from 0 to this, without it: the map has 4, counted from 1.
 const SOIL_NUMBERS: usize = 5;
+/// The soil of a beach.
+pub(super) const BEACH_SOIL: usize = 0;
 
 /// The image of rock that shows (`iExposedRockID`).
 const BARE_ROCK_IMAGE: usize = VARIANTS + 1;
@@ -69,11 +71,20 @@ pub(in crate::planet) struct ScatterSite {
 
 impl GroundV5 {
     pub(in crate::planet) fn scatter_site(&self, up: DVec3) -> ScatterSite {
-        let point = self.at(up, 0.0);
+        self.site_of(up, &self.at(up, 0.0))
+    }
+
+    /// The same for a point whose ground is known.
+    pub(super) fn site_of(&self, up: DVec3, point: &Point) -> ScatterSite {
         let (shape, soil, normal) = (&point.shape, &point.soil, point.normal);
         let covered = point.rock == Rock::Covered;
         let set = self.rock_set(shape);
-        let (soils, texel) = self.soils_around(shape.base.spot.global);
+        let (mut soils, texel) = self.soils_around(shape.base.spot.global);
+        if soil.number == BEACH_SOIL {
+            // `SetSingleSubstrateWeight`: a beach has no other soil.
+            soils = [0.0; SOIL_NUMBERS];
+            soils[BEACH_SOIL] = 1.0;
+        }
         let [first, second] = pole_axes(up);
         let bare_rock = matches!(point.rock, Rock::Shown { .. });
         let loose = loose_rock(&self.settings.rock_sets[set], soil, 0.0, 0.5);
