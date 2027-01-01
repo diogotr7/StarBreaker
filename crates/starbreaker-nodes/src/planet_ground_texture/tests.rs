@@ -17,7 +17,7 @@ const BARE: [f64; 3] = [0.4, 0.3, 0.05];
 
 fn area(textures: GroundTextures) -> NodeTree {
     let surface = PlanetSurface { ground: Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] }, sea: None, reflectance: [0.03; 3], air: AIR };
-    let colors = AreaColors { fades: GroundFades { middle: [0.055, 0.0825], far: [0.05, 0.3] }, textures: Some(textures) };
+    let colors = AreaColors { fades: GroundFades { middle: [0.055, 0.0825], far: [0.05, 0.3] }, textures: Some(textures), cells: None };
     Library::default().area_tree(&mut PtrAlloc::new(0x1000), &surface, &colors, 0xC1)
 }
 

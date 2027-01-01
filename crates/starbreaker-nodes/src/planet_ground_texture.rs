@@ -113,8 +113,8 @@ impl Library {
         let [random, right, down] = builder.split("ShaderNodeSeparateColor", color);
 
         let texture = self.ground_type(builder, textures, random);
-        let uv = builder.ground_uv(textures);
-        let level = builder.ground_level(textures, under.distance, random);
+        let (uv, _) = builder.ground_uv(textures.origin, textures.repeats);
+        let (level, _) = builder.ground_level(textures.origin, textures.repeats, &textures.atlas, under.distance, random);
         let shift = builder.combine(right, down, "Random Shift");
         let address = builder.atlas_address(&textures.atlas, texture, uv, level, shift);
         let texel = self.one_texel(builder, &TextureFile { path: textures.image.to_owned(), color_space: "sRGB" }, address, "Ground Textures");
@@ -166,9 +166,10 @@ impl Library {
 
 impl Builder<'_> {
     /// The place on the textures, with 1 for each repeat and `v` down: `n.xy / (1 + |n.z|) * repeats / 2` with `n` from the centre of the body. That number
-    /// is about 100,000 and 32 bits have no room for the texel, so this works out the difference to the origin, from differences alone.
-    fn ground_uv(&mut self, textures: &GroundTextures) -> SocketRef {
-        let [x, y, z] = textures.origin;
+    /// is about 100,000 and 32 bits have no room for the texel, so this works out the difference to the origin, from differences alone. The second number is how much
+    /// farther the point is from the centre than the origin.
+    pub(crate) fn ground_uv(&mut self, origin: [f64; 3], repeats: f64) -> (SocketRef, SocketRef) {
+        let [x, y, z] = origin;
         let away = (x * x + y * y + z * z).sqrt();
         // `n.xy / (1 + |n.z|)` is `P.xy / whole`, with `whole = |P| + |P.z|`.
         let whole = away + z.abs();
@@ -176,9 +177,9 @@ impl Builder<'_> {
         let point = self.position_from(0);
 
         // |P| - |origin| = point * (2 origin + point) / (|P| + |origin|).
-        let both = self.vector("ADD", &[point.into(), textures.origin.map(|axis| 2.0 * axis).into()], "Twice The Origin And Point");
+        let both = self.vector("ADD", &[point.into(), origin.map(|axis| 2.0 * axis).into()], "Twice The Origin And Point");
         let rise = self.measure("DOT_PRODUCT", &[point.into(), both.into()], "");
-        let from_centre = self.vector("ADD", &[point.into(), textures.origin.into()], "From The Centre");
+        let from_centre = self.vector("ADD", &[point.into(), origin.into()], "From The Centre");
         let length = self.measure("LENGTH", &[from_centre.into()], "");
         let length = self.number("ADD", &[length.into(), away.into()], "");
         let rise = self.number("DIVIDE", &[rise.into(), length.into()], "Rise From The Centre");
@@ -192,29 +193,29 @@ impl Builder<'_> {
         let behind = self.scaled([-start[0], -start[1], 0.0].into(), grown.into(), "");
         let moved = self.vector("ADD", &[point.into(), behind.into()], "");
         let now = self.number("ADD", &[grown.into(), whole.into()], "");
-        let scale = self.number("DIVIDE", &[(textures.repeats / 2.0).into(), now.into()], "");
+        let scale = self.number("DIVIDE", &[(repeats / 2.0).into(), now.into()], "");
         let moved = self.scaled(moved.into(), scale.into(), "Repeats From The Origin");
-        let [u, v] = start.map(|start| ((0.5 + 0.5 * start) * textures.repeats).rem_euclid(1.0));
-        self.vector("ADD", &[moved.into(), [u, v, 0.0].into()], "Ground Texture UV")
+        let [u, v] = start.map(|start| ((0.5 + 0.5 * start) * repeats).rem_euclid(1.0));
+        (self.vector("ADD", &[moved.into(), [u, v, 0.0].into()], "Ground Texture UV"), rise)
     }
 
-    /// The level of the texel, a whole number: with the part of the way to the next one as the chance of that one.
-    fn ground_level(&mut self, textures: &GroundTextures, distance: SocketRef, random: SocketRef) -> SocketRef {
-        let [x, y, z] = textures.origin;
-        let repeat = 2.0 * ((x * x + y * y + z * z).sqrt() + z.abs()) / textures.repeats;
+    /// The level of the texel, a whole number: with the part of the way to the next one as the chance of that one. The second number is the level before it is cut to
+    /// those that there are.
+    pub(crate) fn ground_level(&mut self, [x, y, z]: [f64; 3], repeats: f64, atlas: &TextureAtlas, distance: SocketRef, random: SocketRef) -> (SocketRef, SocketRef) {
+        let repeat = 2.0 * ((x * x + y * y + z * z).sqrt() + z.abs()) / repeats;
         let [perspective, orthographic] = pixel_angle(self, 0);
         let pixel = self.number("MULTIPLY_ADD", &[distance.into(), perspective.into(), orthographic.into()], "Pixel Size");
-        let texels = self.number("MULTIPLY", &[pixel.into(), (f64::from(textures.atlas.size) / repeat).into()], "Pixel Size, texels");
+        let texels = self.number("MULTIPLY", &[pixel.into(), (f64::from(atlas.size) / repeat).into()], "Pixel Size, texels");
         // Blender's logarithm of 0 is 0: with no camera it is the full image.
-        let level = self.number("LOGARITHM", &[texels.into(), 2.0.into()], "");
-        let level = self.number("MAXIMUM", &[level.into(), 0.0.into()], "");
-        let level = self.number("MINIMUM", &[level.into(), f64::from(textures.atlas.levels - 1).into()], "Level");
+        let any_level = self.number("LOGARITHM", &[texels.into(), 2.0.into()], "Level Of A Pixel");
+        let level = self.number("MAXIMUM", &[any_level.into(), 0.0.into()], "");
+        let level = self.number("MINIMUM", &[level.into(), f64::from(atlas.levels - 1).into()], "Level");
         let level = self.number("ADD", &[level.into(), random.into()], "");
-        self.number("FLOOR", &[level.into()], "Level Of The Sample")
+        (self.number("FLOOR", &[level.into()], "Level Of The Sample"), any_level)
     }
 
     /// Where the image has the texel of `texture` at `uv`. `shift` has two random numbers from 0 to 1.
-    fn atlas_address(&mut self, atlas: &TextureAtlas, texture: SocketRef, uv: SocketRef, level: SocketRef, shift: SocketRef) -> SocketRef {
+    pub(crate) fn atlas_address(&mut self, atlas: &TextureAtlas, texture: SocketRef, uv: SocketRef, level: SocketRef, shift: SocketRef) -> SocketRef {
         let size = f64::from(atlas.size);
         let texel = self.number("POWER", &[2.0.into(), level.into()], "");
         let texel = self.number("DIVIDE", &[texel.into(), size.into()], "One Texel Of The Level");
@@ -244,7 +245,7 @@ impl Builder<'_> {
     }
 
     /// `OverlayBlendApprox` of the shader: of `over` on `base`, both linear.
-    fn overlay(&mut self, over: SocketRef, base: SocketRef) -> SocketRef {
+    pub(crate) fn overlay(&mut self, over: SocketRef, base: SocketRef) -> SocketRef {
         let half = [0.5; 3];
         let [a, b] = [over, base].map(|color| self.vector("POWER", &[color.into(), half.into()], ""));
         // The square root of the result is `flat + slope * b`. Dark of the grey `x` it is `a / x * b`, and light of it `z a - (z - 1) + z (1 - a) b`.

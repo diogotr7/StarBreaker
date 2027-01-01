@@ -86,7 +86,7 @@ impl Page {
         [if side < 2 { 1 } else { 0 }, if side < 4 { 2 } else { 1 }]
     }
 
-    fn up(self, radius: f64) -> DVec3 {
+    pub(super) fn up(self, radius: f64) -> DVec3 {
         let [first, second] = Self::axes(self.side);
         let mut point = [0.0; 3];
         point[first] = self.at.x;
@@ -99,6 +99,26 @@ impl Page {
     pub(super) fn cells(self, size: f64) -> DVec2 {
         self.at / size
     }
+
+    /// The middle of a small cell.
+    pub(super) fn in_small_cell(side: usize, cell: DVec2, size: f64) -> Self {
+        let page = Self { side, at: (cell + 0.5) * size };
+        Self { at: page.small_cells(1.0), ..page }
+    }
+
+    pub(super) fn side(self) -> usize {
+        self.side
+    }
+
+    /// The same for the small cells of the ground, which are [`mirrored`] on some sides. Those of the middle grid are not.
+    pub(super) fn small_cells(self, size: f64) -> DVec2 {
+        self.cells(size) * DVec2::new(if mirrored(self.side) { -1.0 } else { 1.0 }, 1.0)
+    }
+}
+
+/// Whether the game counts the small cells of a side of the cube the other way along its first axis: on -x, +y and -z.
+pub(super) fn mirrored(side: usize) -> bool {
+    matches!(side, 1 | 2 | 5)
 }
 
 /// The place seen from the pole on its side, 0 to 1 over that half of the body.
