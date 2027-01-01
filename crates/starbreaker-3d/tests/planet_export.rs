@@ -268,6 +268,9 @@ fn the_clouds_are_in_the_package() {
     for name in ["property_map", "still_map", "type_map"] {
         assert!(image::load_from_memory(file(volume[name].as_str().unwrap())).is_ok(), "{name}");
     }
+    // The size of the map that the game binds for this body (WOR-4973). The file has 2048 rows.
+    let property = image::load_from_memory(file(volume["property_map"].as_str().unwrap())).unwrap();
+    assert_eq!((property.width(), property.height()), (2048, 1024));
     assert!(volume["tint_gradient"].is_null() && volume["improved_shaping"] == true, "{volume}");
     // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.
     let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;

@@ -26,6 +26,25 @@ fn map(size: [usize; 2], texels: &[[f32; 4]], repeats: bool) -> Map {
     Map { size, texels: texels.to_vec(), repeats }
 }
 
+#[test]
+fn the_game_copy_has_the_mean_of_each_pair_of_rows() {
+    let size = [2048, 2048];
+    let value = |column: usize, row: usize| [column as f32 / 2048.0, row as f32 / 2048.0, (row % 2) as f32, 1.0];
+    let copy = Map { size, texels: (0..size[0] * size[1]).map(|index| value(index % size[0], index / size[0])).collect(), repeats: true }.game_copy();
+    assert_eq!((copy.size, copy.texels.len()), ([2048, 1024], 2048 * 1024));
+    for [column, row] in [[0, 0], [2047, 0], [5, 511], [2047, 1023]] {
+        let texel = copy.texels[row * 2048 + column];
+        assert_eq!(texel, [column as f32 / 2048.0, (2 * row) as f32 / 2048.0 + 0.5 / 2048.0, 0.5, 1.0], "{column} {row}");
+    }
+}
+
+#[test]
+fn a_small_property_map_stays_as_it_is() {
+    let texels: Vec<_> = (0..1024 * 1024).map(|index| [index as f32; 4]).collect();
+    let copy = Map { size: [1024, 1024], texels: texels.clone(), repeats: true }.game_copy();
+    assert!(copy.size == [1024, 1024] && copy.texels == texels);
+}
+
 /// Two halves with other clouds. The stencil takes a fifth of the cover, and the noise is even.
 fn rule(clouds: &VolumeClouds) -> CloudRule<'_> {
     CloudRule {
