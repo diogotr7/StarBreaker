@@ -203,7 +203,8 @@ fn the_lean_turns_both_noises_more_at_the_top_and_by_the_shape_value() {
             let there = (up * (1.0 - part) + DMat3::from_rotation_z(TAU * lean) * up * part).normalize();
             let [wanted, still] = [there, up].map(|up| noise().density(&place, up, radius)[0]);
             let got = CloudRule { lean, ..noise() }.density(&place, up, radius)[0];
-            assert!((got - wanted).abs() < 1e-9, "{got}, not {wanted}");
+            // The shape value and the bias have 32 bits.
+            assert!((got - wanted).abs() < 1e-7, "{got}, not {wanted}");
             assert!(part == 0.0 || (got - still).abs() > 1e-4, "{got} and {still} with no lean");
         }
     }
