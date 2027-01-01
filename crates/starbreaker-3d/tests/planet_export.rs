@@ -247,6 +247,10 @@ fn the_clouds_are_in_the_package() {
         assert!(!file(image.as_str().unwrap()).is_empty());
     }
     assert!(clouds["tint"].is_null() && clouds["changes_in_game"] == true && clouds["sources"]["stencil_map"].is_string(), "{clouds}");
+    let wind = &clouds["wind"];
+    let turns = wind["turns_per_second"].as_f64().unwrap();
+    // The shift of a GPU frame at 573.732483 s (WOR-4645).
+    assert!((turns * 573.732_483 + 0.000_751_913_292).abs() < 1e-8 && wind["speed"] == 180.0 && clouds["drift"] == 0.0, "{clouds}");
     // The game binds the same numbers for this body (WOR-4761).
     assert_eq!(clouds["octaves"], serde_json::json!({ "game_data": 4, "drawn": 4, "attenuation": 1.0 }));
     // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.

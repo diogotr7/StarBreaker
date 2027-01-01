@@ -359,7 +359,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use starbreaker_nodes::{AirPart, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
-    use starbreaker_blend::reader::{f32_at, i16_at, i32_at, ptr_at, BlendFile};
+    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
     fn samplings(file: &BlendFile) -> usize {
@@ -457,7 +457,7 @@ mod tests {
             forward_through: [0.9; 3],
         };
         let clouds = PlanetClouds {
-            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005,
+            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005, moves: true,
             scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], sun_color: [1.0; 3], phases,
         };
         let surface = BodySurface::Planet(PlanetBody { clouds: Some(clouds), ..planet });
@@ -473,6 +473,20 @@ mod tests {
         assert_eq!(hidden(shell.data) & HIDE_SHADOW, 0);
         assert!(cloudy.list(shell.data, layout("Object").offset("constraints")).is_empty(), "its own rotation moves the clouds");
         assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
+
+        // Only clouds that move have a time.
+        let times = |file: &BlendFile| {
+            let field = |name: &str| layout("IDProperty").offset(name);
+            let shell = file.ids(b"OB").find(|object| object.id_name() == "moon1 Clouds").unwrap();
+            let root = file.block(ptr_at(shell.data, layout("ID").offset("properties")));
+            let properties = root.map_or_else(Vec::new, |root| file.list(root.data, field("data.group")));
+            // A double takes the place of the two whole numbers.
+            properties.iter().map(|property| (cstr(property.data, field("name"), 64).to_owned(), property.data[field("data.val")..][..8].to_vec())).collect::<Vec<_>>()
+        };
+        assert_eq!(times(&cloudy), [("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
+        let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { moves: false, ..clouds }), ..planet });
+        let calm = BlendFile::parse(&PlanetScene { surface: calm, ..scene.clone() }.write().unwrap()).unwrap();
+        assert_eq!(times(&calm), []);
 
         let of = |data: &[u8]| -> Vec<u64> {
             let entries = cloudy.list(data, layout("Collection").offset("gobject"));

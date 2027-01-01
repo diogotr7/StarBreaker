@@ -122,7 +122,7 @@ pub(super) fn body_json() -> Value {
             },
             "volCloudParams": {
                 "General": { "Enabled": false },
-                "Animation": { "EnableDynamicGlobalPropertyMap": true },
+                "Animation": { "EnableDynamicGlobalPropertyMap": true, "WindSpeed": 90.0, "ShapeNoiseWindSpeedRatio": 0.25 },
                 "Textures": { "GlobalPropertyMap": "", "TintGradientMap": "" },
             },
             "oceanParams": {
@@ -241,7 +241,7 @@ pub(super) fn volume_clouds() -> Value {
             "UseImprovedCloudShaping": true, "ShapeNoiseTileFactor": 0.25, "ErosionNoiseTileFactor": 0.5, "ErosionScale": 0.25,
             "DetailedDensityBlendInScale": 0.7, "DetailedDensityBlendInBias": 0.1, "ShapeFactorControl": 1.2,
         },
-        "Animation": { "EnableDynamicGlobalPropertyMap": true },
+        "Animation": { "EnableDynamicGlobalPropertyMap": true, "WindSpeed": 90.0, "ShapeNoiseWindSpeedRatio": 0.25 },
         "Textures": {
             "GlobalPropertyMap": "textures/moon/clouds.dds", "GlobalPropertyMapUOffset": 0.25, "CloudTypeMap": "textures/moon/s.dds", "TintGradientMap": "",
             "StencilMap": "textures/moon/h.dds", "TypeOffsetMap": "",
@@ -279,6 +279,7 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     let clouds = planet.volume_clouds.unwrap();
     assert_eq!((clouds.property_map.as_str(), clouds.type_map.as_str()), (r"Data\Textures\Moon\clouds.dds", r"Data\Textures\Moon\s.dds"));
     assert_eq!((clouds.heights, clouds.u_offset, clouds.tint_gradient, clouds.dynamic), ([2.0, 9.0], 0.25, None, true));
+    assert_eq!(clouds.wind, CloudWind { speed: 90.0, noise_ratio: 0.25 });
     assert_eq!((clouds.stencil.as_deref(), clouds.type_offset), (Some(r"Data\Textures\Moon\h.dds"), None));
     assert_eq!(clouds.shape_noise, CloudNoise { path: r"Data\Textures\Moon\s.dds".into(), range: [-0.5, 1.5], level_bias: -1.0 });
     assert_eq!((clouds.erosion_noise.range, clouds.erosion_noise.level_bias), ([0.0, 1.0], -2.0));
