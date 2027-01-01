@@ -154,6 +154,34 @@ fn the_picked_steps_stand_for_all() {
     }
 }
 
+/// The place in the picked step is anywhere in it, each as often. With only its middle, a small change of the steps moves all places where the clouds can take light, and the
+/// sky has hard edges: in low fog the length of a step jumps where the top of the fog is over or under its start (WOR-5108).
+#[test]
+fn the_shadow_is_at_any_place_of_the_picked_step() {
+    let (mut ptrs, mut tree) = (PtrAlloc::new(0x1000), NodeTree::default());
+    let mut builder = Builder { ptrs: &mut ptrs, tree: &mut tree };
+    let [seed, step, sum, way, start, length, direct, even] =
+        ["Seed", "Step", "Sum", "Way", "Start", "Length", "Direct", "Even"].map(|label| (builder.labelled("ShaderNodeValue", label), 0));
+    let [_, picked, ..] = builder.pick_step([seed, step], [sum, way, even, even], &SunlitStep { start, length, direct, even });
+    let way = |seed: [f64; 3], light: f64| {
+        let numbers = [("Step", 2.0), ("Sum", 3.0), ("Way", 9.0), ("Start", 2.0), ("Length", 4.0), ("Direct", light), ("Even", 1.0)].map(|(label, number)| (label, [number; 3]));
+        let values: Vec<_> = numbers.into_iter().chain([("Seed", seed)]).collect();
+        Reader { instance: &values, ..Reader::of_body(&tree, [0.0; 3], &[]) }.output(picked)[0]
+    };
+    // The step has a quarter of the light up to its end.
+    let (mut parts, mut kept) = ([0; 4], 0);
+    for index in 0..4000 {
+        match way([0.3, 0.5, 0.7].map(|axis| axis * (1.0 + f64::from(index) * 0.137)), 1.0) {
+            9.0 => kept += 1,
+            way => parts[((way - 2.0) as usize).min(3)] += 1,
+        }
+    }
+    assert!((2800..3200).contains(&kept), "{kept}");
+    assert!(parts.iter().all(|part| (190..310).contains(part)), "{parts:?}");
+    // A step with nearly no light is not taken, and the place is still a number.
+    assert_eq!(way([0.3; 3], 1e-320), 9.0);
+}
+
 /// With the property of the clouds at 0 a camera in the air sees none of them, and no shadow of them.
 #[test]
 fn clouds_that_are_off_give_no_shadow() {

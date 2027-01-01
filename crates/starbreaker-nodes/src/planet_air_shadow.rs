@@ -89,8 +89,8 @@ impl<'a> Shade<'a> {
     }
 }
 
-/// What the steps of the air keep for the shadow, in the order of the sockets: the sunlight that all steps scatter, as one number, and for the picked step its
-/// way from the camera, the sunlight that it scatters to the camera, and the same without the phases.
+/// What the steps of the air keep for the shadow, in the order of the sockets: the sunlight that all steps scatter, as one number, and for the picked step the
+/// way from the camera to a place in it, the sunlight that it scatters to the camera, and the same without the phases.
 pub(crate) const PICKED: [&str; 4] = ["Sunlight Sum", "Picked Way", "Picked Sunlight", "Picked Even Sunlight"];
 const PICKED_VECTORS: [&str; 2] = ["Picked Sunlight", "Picked Even Sunlight"];
 /// The inputs of a step of the air that only the shadow needs, before [`PICKED`].
@@ -105,9 +105,10 @@ pub(crate) fn picked_sockets(names: &[&'static str]) -> Vec<(&'static str, Socke
     names.iter().map(|name| (*name, if is_vector(name) { SocketValue::Vector([0.0; 3]) } else { SocketValue::Float(0.0) })).collect()
 }
 
-/// A step of the air: its way from the camera, its sunlight, and that without the phases.
+/// A step of the air: the way from the camera to its start, its length, its sunlight, and that without the phases.
 pub(crate) struct SunlitStep {
-    pub(crate) way: SocketRef,
+    pub(crate) start: SocketRef,
+    pub(crate) length: SocketRef,
     pub(crate) direct: SocketRef,
     pub(crate) even: SocketRef,
 }
@@ -258,7 +259,11 @@ impl Builder<'_> {
         let [random, _] = self.cloud_random(seed, other.into());
         let pick = self.number("MULTIPLY", &[random.into(), sum.into()], "");
         let takes = self.number("LESS_THAN", &[pick.into(), size.into()], "Takes This Step");
-        let way = self.between(way, own.way, takes, "Picked Way After");
+        // A step is taken where `random * sum < size`, so `random * sum / size` is then any number from 0 to 1, each as often: the place in the step. With only its middle the
+        // places jump where the length of a step does, in low fog, and the sky has hard edges (WOR-5108).
+        let part = self.clamped("DIVIDE", &[pick.into(), size.into()], "Part Of Step");
+        let own_way = self.number("MULTIPLY_ADD", &[part.into(), own.length.into(), own.start.into()], "Way In Step");
+        let way = self.between(way, own_way, takes, "Picked Way After");
         let [direct, even] = [(direct, own.direct), (even, own.even)].map(|(old, new)| self.mixed(old.into(), new.into(), takes, ""));
         [sum, way, direct, even]
     }

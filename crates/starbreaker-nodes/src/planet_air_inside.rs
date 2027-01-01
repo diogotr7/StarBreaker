@@ -412,7 +412,7 @@ impl Library {
             let [direct, even] = scattered.map(|scatter| builder.vector("MULTIPLY", &[scatter.into(), sun.into()], ""));
             let [seed, step] = std::array::from_fn(|index| (input, first_pick + index));
             let before = std::array::from_fn(|index| (input, first_pick + PICK_INPUTS.len() + index));
-            let picked = builder.pick_step([seed, step], before, &SunlitStep { way, direct, even });
+            let picked = builder.pick_step([seed, step], before, &SunlitStep { start: from, length, direct, even });
             picked.into_iter().enumerate().for_each(|(index, value)| builder.link(value, (output, 2 + index)));
             all_picked = Some(picked);
         }
