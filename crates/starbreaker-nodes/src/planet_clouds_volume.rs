@@ -182,12 +182,12 @@ impl Library {
             CloudSide::Ceiling => {
                 let skips = builder.number("MAXIMUM", &[is_under.into(), meets_floor.into()], "");
                 let skips = builder.number("MULTIPLY", &[skips.into(), under.hits.into()], "Starts Behind Floor");
-                (builder.between(first, beyond, skips.into(), ""), over.leave, builder.number("MULTIPLY", &[is_back.into(), in_air.into()], "Shows Clouds"))
+                (builder.between(first, beyond, skips, ""), over.leave, builder.number("MULTIPLY", &[is_back.into(), in_air.into()], "Shows Clouds"))
             }
             CloudSide::Space => {
                 let outside = builder.number("SUBTRACT", &[1.0.into(), in_air.into()], "");
                 let shows = builder.number("MULTIPLY", &[is_front.into(), outside.into()], "");
-                (first, builder.between(over.leave, under.enter, meets_floor.into(), ""), builder.number("MULTIPLY", &[shows.into(), over.hits.into()], "Shows Clouds"))
+                (first, builder.between(over.leave, under.enter, meets_floor, ""), builder.number("MULTIPLY", &[shows.into(), over.hits.into()], "Shows Clouds"))
             }
         };
         let to = builder.number("MAXIMUM", &[to.into(), from.into()], "End Of Clouds");
@@ -356,7 +356,7 @@ impl Library {
         let [first, second] = [(first_pick, first_way, first_share), (second_pick, second_way, second_share)].map(|(pick, old_way, old_share)| {
             let pick = builder.number("MULTIPLY", &[pick.into(), weight.into()], "");
             let takes = builder.number("LESS_THAN", &[pick.into(), own.into()], "Takes This Step");
-            [builder.between(old_way, way, takes.into(), ""), builder.mixed(old_share.into(), share.into(), takes, "")]
+            [builder.between(old_way, way, takes, ""), builder.mixed(old_share.into(), share.into(), takes, "")]
         });
         // It adds nothing, and makes Cycles finish a step before the next one. Without it Cycles leaves the picks of all steps to the end and
         // holds 8 numbers for each: with 32 steps it has no room for them ([`MOST_STEPS`]).

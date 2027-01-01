@@ -196,14 +196,14 @@ impl Library {
             let [low, high] = clouds.shape_noise.range;
             builder.clamped("MULTIPLY_ADD", &[value.into(), (high - low).into(), low.into()], "")
         });
-        let noise = if clouds.improved_shaping { builder.between(first, second, noise_kind.into(), "Shape Noise") } else { first };
+        let noise = if clouds.improved_shaping { builder.between(first, second, noise_kind, "Shape Noise") } else { first };
         let above = builder.number("ADD", &[noise.into(), amount.into()], "");
         let above = builder.number("SUBTRACT", &[above.into(), 1.0.into()], "");
         let shaped = builder.clamped("DIVIDE", &[above.into(), amount.into()], "Shaped");
 
         let [erosion, _] = self.cloud_noise(builder, &clouds.erosion_noise, leaning, level, view.random, "Cloud Erosion Noise");
         let other = builder.number("SUBTRACT", &[1.0.into(), erosion.into()], "");
-        let erosion = builder.between(other, erosion, noise_kind.into(), "");
+        let erosion = builder.between(other, erosion, noise_kind, "");
         let erosion = builder.number("MULTIPLY", &[erosion.into(), clouds.erosion.into()], "Erosion");
         let left = builder.number("SUBTRACT", &[shaped.into(), erosion.into()], "");
         // A full erosion leaves nothing: a division by 0 gives 0.
@@ -270,7 +270,7 @@ impl Library {
         let texel = self.planet_image(builder, &TextureFile::data(noise.image.into()), address, label, "EXTEND");
         let [red, green, blue] = builder.split("ShaderNodeSeparateColor", texel);
         let alpha = builder.output(texel.0, "Alpha");
-        [(red, blue), (green, alpha)].map(|(here, next)| builder.between(here, next, between.into(), ""))
+        [(red, blue), (green, alpha)].map(|(here, next)| builder.between(here, next, between, ""))
     }
 
     fn sun_depth_group(&mut self, outer: &mut Builder, clouds: &CloudDensity) -> usize {
@@ -318,12 +318,6 @@ impl Builder<'_> {
         let result = self.number(operation, operands, label);
         self.set(result.0, "use_clamp", Setting::Bool(true));
         result
-    }
-
-    /// `first` where `part` is 0, `second` where it is 1.
-    pub(crate) fn between(&mut self, first: SocketRef, second: SocketRef, part: Operand, label: &str) -> SocketRef {
-        let more = self.number("SUBTRACT", &[second.into(), first.into()], "");
-        self.number("MULTIPLY_ADD", &[more.into(), part, first.into()], label)
     }
 
     fn by_shape(&mut self, rule: ByShape, shape: SocketRef) -> SocketRef {

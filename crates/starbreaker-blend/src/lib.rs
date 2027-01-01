@@ -502,7 +502,7 @@ pub fn build_scene_with_motion_blur_curve_and_properties(
     write_u16(&mut data, 1078, 100); // r.size
     write_i32(&mut data, 1080, 1920); // r.xsch
     write_i32(&mut data, 1084, 1080); // r.ysch
-    write_i32(&mut data, 1108, 0x0001 | 0x0004 | 0x0010); // r.scemode = R_DOCOMP | R_DOSEQ | R_EXTENSION
+    write_i32(&mut data, 1108, 0x0001 | 0x0004 | 0x0010); // r.scemode = R_DOSEQ | R_PASSEPARTOUT | R_EXTENSION
     write_u16(&mut data, 1116, 24); // r.frs_sec
     write_f32(&mut data, 1120, 0.0); // r.border.xmin
     write_f32(&mut data, 1124, 1.0); // r.border.xmax
