@@ -119,7 +119,7 @@ impl Library {
         let position = builder.vector("ADD", &[position.into(), far.into()], "Position");
         let sight = builder.scaled(to_viewer.into(), (-1.0).into(), "Sight");
         let to_sun = builder.output(to_sun, "Vector");
-        let seen = self.air_in_front(&mut builder, air, position, sight, to_sun.into());
+        let seen = self.air_in_front(&mut builder, air, position, sight, to_sun.into(), None);
         builder.link(seen.light, (output, 0));
         builder.link(seen.through, (output, 1));
         arrange(&mut group.tree);
