@@ -75,6 +75,7 @@ mod planet_air;
 mod planet_air_fog;
 mod planet_air_inside;
 mod planet_air_shadow;
+mod planet_air_steps;
 mod planet_clouds;
 mod planet_clouds_camera;
 mod planet_clouds_density;

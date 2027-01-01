@@ -75,11 +75,15 @@ impl GroundFog<'_> {
     }
 }
 
-/// The fog at a place: for the Rayleigh and the Mie part the density, and the full density that gives the same as all fog straight over the place.
+/// The fog at a place: for the Rayleigh and the Mie part the density, the full density that gives the same as all fog straight over the place, and how much denser the fog gets
+/// for each length on the way straight down. Over the fog that is the number at its top.
 #[derive(Clone, Copy)]
 pub(crate) struct FogAt {
     pub(crate) density: [SocketRef; 2],
     pub(crate) column: [SocketRef; 2],
+    pub(crate) growth: [SocketRef; 2],
+    /// How far the place is under the top of the fog: under 0 over it.
+    pub(crate) under_top: SocketRef,
 }
 
 /// What scatters light in the air at a place: how much, its phase to the sun, and its part of a light from all sides.
@@ -102,7 +106,7 @@ impl Library {
     pub(crate) fn fog_at(&mut self, builder: &mut Builder, fog: &GroundFog, place: SocketRef, height: SocketRef, loss_sun: Operand) -> FogAt {
         let group = self.fog_group(builder.ptrs, fog);
         let node = self.group_with(builder, group, "Ground Fog", [place.into(), height.into(), loss_sun]);
-        FogAt { density: [(node, 0), (node, 1)], column: [(node, 2), (node, 3)] }
+        FogAt { density: [(node, 0), (node, 1)], column: [(node, 2), (node, 3)], growth: [(node, 4), (node, 5)], under_top: (node, 6) }
     }
 
     fn fog_group(&mut self, ptrs: &mut PtrAlloc, fog: &GroundFog) -> usize {
@@ -111,7 +115,7 @@ impl Library {
             return group;
         }
         let (vector, float) = (SocketValue::Vector([0.0; 3]), SocketValue::Float(0.0));
-        let outputs = ["Rayleigh Density", "Mie Density", "Rayleigh Column", "Mie Column"].map(|name| (name, float));
+        let outputs = ["Rayleigh Density", "Mie Density", "Rayleigh Column", "Mie Column", "Rayleigh Growth", "Mie Growth", "Under Top"].map(|name| (name, float));
         let mut group = NodeGroup::new(ptrs, NAME, &[("Position", vector), ("Height", float), ("Loss Sun", vector)], &outputs);
         let input = group.input_node(ptrs, [0.0; 2]);
         let output = group.output_node(ptrs, [0.0; 2]);
@@ -124,6 +128,7 @@ impl Library {
         let [top, mut amount, _] = builder.split("ShaderNodeSeparateColor", map);
         let top = builder.number("MULTIPLY_ADD", &[top.into(), fog.height.into(), fog.bottom.into()], "Top Of Fog");
         let under = builder.number("SUBTRACT", &[top.into(), height.into()], "Under Top");
+        builder.link(under, (output, 6));
         if let Some(FogLoss { scale, slope, bias, .. }) = fog.loss {
             // scale * 2^-(2^(-slope (cosine + bias)))
             let cosine = builder.measure("DOT_PRODUCT", &[up.into(), loss_sun.into()], "");
@@ -139,13 +144,16 @@ impl Library {
             // (2^(doublings * grown) - 1) / (2^doublings - 1), and its integral up to the top.
             let grown = builder.clamped("MULTIPLY", &[under.into(), (1.0 / length).into()], "");
             let density = builder.number("MULTIPLY", &[grown.into(), rate.into()], "");
-            let density = builder.number("EXPONENT", &[density.into()], "");
-            let density = builder.number("MULTIPLY_ADD", &[density.into(), share.into(), (-share).into()], "");
+            let power = builder.number("EXPONENT", &[density.into()], "");
+            let density = builder.number("MULTIPLY_ADD", &[power.into(), share.into(), (-share).into()], "");
+            let grows = builder.number("LESS_THAN", &[under.into(), length.into()], "");
+            let growth = builder.number("MULTIPLY", &[power.into(), (share * rate / length).into()], "");
+            let growth = builder.number("MULTIPLY", &[growth.into(), grows.into()], "");
             let deeper = builder.number("SUBTRACT", &[under.into(), length.into()], "");
             let deeper = builder.number("MAXIMUM", &[deeper.into(), 0.0.into()], "");
             let column = builder.number("MULTIPLY_ADD", &[grown.into(), (-share * length).into(), deeper.into()], "");
             let column = builder.number("MULTIPLY_ADD", &[density.into(), (length / rate).into(), column.into()], "");
-            for (output_index, value) in [(index, density), (2 + index, column)] {
+            for (output_index, value) in [(index, density), (2 + index, column), (4 + index, growth)] {
                 let value = builder.number("MULTIPLY", &[value.into(), amount.into()], outputs[output_index].0);
                 builder.link(value, (output, output_index));
             }
