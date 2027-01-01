@@ -237,7 +237,7 @@ impl Library {
         if compatibility_class(graph).is_some() {
             body.builder.tree.node_mut(lighting).label = COMPATIBILITY_LABEL.into();
         }
-        let (mut sheet, mut blade) = (None, None);
+        let mut sheet = None;
         for (name, source) in &plan.outputs {
             if *name == TRANSLUCENCY {
                 let colour = body.builder.vector_math("MULTIPLY", 2, "Albedo x Translucency");
@@ -246,9 +246,6 @@ impl Library {
                 continue;
             }
             if *name == GRASS {
-                let trace = body.builder.math("MULTIPLY", 2, "Trace x Grass");
-                body.connect(self, *source, (trace, 1));
-                blade = Some(trace);
                 continue;
             }
             // The group has one input for each surface value: `hair_tangent` is `Hair Tangent`.
@@ -256,14 +253,10 @@ impl Library {
             let index = body.builder.tree.node_ref(lighting).inputs().position(|socket| is_input(&socket.name));
             body.connect(self, *source, (lighting, index.unwrap_or_else(|| panic!("the lighting group has no input for `{name}`"))));
         }
-        let on_box = is_picture_box(graph);
-        if on_box && sheet.is_none() && blade.is_none() {
-            let trace = body.builder.math("MULTIPLY", 2, "Trace");
-            body.builder.set_input((trace, 1), Constant::Float(1.0));
-            blade = Some(trace);
-        }
         let shader = sheet.map_or((lighting, 0), |colour| body.builder.light_through_sheet(lighting, colour));
-        let shader = blade.map_or(shader, |trace| body.builder.light_from_both_sides(shader, lighting, trace));
+        let on_box = is_picture_box(graph);
+        let is_blade = graph.outputs.grass.is_some() || (on_box && sheet.is_none());
+        let shader = if is_blade { body.builder.light_from_both_sides(shader, lighting) } else { shader };
         self.surface_output(ptrs, &mut tree, shader, material.casts_no_shadow, material.cull_back || on_box);
         arrange(&mut tree);
         tree
