@@ -3598,6 +3598,8 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map, see [Clouds](#clouds). |
 | `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
 | `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
+| `Data/<container>.cloud_property.png`, `…cloud_still.png`, `…cloud_types.png` | Bodies with clouds (`cloud_still.png`: only those with a stencil or a type offset map). The maps of the clouds as a volume, 8-bit, linear, see [Clouds as a volume](#clouds-as-a-volume). |
+| `Data/<noise>.slices.png` | Bodies with clouds. The shape noise and the erosion noise, 8-bit, linear, beside their path in the game data. Bodies with the same noise share the file. |
 | `Data/<sky container>.world.exr` | The sky, see [Skybox world](#skybox-world). |
 
 The package folder has no `_LOD` or `_TEX` suffix: there is one level of detail. The paths follow the
@@ -3654,6 +3656,7 @@ rest. All lengths are in metres.
 | `clouds.forward_through` | The part of the forward light that the cloud around a point lets through, red, green and blue. |
 | `clouds.light_tint` | The tint of the light of the clouds: `InscatterTint` of the air. |
 | `clouds.air` | The three images of the air over the clouds. |
+| `clouds.volume` | The images and values to draw the clouds as a volume, see [Clouds as a volume](#clouds-as-a-volume). Nothing in `scene.blend` reads it yet. |
 | `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
 | `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
@@ -3858,11 +3861,11 @@ No sun and no weather come into it: the wind map is empty on each body. `ellis3`
 **Cloud time.** The clouds at *t* seconds, where 0 is the start of the game (its engine clock, not the time of day), with *turn* = `clouds.wind.turns_per_second` × *t*:
 
 1. Read the property map at `u` + its own shift + *turn*. The stencil map and the type offset map stay at their place. `clouds.exr` already has the stencil in it, so to turn that image is only close.
-2. Read the shape noise at the point turned around the north axis by 360° × `clouds.wind.noise_ratio` × *turn*, counterclockwise seen from the north. The erosion noise stays.
+2. Read the shape noise at the point turned around the north axis by 360° × (the shift of the file + `clouds.wind.noise_ratio` × *turn*), counterclockwise seen from the north. The erosion noise does not turn with the time.
 
 `turns_per_second` = −(`WindSpeed` / 3.6 / 6) / (2π × (`air.ground_radius` + `clouds.top_height`)), 8.33 metres per second for microTech. The shader gets the finished shift,
-`GlobalPropertyMapUOffset`: the 6 is in no shader and in no setting of the clouds. It is measured in 5 GPU frames of microTech and Hurston, up to 574 seconds. In the game the shape noise
-is also turned by the shift of the file (only Hurston has one, 0.3) and, by height, by a fixed wind. Neither depends on the time, and the exporter leaves both out.
+`GlobalPropertyMapUOffset`: the 6 is in no shader and in no setting of the clouds. It is measured in 5 GPU frames of microTech and Hurston, up to 574 seconds. Only Hurston has a shift in its file, 0.3.
+A fixed wind also leans both noises. It does not depend on the time, see [Clouds as a volume](#clouds-as-a-volume), step 4.
 
 In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Nothing in the file reads it yet.
 
@@ -3911,6 +3914,49 @@ dimmed by exp(−the largest extinction × *D* × its way), the same in each col
 - The stencil and the type offset turn with the shell. In the game they stay at their place while the wind moves the property map.
 - Not in the package: relief and shadow of one cloud on another, and the factors that the game has only for the shadow (`OpticalDepthControl` and `Strength`).
 - The strength and colour of the lamp are numbers in this material too (`Air Light` and `Cloud Light`).
+
+### Clouds as a volume
+
+`clouds.volume` of `scene.json` has what a material needs to go through the clouds step by step, as the game does. The rule is that of `crates/starbreaker-3d/src/planet/clouds.rs`.
+The images are PNG files with 8 bits. Each channel is a linear number, **alpha too: it is not an opacity**. Rows count from the top.
+
+| Key | What it is |
+|---|---|
+| `property_map` | By longitude and latitude, it repeats. Red: type, green: place on the tint gradient, blue: cover. The stencil is not in it. |
+| `still_map` | By longitude and latitude, it repeats. Red: type offset, green: stencil. `null`: 0 and 1. |
+| `type_map` | The type across, the depth in the layer down, held at its edges. Red: density, green: shape, blue: kind of noise, alpha: occlusion. |
+| `tint_gradient` | EXR, linear: its first row is the colour by the place on the gradient. `null` for a body with no tint. |
+| `shape_noise`, `erosion_noise` | `image`, `size` (width and height), `slices_across`, `levels` (`side`, and `top`: its first row), `tiles` (repeats for each kilometre of the game), `level_bias`, `range` (what 0 and 1 stand for). |
+| `game_kilometres` | Kilometres of the game in one metre of the body: 6360 / `air.ground_radius`. |
+| `shift` | The shift of the file: `GlobalPropertyMapUOffset`, a part of a turn. |
+| `improved_shaping` | `UseImprovedCloudShaping`. If it is off, the cover is 1 and only red of the shape noise counts. |
+| `shape_control`, `erosion`, `detail` | `ShapeFactorControl`, `ErosionScale`, and `DetailedDensityBlendInScale` and `…Bias`. |
+| `lean` | `turns`: the turn of both noises at the top, a part of a turn. `scale`, `bias`: `ShapeImpactScale` and `ShapeImpactBias`. |
+| `edge`, `occlusion` | `EdgeAlbedoControl` and `Ao`, for each kilometre of the game. |
+| `extinction_to_sun` | The largest of the three numbers of `clouds.extinction`. |
+| `local_length` | `LocalAsymmetryEstimateUnitLength`, in metres. |
+| `phases` | The numbers of the octaves as the package uses them. `air_octaves` is `UseSunlightOctaveAttenuation`. |
+
+Scatter, extinction, heights and the tint of the light are in `clouds` itself, for every body, also those with a coloured extinction (`stanton1`, `stanton2`, `pyro5`).
+
+**The image of a noise.** Each level is a cube with `side` texels. Its slices are in cells of `side` + 2 texels, `slices_across` in a row, from the row `top`. The cell of slice *z* has that slice in red and green and slice
+*z* + 1 in blue and alpha; the slice after the last is the first. Around each cell is a border of one texel from its other side, so a linear filter repeats.
+To read the noise at (*x*, *y*, *z*), each from 0 to 1 for one repeat: with *d* = *z* × `side` − 0.5, read the cell of slice ⌊*d*⌋ modulo `side` at 1 + *x* × `side` across and 1 + *y* × `side` down, in texels from its corner,
+and mix red and green with blue and alpha by *d* − ⌊*d*⌋. A noise with one channel has it two times.
+
+**The density** at the point *p*, in kilometres of the game from the centre, with the depth *d* from 0 at the top of the layer to 1 at the bottom:
+
+1. Read `property_map` at `u` + `shift` + *turn*, see "Cloud time" above, and `still_map` at `u`. The type is red + type offset, the cover is blue × stencil.
+2. Read `type_map` at (type, *d*): density × cover = *g*, *shape*, *kind*, *o*.
+3. *low* = 1 − clamp(*g* × `shape_control` × (1 − *shape*)). With *low* = 1 there is no cloud.
+4. **The lean.** *q* = *p* turned around the north axis by 360° × `lean.turns`. *e* = the direction of the mix of *p* and *q*, with the length of *p*. The part of *q* is clamp(`lean.bias` + `lean.scale` × *shape*) × (1 − *d*).
+5. Read the shape noise at `tiles` × (*e* turned by 360° × (`shift` + `clouds.wind.noise_ratio` × *turn*)). Put each channel into `range`, clamp it, and mix them by *kind*: *n*. *shaped* = clamp((*n* − *low*) / (1 − *low*)).
+6. Read the erosion noise at `tiles` × *e*, in red: *w*. *cut* = `erosion` × mix(1 − *w*, *w*, *kind*). The density is clamp((*shaped* − *cut*) / (1 − *cut*)) × mix(*g*, 1, clamp(`detail.bias` + `detail.scale` × *shape*)).
+
+The level of a noise for a length *l* between two pixels, in kilometres of the game, is log₂(*l* × `tiles` × `side` of the first level) + `level_bias`. The occlusion is that of "The layer", step 4.
+
+`lean.turns` = −`MaxOffset` / (2π × (`air.ground_radius` + `clouds.top_height`)). The game binds this turn in GPU frames of microTech (−10 / 1012 radians), Hurston (−5 / 1015) and Crusader (−35 / 7618), which has no wind.
+It was not seen for a wind under 0, which only ArcCorp has.
 
 ### Placed objects
 
