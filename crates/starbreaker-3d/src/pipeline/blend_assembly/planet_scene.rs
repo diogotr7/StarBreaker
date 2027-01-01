@@ -513,7 +513,9 @@ mod tests {
         ]) {
             let at = |field: &str| layout("Object").offset(field);
             assert_eq!(ptr_at(volume.data, at("parent")), objects[3].old_ptr);
-            assert_eq!(hidden(volume.data) & !usual, HIDE_SHADOW | HIDE_RAYCAST | starbreaker_nodes::HIDE_DIFFUSE | starbreaker_nodes::HIDE_GLOSSY);
+            // The dome is around the camera only, and in space the light from all around has the flat layer.
+            let from_light = if matches!(index, 2 | 4) { starbreaker_nodes::HIDE_DIFFUSE } else { 0 };
+            assert_eq!(hidden(volume.data) & !usual, HIDE_SHADOW | HIDE_RAYCAST | from_light | starbreaker_nodes::HIDE_GLOSSY);
             assert_eq!(i16_at(volume.data, at("index")), index);
             let mesh = cloudy.block(ptr_at(volume.data, at("data"))).unwrap();
             let slot = cloudy.block(ptr_at(mesh.data, layout("Mesh").offset("mat"))).unwrap();

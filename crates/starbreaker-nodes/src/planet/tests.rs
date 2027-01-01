@@ -191,7 +191,7 @@ impl<'a> Reader<'a> {
                     "Is Shadow Ray" => [f64::from(self.is_shadow_ray); 3],
                     "Is Camera Ray" => [f64::from(self.is_camera_ray); 3],
                     "Ray Length" => [self.ray_length; 3],
-                    flag @ ("Is Transmission Ray" | "Diffuse Depth" | "Glossy Depth") => self.instance.iter().find(|(name, _)| *name == flag).map_or([0.0; 3], |(_, value)| *value),
+                    flag @ ("Is Diffuse Ray" | "Is Transmission Ray" | "Diffuse Depth" | "Glossy Depth") => self.instance.iter().find(|(name, _)| *name == flag).map_or([0.0; 3], |(_, value)| *value),
                     name => panic!("{name}"),
                 }
             }

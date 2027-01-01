@@ -11,7 +11,8 @@
 //! The nodes are three groups: the way from the camera to the point, in it a way with a known start and length, which the clouds use
 //! too ([`Library::air_on_way`]), and in that one step of the sum. The first gives no light and
 //! lets all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
-//! from the camera: such a ray finds the light of the sky in the shell ([`crate::planet_sky_light`]). A placed object gets them in its
+//! from the camera: such a ray finds the light of the sky in the shell ([`crate::planet_sky_light`]). With clouds a diffuse ray has the air too, from
+//! the place where it starts. A placed object gets them in its
 //! own material ([`crate::object_air`]).
 //!
 //! The steps are short near the lowest point of the way, where the air is dense: the way from there grows with the square
@@ -178,13 +179,24 @@ impl Library {
         let distance = builder.output(node, "View Distance");
         let distance = builder.number("MULTIPLY", &[distance.into(), (1.0 / air.ground_radius).into()], "Way To Point");
         let position = builder.scaled(position.into(), (1.0 / air.ground_radius).into(), "Position");
+        let node = builder.add("ShaderNodeLightPath");
+        let is_camera_ray = builder.output(node, "Is Camera Ray");
+        let (distance, sees) = match &shade {
+            Some(shade) => {
+                let bounces = builder.sees_all_around(shade.is_on);
+                // The camera is not where such a ray starts.
+                let length = builder.output(node, "Ray Length");
+                let length = builder.number("MULTIPLY", &[length.into(), (1.0 / air.ground_radius).into()], "");
+                let distance = builder.between(distance, length, bounces, "Way To Point Or Of Ray");
+                (distance, builder.number("MAXIMUM", &[is_camera_ray.into(), bounces.into()], "Sees Air"))
+            }
+            None => (distance, is_camera_ray),
+        };
         let back = builder.scaled(sight.into(), distance.into(), "");
         let camera = builder.vector("SUBTRACT", &[position.into(), back.into()], "Camera");
         let radius_squared = builder.measure("DOT_PRODUCT", &[camera.into(), camera.into()], "Radius Squared");
         let is_inside = builder.number("GREATER_THAN", &[(air.top * air.top).into(), radius_squared.into()], "Camera In Air");
-        let node = builder.add("ShaderNodeLightPath");
-        let is_camera_ray = builder.output(node, "Is Camera Ray");
-        let shows = builder.number("MULTIPLY", &[is_inside.into(), is_camera_ray.into()], "");
+        let shows = builder.number("MULTIPLY", &[is_inside.into(), sees.into()], "");
         // A way with no length has no light and lets all through.
         let way = builder.number("MULTIPLY", &[distance.into(), shows.into()], "Way");
         let seen = self.air_on_way(&mut builder, air, [camera, sight], to_sun.into(), way, shade.as_ref());
