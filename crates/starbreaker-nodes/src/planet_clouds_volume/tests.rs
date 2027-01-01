@@ -201,15 +201,15 @@ fn there_are_never_more_than_32_steps() {
     }
 }
 
-/// Cycles leaves a node that nothing waits for to the end. So the next step has to wait for all that a step keeps, or the numbers of all steps are
-/// held at the same time and there is no room for 32 steps.
+/// Cycles leaves a node that nothing waits for to the end. So the edge that a step gives on has to wait for all that the step before it kept, or
+/// the numbers of all steps are held at the same time and there is no room for 32 steps.
 #[test]
 fn a_step_waits_for_all_that_the_one_before_it_keeps() {
     let (library, _) = tree(&volume(), CloudSide::Ceiling);
     let step = &library.groups[library.group("SB Cloud Step").unwrap()].tree;
     let output = step.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
-    let source = |index: usize| step.source((output, index)).unwrap();
-    let (mut before, mut open) = (vec![], vec![source(0)]);
+    let input = step.nodes().iter().position(|node| node.idname() == "NodeGroupInput").unwrap();
+    let (mut before, mut open) = (vec![], vec![step.source((output, 0)).unwrap()]);
     while let Some(socket) = open.pop() {
         if !before.contains(&socket) {
             before.push(socket);
@@ -217,7 +217,7 @@ fn a_step_waits_for_all_that_the_one_before_it_keeps() {
         }
     }
     for (index, name) in STATE.iter().enumerate() {
-        assert!(before.contains(&source(index)), "{name}");
+        assert!(before.contains(&(input, STEP_INPUTS.len() + VIEW_INPUTS.len() + index)), "{name}");
     }
 }
 
