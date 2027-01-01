@@ -253,7 +253,7 @@ fn ways_to_sun() -> (Library, NodeTree) {
 }
 
 /// At a low sun the way through the layer is many times as long as a cloud. Steps that are longer than a cloud miss it in some samples, and the mean of the
-/// sunlight is then too bright (WOR-5077): with 8 steps it was 1.5 to 2.5 times that of the game.
+/// sunlight is then too bright (WOR-5077): with 8 steps the air in the shadow of clouds had up to twice the light of the game.
 #[test]
 fn a_low_sun_does_not_shine_through_small_clouds() {
     // A cloud of 40 km of the game in each 80 km along the equator.
