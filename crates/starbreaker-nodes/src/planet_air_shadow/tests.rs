@@ -201,3 +201,34 @@ fn what_comes_through_waits_for_the_shadow() {
     let end = tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
     assert!(needs(tree, tree.source((end, 1)).unwrap().0, |label| label == "Change By Clouds"));
 }
+
+/// All sockets that this one needs, in the same tree.
+fn sources(tree: &NodeTree, from: SocketRef) -> Vec<SocketRef> {
+    let (mut open, mut sources) = (vec![from], vec![]);
+    while let Some(socket) = open.pop() {
+        if !sources.contains(&socket) {
+            sources.push(socket);
+            open.extend((0..tree.node_ref(socket.0).inputs().len()).filter_map(|index| tree.source((socket.0, index))));
+        }
+    }
+    sources
+}
+
+/// Steps that do not wait for each other hold their numbers at the same time, and Cycles has no room for them: see [`Builder::start_after`].
+#[test]
+fn a_step_of_the_air_waits_for_the_one_before_it() {
+    let (library, _) = shell();
+    let tree = |name: &str| &library.groups().find(|group| group.name() == name).unwrap().tree;
+    let step = tree("SB Air Step With Shadow");
+    let end = step.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
+    let start_after = 2 + PICKED.len();
+    let waits_for = sources(step, step.source((end, start_after)).unwrap());
+    for index in 0..start_after {
+        assert!(waits_for.contains(&step.source((end, index)).unwrap()), "output {index}");
+    }
+    let way = tree("SB Air On Way With Shadow");
+    let steps: Vec<usize> = (1..=12).map(|index| way.nodes().iter().position(|node| node.label == format!("Step {index}")).unwrap()).collect();
+    for pair in steps.windows(2) {
+        assert_eq!(way.source((pair[1], 2)), Some((pair[0], start_after)));
+    }
+}

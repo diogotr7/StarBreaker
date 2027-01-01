@@ -3828,6 +3828,8 @@ shows. Only what the camera sees directly has this air: a reflection of the sky 
 
 For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from there in 8 steps. Its change stands for that of all steps, so this
 part has noise. What the air lets through does not change. A way to the sun in each step has no room in Cycles.
+Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: without it the materials need up to 219
+of the 255 numbers that Cycles has room for, and with it 95. With more than 255 Cycles draws nothing, and only the log says so ("out of SVM stack space").
 The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
 shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, where a camera in the air sees no clouds, for a camera outside the air, and in the air in front of placed objects.
 

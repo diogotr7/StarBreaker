@@ -26,7 +26,7 @@ use crate::builder::{group_node_name, Builder, Operand};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet_air::{side_of, AirSeen};
-use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS};
+use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS, START_AFTER};
 use crate::planet_clouds_volume::SPREAD;
 
 /// Chosen, not game data. With 12 steps the light is within about 1 % of the sum with 4000 steps, also from the ground up through all the
@@ -231,6 +231,7 @@ impl Library {
             SocketValue::Vector(_) => [0.0; 3].into(),
             _ => 0.0.into(),
         }).collect::<Vec<_>>().try_into().expect("one for each");
+        let mut start = start;
         for index in 0..STEPS {
             let node = builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[step], [0.0; 2]);
             builder.tree.node_mut(node).label = format!("Step {}", index + 1);
@@ -246,6 +247,7 @@ impl Library {
                 let more = [seed.into(), (index as f64).into()].into_iter().chain(picked);
                 more.enumerate().for_each(|(input, value)| builder.connect(value, (node, STEP_INPUTS.len() + input)));
                 picked = std::array::from_fn(|output| (node, 2 + output).into());
+                start = (node, 2 + PICKED.len());
             }
         }
         if let Some(shade) = &shade {
@@ -272,6 +274,7 @@ impl Library {
         if picks {
             inputs.extend([&PICK_INPUTS[..], &PICKED].into_iter().flat_map(picked_sockets));
             outputs.extend(picked_sockets(&PICKED));
+            outputs.push((START_AFTER, float));
         }
         let mut group = NodeGroup::new(ptrs, if picks { "SB Air Step With Shadow" } else { "SB Air Step" }, &inputs, &outputs);
         let input = group.input_node(ptrs, [0.0; 2]);
@@ -340,6 +343,8 @@ impl Library {
             let before = std::array::from_fn(|index| (input, STEP_INPUTS.len() + PICK_INPUTS.len() + index));
             let picked = builder.pick_step([seed, step], before, &SunlitStep { way, direct, even });
             picked.into_iter().enumerate().for_each(|(index, value)| builder.link(value, (output, 2 + index)));
+            let start = builder.start_after([light, through], picked, start);
+            builder.link(start, (output, 2 + PICKED.len()));
         }
         arrange(&mut group.tree);
         self.insert(group, None)

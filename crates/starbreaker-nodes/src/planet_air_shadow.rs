@@ -93,6 +93,9 @@ const PICKED_VECTORS: [&str; 2] = ["Picked Sunlight", "Picked Even Sunlight"];
 /// The inputs of a step of the air that only the shadow needs, before [`PICKED`].
 pub(crate) const PICK_INPUTS: [&str; 2] = ["Noise Seed", "Step"];
 
+/// The output of a step of the air after [`PICKED`]: where the next step starts.
+pub(crate) const START_AFTER: &str = "Start After";
+
 /// The inputs or outputs of a group with these names of [`PICKED`] and [`PICK_INPUTS`].
 pub(crate) fn picked_sockets(names: &[&'static str]) -> Vec<(&'static str, SocketValue)> {
     let is_vector = |name: &str| name == PICK_INPUTS[0] || PICKED_VECTORS.contains(&name);
@@ -219,6 +222,17 @@ impl Builder<'_> {
         let way = self.between(way, own.way, takes, "Picked Way After");
         let [direct, even] = [(direct, own.direct), (even, own.even)].map(|(old, new)| self.mixed(old.into(), new.into(), takes, ""));
         [sum, way, direct, even]
+    }
+
+    /// In the group of a step of the air: the `start` of the next step, which waits for all that this step gives on. It adds nothing. Without it
+    /// Cycles leaves the picks of all steps to the end and holds the numbers of each: 219 for the ground of an area of microTech, and it has room for 255. With too many
+    /// it draws the material as nothing, and only the log says so. With it the peak is 95 (WOR-5026, `--log cycles --log-level trace`).
+    pub(crate) fn start_after(&mut self, [light, through]: [SocketRef; 2], [sum, way, direct, even]: [SocketRef; PICKED.len()], start: SocketRef) -> SocketRef {
+        let seen = self.measure("DOT_PRODUCT", &[light.into(), through.into()], "");
+        let picked = self.measure("DOT_PRODUCT", &[direct.into(), even.into()], "");
+        let picked = self.number("MULTIPLY_ADD", &[sum.into(), way.into(), picked.into()], "");
+        let all = self.number("ADD", &[seen.into(), picked.into()], "");
+        self.number("MULTIPLY_ADD", &[all.into(), 0.0.into(), start.into()], START_AFTER)
     }
 
     /// What a cloud of this depth does at a place with this sine of the height of the sun: the change of the sunlight as a part of it, which is under 0, and the light
