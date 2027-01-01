@@ -212,6 +212,13 @@ impl<'a> AreaGround<'a> {
         self.frame.axes.transpose().to_cols_array_2d()
     }
 
+    /// [`Self::meter_light`] for each way to the sun, in the axes of the scene.
+    pub(super) fn meter_lights<'b>(&'b self, air: &'b Air, air_radius: f64) -> impl Fn(DVec3) -> DVec3 + Sync + 'b {
+        let skies = self.surroundings.skies(air, air_radius);
+        let to_camera = self.frame.axes * self.shot.position.normalize();
+        move |sun| self.surroundings.light_under(air, air_radius, &skies, to_camera, self.frame.axes * sun).into_iter().sum()
+    }
+
     /// The colours of the ground, with lengths in Blender units and paths from the export root.
     pub(super) fn colors(&self) -> AreaColors<'_> {
         let units = |fade: [f64; 2]| fade.map(|metres| metres / METERS_PER_UNIT);
@@ -297,7 +304,12 @@ fn to_byte(value: f32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use starbreaker_datacore::database::Database;
+
     use super::*;
+    use crate::planet::export::METER;
+    use crate::planet::light_meter::{at_sun, by_sun};
+    use crate::planet::{find_place, find_planet, plan_area};
 
     #[test]
     fn a_point_keeps_its_entry_and_its_side_of_the_edge_of_bedrock() {
@@ -307,6 +319,65 @@ mod tests {
                 assert!((value * 128.0).floor() == (before * 128.0).floor() && before - value < 1.0 / 16384.0, "{soil:?}: {value}");
             }
             assert_eq!(bedrock >= 0.0, soil[2] >= 0.0, "{soil:?}: {bedrock}");
+        }
+    }
+
+    /// The camera and the sun of a package, worked out on the body from the latitude and the longitude, give the meter the same light. And the curves of
+    /// the lamp have the light of the full rule for a sun at another place.
+    #[test]
+    fn the_meter_is_at_the_camera_and_follows_the_lamp() {
+        let Some(path) = std::env::var_os("STARBREAKER_TEST_P4K").map(std::path::PathBuf::from)
+            .or_else(|| starbreaker_common::discover::find_p4k().ok().map(|found| found.path)) else {
+            eprintln!("Data.p4k not found, skipping");
+            return;
+        };
+        let p4k = MappedP4k::open(path).unwrap();
+        let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        for (id, at) in [("stanton4", "-33.4535,-150.6182"), ("stanton2b", "-5.18,-5.67")] {
+            let planet = find_planet(&p4k, id).unwrap();
+            let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 4000.0, Some(50.0)).unwrap();
+            let sky = Sky::of(&p4k, &db, &planet).unwrap();
+            let scene = AreaGround::of(&p4k, &planet, &sky, &area, None, &mut OutputFiles::new()).unwrap();
+            let air = Air::new(&planet.atmosphere, planet.air_radius()).unwrap();
+
+            let [latitude, longitude] = area.place().map(f64::to_radians);
+            let east = DVec3::new(-longitude.sin(), longitude.cos(), 0.0);
+            let up = DVec3::new(latitude.cos() * longitude.cos(), latitude.cos() * longitude.sin(), latitude.sin());
+            let north = up.cross(east);
+            let on_body = |way: DVec3| east * way.x + north * way.y + up * way.z;
+            let sun = on_body(scene.sun);
+            // The sun is east of the area by the hour of the package.
+            let hour = (sun.y.atan2(sun.x) - longitude).to_degrees().rem_euclid(360.0);
+            assert!((hour - MORNING).abs() < 1e-6, "{id}: {hour}");
+            let view = GroundView::load(&p4k, &planet).unwrap();
+            let camera = up * view.surface(up, area.step()) + on_body(scene.shot.position);
+            let to_camera = on_body(scene.shot.position).normalize();
+            let wanted: DVec3 = Surroundings::of(&view, camera).light(&air, planet.air_radius(), to_camera, sun).into_iter().sum();
+            let light = scene.meter_light(&air, planet.air_radius());
+            assert!((light / wanted - 1.0).abs().max_element() < 1e-3, "{id}: {light}, wanted {wanted}");
+
+            let start = std::time::Instant::now();
+            let lights = scene.meter_lights(&air, planet.air_radius());
+            let steps = by_sun(|sun| METER.dot(lights(sun)), (scene.sun, METER.dot(light)));
+            let time = start.elapsed();
+            assert!((at_sun(&steps, scene.sun) / METER.dot(light) - 1.0).abs() < 1e-9);
+            let full = |sun: DVec3| METER.dot(scene.surroundings.light(&air, planet.air_radius(), to_camera, on_body(sun)).into_iter().sum());
+            let mut worst = 0.0f64;
+            for height in [60.0, 33.0, 6.0, 1.0, -4.0f64] {
+                for side in [20.0, 110.0, 200.0, 290.0f64] {
+                    let ((z, flat), (y, x)) = (height.to_radians().sin_cos(), side.to_radians().sin_cos());
+                    let sun = DVec3::new(x * flat, y * flat, z);
+                    let (ours, full) = (at_sun(&steps, sun), full(sun));
+                    println!("{id}: sun at {height} degrees, side {side}: curves {ours:.5}, full rule {full:.5}, off by {:.2} %", (ours / full - 1.0) * 100.0);
+                    // A moon with little air has no light to follow under the horizon.
+                    if full > 1e-3 {
+                        worst = worst.max((ours / full - 1.0).abs());
+                    }
+                }
+            }
+            println!("{id}: worst {worst:.4}, {time:?} for the curves");
+            assert!(worst < 0.01, "{id}: {worst}");
         }
     }
 }

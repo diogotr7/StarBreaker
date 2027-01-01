@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, AreaColors, Camera, Display, Ground, GroundAir, GroundCells, GroundFog, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_RAYCAST, HIDE_SHADOW,
+    lamp_followers, write_sphere, AirInside, AirShell, AreaColors, Camera, Display, Ground, GroundAir, GroundCells, GroundFog, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
 use super::placed_objects::PlacedScene;
@@ -132,7 +132,7 @@ pub(crate) fn units(metres: f64) -> f32 {
 pub(super) fn object<'a>(name: &'a str, shows: Shows<'a>, place: Place) -> SceneObject<'a> {
     SceneObject {
         name, shows, parent: 0, location: place.position.map(units), rotation: place.rotation.map(|angle| angle as f32),
-        scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false, properties: Vec::new(),
+        scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false, properties: Vec::new(), followers: Vec::new(),
     }
 }
 
@@ -152,12 +152,12 @@ impl PlanetScene<'_> {
         let body = object(self.body, Shows::Mesh { ptr: mesh, slots: &[0] }, turned).write(&mut ptrs, &mut blocks);
         let mut objects = vec![body];
         let (mut library, mut groups) = (Library::default(), Vec::new());
-        let (tree, air_shell) = match self.surface {
+        let (tree, air_shell, lamp) = match self.surface {
             BodySurface::Planet(planet) => {
-                let (tree, shell) = self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut groups, &mut blocks)?;
-                (tree, self.area.map(|_| shell))
+                let (tree, shell, lamp) = self.write_planet(&planet, &mut ptrs, &mut library, &mut objects, &mut groups, &mut blocks)?;
+                (tree, self.area.map(|_| shell), Some(lamp))
             }
-            BodySurface::Star(star) => (self.star_tree(&star, &mut ptrs, &mut library), None),
+            BodySurface::Star(star) => (self.star_tree(&star, &mut ptrs, &mut library), None, None),
         };
         let linked = self.placed.map(|placed| self.write_placed(&placed, air_shell, &mut ptrs, &mut objects, &mut blocks)).transpose()?;
         let camera = object("Camera", Shows::Camera(camera_data), self.camera).write(&mut ptrs, &mut blocks);
@@ -166,7 +166,7 @@ impl PlanetScene<'_> {
         let sky = Skybox::new(&mut ptrs, self.package, self.sky.to_owned(), self.sky_strength, self.area.map_or([0.0; 3], |area| area.sky_turn));
 
         let scene = ptrs.alloc();
-        let compositor = self.display.map(|display| library.display_tree(&mut ptrs, scene, &Display { chart: &self.from_package(display.chart), ..display }));
+        let compositor = self.display.map(|display| library.display_tree(&mut ptrs, scene, lamp, &Display { chart: &self.from_package(display.chart), ..display }));
 
         let mut out = BLEND_MAGIC.to_vec();
         self.write_scene(&mut out, &mut ptrs, scene, compositor, &objects, &groups, camera, &sky)?;
@@ -191,15 +191,16 @@ impl PlanetScene<'_> {
 
     /// Adds the area, the sun lamp, the air and what the sea needs to the `objects`, which have the body, and all their datablocks to
     /// `blocks`. With clouds, the air and the clouds are two `groups`. Gives the tree of the ground and
-    /// the address of the shell of the air.
+    /// the addresses of the shell of the air and of the lamp.
     fn write_planet(
         &self, planet: &PlanetBody, ptrs: &mut PtrAlloc, library: &mut Library, objects: &mut Vec<u64>, groups: &mut Vec<Group>,
         blocks: &mut Vec<u8>,
-    ) -> Result<(NodeTree, u64), Error> {
+    ) -> Result<(NodeTree, u64, u64), Error> {
         let (air, sun) = (planet.air, planet.sun);
         let [light, air_mesh, air_material_ptr] = std::array::from_fn(|_| ptrs.alloc());
         let air_name = format!("{} Air", self.body);
-        let lamp = object("Sun", Shows::Light(light), sun.place).write(ptrs, blocks);
+        let followers = self.display.map_or_else(Vec::new, |display| lamp_followers(display.by_sun));
+        let lamp = SceneObject { followers, ..object("Sun", Shows::Light(light), sun.place) }.write(ptrs, blocks);
         // In the package of a whole body the sun on the ground has the loss in the air already: the shell must not take it again. In
         // that of an area the shell takes it, for the ground and all that stands on it. The clouds end at the first object that a Raycast node finds,
         // which must not be the air.
@@ -291,7 +292,7 @@ impl PlanetScene<'_> {
         }
         Sun { name: "Sun", color: sun.color.map(|channel| channel as f32), strength: sun.strength as f32, angle: sun.angle as f32 }
             .write(blocks, light);
-        Ok((ground_tree, shell))
+        Ok((ground_tree, shell, lamp))
     }
 
     /// The tree of a star whose image has its path from the export root.
@@ -386,7 +387,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use crate::pipeline::blend_assembly::planet_clouds::PlanetCloudVolume;
-    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
+    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, SunStep, TextureAtlas, Water};
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -710,7 +711,8 @@ mod tests {
             (cstr(scene.data, at("view_settings.view_transform"), 64).to_owned(), ptr_at(scene.data, at("compositing_node_group")), views[0], in_render)
         };
         assert_eq!(view(&file), ("AgX".to_owned(), 0, 0, false));
-        let display = Some(Display { chart: "Data/x/c.chart.exr", light_on_ground: 2.0 });
+        let steps = [(-1.0, 0.0), (1.0, 0.5)].map(|(height, mean)| SunStep { height, parts: [mean, 0.25, 0.125, 0.0, 0.0] });
+        let display = Some(Display { chart: "Data/x/c.chart.exr", light_on_ground: 2.0, by_sun: &steps });
         let shown = BlendFile::parse(&PlanetScene { display, ..scene.clone() }.write().unwrap()).unwrap();
         has_images(&shown, &["c.chart.exr", "climate.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
         let (transform, tree, in_views, in_render) = view(&shown);
@@ -724,6 +726,25 @@ mod tests {
         assert_eq!([ptr_at(views[0].data, 0), ptr_at(views[1].data, 8)], [views[1].old_ptr, views[0].old_ptr]);
         let tree = shown.ids(b"NT").find(|group| group.old_ptr == tree).unwrap();
         assert_eq!((tree.id_name(), cstr(tree.data, layout("bNodeTree").offset("idname"), 64)), (starbreaker_nodes::DISPLAY_TREE, "CompositorNodeTree"));
+
+        // The light on the ground follows the lamp: five properties of it that go through a curve, and a driver on the display.
+        let drivers = |id: &Block, kind: &str| {
+            let anim = shown.block(ptr_at(id.data, layout(kind).offset("adt"))).unwrap();
+            shown.list(anim.data, layout("AnimData").offset("drivers"))
+        };
+        let of_curve = |curve: &Block, field: &str| shown.block(ptr_at(curve.data, layout("FCurve").offset(field))).unwrap();
+        let path = |curve: &Block| cstr(of_curve(curve, "rna_path").data, 0, 256).to_owned();
+        let sun = shown.ids(b"OB").find(|object| object.id_name() == "Sun").unwrap();
+        let on_sun = drivers(&sun, "Object");
+        assert_eq!(on_sun.iter().map(path).collect::<Vec<_>>(), ["meter_light", "meter_light_x", "meter_light_y", "meter_light_xx_yy", "meter_light_xy"].map(|name| format!("[\"{name}\"]")));
+        let keys = of_curve(&on_sun[0], "bezt");
+        let points: Vec<_> = keys.data.chunks_exact(layout("BezTriple").size).map(|key| [f32_at(key, 12), f32_at(key, 16)]).collect();
+        assert_eq!(points, [[-1.0, 0.0], [1.0, 0.5]]);
+        let on_tree = drivers(&tree, "bNodeTree");
+        assert!(on_tree.len() == 1 && path(&on_tree[0]).ends_with(".inputs[\"Light On Ground\"].default_value"));
+        let variables = shown.list(of_curve(&on_tree[0], "driver").data, layout("ChannelDriver").offset("variables"));
+        let target = layout("DriverVar").offset("targets") + layout("DriverTarget").offset("id");
+        assert!(variables.len() == 8 && variables.iter().all(|variable| ptr_at(variable.data, target) == sun.old_ptr));
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

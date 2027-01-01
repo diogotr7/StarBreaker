@@ -8,12 +8,15 @@
 //! The ball gets the sun at the height of the camera and the light probe of the planet, which is a picture of the ground and the sky around the
 //! camera. The probe replaces the light of the sky. We have no such picture, so [`Surroundings`] looks at our own ground, with its hills.
 //!
+//! The sun lamp of a scene can turn, so [`by_sun`] gives the number for each place of the sun as curves that Blender can follow.
+//!
 //! Not in it: the air between the camera and the ground, the objects, and the shadow of the hills and the clouds.
 
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use glam::DVec3;
 use rayon::prelude::*;
+use starbreaker_nodes::SunStep;
 
 use super::air::Air;
 use super::ground_view::GroundView;
@@ -24,6 +27,12 @@ const SIGHTS: usize = 1024;
 const FINEST: f64 = 1.0;
 /// The steps to the ground are at least this part of the way so far.
 const STRIDE: f64 = 0.02;
+/// The heights and the sides of the sun in [`by_sun`], and the distances from the centre in [`Surroundings::skies`]. Chosen.
+const SUN_HEIGHTS: usize = 129;
+const SUN_SIDES: usize = 8;
+const SKY_LEVELS: usize = 4;
+/// The sine of the last height, 2.6 degrees from straight up, where the sides of the sun still have a direction. Chosen.
+const HIGHEST_SUN: f64 = 0.999;
 
 /// The part of a light from the direction `light` that the meter gets. `to_camera` is the way from the scene to the camera.
 pub(super) fn share(to_camera: DVec3, light: DVec3) -> f64 {
@@ -78,17 +87,42 @@ impl Surroundings {
     /// What the meter reads for a sun of 1 W/m2 in front of the air: the sun, and the light of the ground and the sky. `air_radius` is the ground of
     /// the air in metres.
     pub(super) fn light(&self, air: &Air, air_radius: f64, to_camera: DVec3, sun: DVec3) -> [DVec3; 2] {
-        // The air starts at its own ground, which can be over the real one.
-        let in_air = |radius: f64| (radius / air_radius).max(1.0);
+        self.light_under(air, air_radius, |radius, height| air.sky_light(radius, height), to_camera, sun)
+    }
+
+    /// [`Air::sky_light`] as a table over the places of the camera and the ground: quick enough for many suns.
+    pub(super) fn skies(&self, air: &Air, air_radius: f64) -> impl Fn(f64, f64) -> DVec3 + Sync + use<> {
+        let places = self.sights.iter().filter_map(|sight| sight.ground.as_ref()).map(|spot| spot.place.length()).chain([self.camera.length()]);
+        let (low, high) = places.map(|radius| in_air(radius, air_radius)).fold((f64::MAX, 1.0f64), |(low, high), radius| (low.min(radius), high.max(radius)));
+        let step = (high - low) / (SKY_LEVELS - 1) as f64;
+        let table: Vec<[DVec3; SKY_LEVELS]> = (0..SUN_HEIGHTS).into_par_iter()
+            .map(|index| std::array::from_fn(|level| air.sky_light(low + step * level as f64, sun_height(index))))
+            .collect();
+        move |radius, height| {
+            let level = if step > 0.0 { ((radius - low) / step).clamp(0.0, (SKY_LEVELS - 1) as f64) } else { 0.0 };
+            let (index, part) = sun_step(height);
+            let at = |index: usize| {
+                let below = (level as usize).min(SKY_LEVELS - 2);
+                table[index][below].lerp(table[index][below + 1], level - below as f64)
+            };
+            at(index).lerp(at(index + 1), part)
+        }
+    }
+
+    /// [`Self::light`] with the light of the sky from `sky`.
+    pub(super) fn light_under(
+        &self, air: &Air, air_radius: f64, sky_light: impl Fn(f64, f64) -> DVec3 + Sync, to_camera: DVec3, sun: DVec3,
+    ) -> [DVec3; 2] {
+        let in_air = |radius: f64| in_air(radius, air_radius);
         let camera = in_air(self.camera.length());
         let sun_height = self.camera.normalize().dot(sun);
-        let sky = air.sky_light(camera, sun_height);
+        let sky = sky_light(camera, sun_height);
         let around: DVec3 = self.sights.par_iter()
             .map(|Sight { direction, ground }| {
                 // Matt ground and an even sky send 1 / PI of their light to each side. A slope sees less of the sky.
                 let light = ground.as_ref().map_or(sky, |Spot { place, normal, albedo }| {
                     let (up, radius) = (place.normalize(), in_air(place.length()));
-                    let sky = air.sky_light(radius, up.dot(sun)) * (1.0 + normal.dot(up)) / 2.0;
+                    let sky = sky_light(radius, up.dot(sun)) * (1.0 + normal.dot(up)) / 2.0;
                     *albedo * (air.sun_light(radius, up.dot(sun)) * normal.dot(sun).max(0.0) + sky)
                 });
                 light * share(to_camera, *direction)
@@ -97,6 +131,57 @@ impl Surroundings {
         // Each sight is 4 PI / SIGHTS of the ball.
         [air.sun_light(camera, sun_height) * share(to_camera, sun), around * 4.0 / SIGHTS as f64]
     }
+}
+
+/// In radii of the ground of the air. The air starts at its own ground, which can be over the real one.
+fn in_air(radius: f64, air_radius: f64) -> f64 {
+    (radius / air_radius).max(1.0)
+}
+
+/// The sine of the height of the sun at a step: the steps are close together at the horizon.
+fn sun_height(index: usize) -> f64 {
+    let way = 2.0 * index as f64 / (SUN_HEIGHTS - 1) as f64 - 1.0;
+    way * way.abs() * HIGHEST_SUN
+}
+
+/// The step of [`sun_height`] under this height, and the part of the way to the next one.
+fn sun_step(height: f64) -> (usize, f64) {
+    let way = (height.abs() / HIGHEST_SUN).sqrt().copysign(height);
+    let index = (((way + 1.0) / 2.0 * (SUN_HEIGHTS - 1) as f64) as usize).min(SUN_HEIGHTS - 2);
+    let (low, high) = (sun_height(index), sun_height(index + 1));
+    (index, ((height - low) / (high - low)).clamp(0.0, 1.0))
+}
+
+/// The number `light` of the way to the sun, in the axes of the scene, as curves over the height of the sun. In a turn of the sun around the up axis it
+/// keeps the mean and the first two waves. The light of the sun itself needs only the first ([`share`]), and the ground and the sky are close to the two.
+/// At the sun of the package, `own`, it is the number given there.
+pub(super) fn by_sun(light: impl Fn(DVec3) -> f64 + Sync, (own, wanted): (DVec3, f64)) -> Vec<SunStep> {
+    let mut steps: Vec<_> = (0..SUN_HEIGHTS).into_par_iter()
+        .map(|index| {
+            let height = sun_height(index);
+            let side = (1.0 - height * height).sqrt();
+            let mut parts = [0.0; 5];
+            for turn in 0..SUN_SIDES {
+                let (y, x) = (TAU * turn as f64 / SUN_SIDES as f64).sin_cos();
+                let light = light(DVec3::new(side * x, side * y, height)) / SUN_SIDES as f64;
+                // The waves of `SunStep`. All but the first have a mean square of 1/2, and they get smaller with the sides of the sun.
+                let waves = [1.0, 2.0 * x / side, 2.0 * y / side, 2.0 * (x * x - y * y) / (side * side), 4.0 * x * y / (side * side)];
+                parts.iter_mut().zip(waves).for_each(|(part, wave)| *part += light * wave);
+            }
+            SunStep { height, parts }
+        })
+        .collect();
+    let close = wanted / at_sun(&steps, own);
+    steps.iter_mut().for_each(|step| step.parts = step.parts.map(|part| part * close));
+    steps
+}
+
+/// What Blender makes of the steps for this sun.
+pub(super) fn at_sun(steps: &[SunStep], sun: DVec3) -> f64 {
+    let (index, way) = sun_step(sun.z);
+    let waves = [1.0, sun.x, sun.y, sun.x * sun.x - sun.y * sun.y, 2.0 * sun.x * sun.y];
+    let [low, high] = [index, index + 1].map(|index| steps[index].parts.iter().zip(waves).map(|(part, wave)| part * wave).sum::<f64>());
+    low + (high - low) * way
 }
 
 /// How far the ground is in this direction. `None`: it is the sky. `surface` is the distance of the ground from the centre, and `ceiling` the
@@ -140,6 +225,21 @@ mod tests {
         for (light, wanted) in [(DVec3::Z, 5.0 / 12.0), (DVec3::NEG_Z, 1.0 / 12.0), (DVec3::X, 0.25), (DVec3::new(0.6, 0.0, 0.8), 0.25 + 0.8 / 6.0)] {
             let mean = (0..SIGHTS).map(even_direction).map(|n| n.dot(light).max(0.0) * (1.0 + n.dot(DVec3::Z))).sum::<f64>() / SIGHTS as f64;
             assert!((mean - wanted).abs() < 1e-3 && (share(DVec3::Z, light) - wanted).abs() < 1e-12, "{light}: {mean}");
+        }
+    }
+
+    #[test]
+    fn the_curves_have_the_light_of_the_sun_itself() {
+        for index in 0..SUN_HEIGHTS {
+            let (step, part) = sun_step(sun_height(index) + 1e-9);
+            assert!(step == index.min(SUN_HEIGHTS - 2) && (part < 1e-3 || index > step), "{index}: {step} {part}");
+        }
+        let camera = DVec3::new(0.3, -0.8, 0.5).normalize();
+        let light = |sun: DVec3| share(camera, sun) * sun.z.max(0.0) + 0.01 * sun.x * sun.y;
+        let own = DVec3::new(0.6, 0.0, 0.8);
+        let steps = by_sun(light, (own, light(own)));
+        for sun in [[0.0, 0.1, 0.1], [0.5, 0.2, 0.3], [-0.5, 0.2, 0.9], [0.2, -0.9, 0.02], [0.6, 0.3, -0.2]].map(|way| DVec3::from_array(way).normalize()) {
+            assert!((at_sun(&steps, sun) - light(sun)).abs() < 2e-4, "{sun}: {} {}", at_sun(&steps, sun), light(sun));
         }
     }
 

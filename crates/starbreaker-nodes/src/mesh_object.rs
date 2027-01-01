@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use starbreaker_blend::constraint::CopyRotation;
 use starbreaker_blend::dna::Record;
+use starbreaker_blend::node_tree::{DriverVariable, ObjectDrivers};
 use starbreaker_blend::{
     allocate_idprop_blocks, write_block, write_idprop_blocks, IdPropValue, NodesModifier, PtrAlloc, ATTR_DOMAIN_CORNER, ATTR_DOMAIN_FACE,
     ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT2,
@@ -147,6 +148,7 @@ impl MeshObject<'_> {
             index: 0,
             wire: self.wire,
             properties: self.properties,
+            followers: Vec::new(),
         };
         let object_ptr = object.write(ptrs, out);
         write_mesh(ptrs, out, mesh_ptr, self.name, self.shape.data(), self.vertex_scale, self.material);
@@ -191,13 +193,30 @@ pub struct SceneObject<'a> {
     /// Blender draws only the edges in the viewport.
     pub wire: bool,
     pub properties: Vec<(String, IdPropValue)>,
+    pub followers: Vec<Follower>,
+}
+
+/// A custom property of an object that follows another number of the object through a curve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follower {
+    pub name: &'static str,
+    /// The RNA path of the property: `["name"]`.
+    pub path: &'static str,
+    /// The RNA path of the number.
+    pub follows: &'static str,
+    /// Points of the curve, with straight lines between them.
+    pub curve: Vec<[f32; 2]>,
 }
 
 impl SceneObject<'_> {
     /// Write the datablock. Gives its address.
     pub fn write(self, ptrs: &mut PtrAlloc, out: &mut Vec<u8>) -> u64 {
         let object_ptr = ptrs.alloc();
-        let properties = allocate_idprop_blocks(ptrs, self.properties);
+        // Blender works the followers out when it opens the file.
+        let followers = self.followers.iter().map(|follower| (follower.name.to_string(), IdPropValue::Double(0.0)));
+        let properties = allocate_idprop_blocks(ptrs, self.properties.into_iter().chain(followers).collect());
+        let followed = |path: &str| DriverVariable { name: "value".into(), object: Some(object_ptr), data_path: path.into(), fallback: None };
+        let drivers = ObjectDrivers::through_curves(ptrs, self.followers.into_iter().map(|one| (one.path, followed(one.follows), one.curve)).collect());
         let mut object = record("Object", match self.shows {
             Shows::Camera(_) => camera_object(),
             Shows::Light(_) => light_object(),
@@ -207,6 +226,7 @@ impl SceneObject<'_> {
         object
             .text("id.name", &format!("OB{}", self.name))
             .ptr("id.properties", properties.as_ref().map_or(0, |p| p.root_ptr))
+            .ptr("adt", drivers.anim_data_ptr())
             .ptr("parent", self.parent)
             .floats("loc", &self.location)
             .floats("rot", &self.rotation)
@@ -239,6 +259,7 @@ impl SceneObject<'_> {
         if let Some(properties) = &properties {
             write_idprop_blocks(out, properties);
         }
+        drivers.write(out);
         if let Some(constraint) = constraint {
             constraint.write(out);
         }
@@ -349,7 +370,7 @@ mod tests {
         let write = |shows: Shows| {
             let object = SceneObject {
                 name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], turns_with: 0, hidden_from: 0, index: 3,
-                wire: false, properties: Vec::new(),
+                wire: false, properties: Vec::new(), followers: Vec::new(),
             };
             let mut out = BLEND_MAGIC.to_vec();
             object.write(&mut PtrAlloc::new(0x1000), &mut out);
