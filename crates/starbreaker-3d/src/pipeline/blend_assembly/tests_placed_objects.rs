@@ -23,7 +23,7 @@ fn scene<'a>(body: &'a str, radius: f64, placed: Option<PlacedScene<'a>>) -> Pla
         package: body, body, radius, body_rotation: [0.0; 3], area: None,
         surface: BodySurface::Star(StarSurface { color: [0.3, 0.25, 0.2], strength: 1.0, image: None }),
         camera: Place::default(), lens_mm: 50.0, sensor_width_mm: 36.0, clip_start: 1.0, clip_end: 1.0e6, picture: [1280, 720],
-        sky: "Data/x/sky.world.exr", sky_strength: 1.0, placed,
+        sky: "Data/x/sky.world.exr", sky_strength: 1.0, display: None, placed,
     }
 }
 
@@ -94,6 +94,16 @@ fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
     assert!(entries(&master, "children", "CollectionChild", "collection").is_empty(), "the models are not in the scene");
 }
 
+/// A ray low over thick grass passes more than 100 leaves, and Cycles ends it black at the limit (WOR-4971).
+#[test]
+fn a_scene_with_plants_has_the_see_through_limit_of_every_package() {
+    let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["fern".into()]] };
+    let placed = PlacedObjects { models: vec![model("fern.cgf")], objects: vec![object(ObjectKind::Plant, 0, 1.0)], soils: [(CLIMATE, SNOW)].into() };
+    let on = PlacedScene { placed: &placed, library: &library, levels: &[ModelLevels::default()], origin: DVec3::ZERO, place: Place::default() };
+    let limit = |placed| number(&scene("ball", 5000.0, placed).write().unwrap(), TRANSPARENT_DEPTH.0);
+    assert_eq!([limit(Some(on)), limit(None)], [Some(1024); 2]);
+}
+
 #[test]
 fn a_list_that_does_not_fit_the_models_is_an_error() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()]] };
@@ -130,7 +140,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
     let files = package_files(GRAPH, vec![record("bark", 1), record("leaf", 2)]);
     let write = |air: Option<&ObjectAir>| write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot("bark", 1), slot("leaf", 2)])]);
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })));
     assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })), "the file is the same each time");
 
@@ -141,7 +151,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
     let mut groups = names(&hazy, b"NT");
     groups.retain(|name| !names(&plain, b"NT").contains(name));
     groups.sort();
-    assert_eq!(groups, ["SB Air In Front", "SB Air In Front Of Object", "SB Air Step"]);
+    assert_eq!(groups, ["SB Air In Front", "SB Air In Front Of Object", "SB Air On Way", "SB Air Step"]);
     assert_eq!([names(&plain, b"MA"), names(&plain, b"OB")], [names(&hazy, b"MA"), names(&hazy, b"OB")]);
     // Cycles does not take a leaf with haze for a lamp.
     let sampling = |file: &BlendFile| {
@@ -162,7 +172,7 @@ fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
     image::DynamicImage::new_rgb8(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
     files.iter_mut().filter(|file| file.relative_path.ends_with(".png")).for_each(|file| file.bytes = png.get_ref().clone());
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1000.0 };
     let groups = |air: Option<&ObjectAir>, name: &str, id: u32| {
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot(name, id)])]);
@@ -176,7 +186,7 @@ fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
 #[test]
 fn grass_is_not_dimmed_by_the_angle_of_its_face() {
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 };
     let mut grass: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
     grass["outputs"]["grass"] = serde_json::json!(1.0);
@@ -196,7 +206,7 @@ fn the_models_of_a_planet_know_the_unit_of_its_scene() {
     graph["outputs"]["smoothness"] = serde_json::json!({"op": "fade"});
     let files = package_files(&graph.to_string(), vec![record("leaf", 1)]);
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let conversions = |meters_per_unit: f64| {
         let scene = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit };
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(Some(&scene)), &[instance(vec![slot("leaf", 1)])]);

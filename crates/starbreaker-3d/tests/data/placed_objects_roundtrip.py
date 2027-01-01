@@ -149,7 +149,7 @@ same("add-ons", [key for key in bpy.context.preferences.addons.keys() if "starbr
 expected = np.frombuffer(open(f"{folder}/Packages/{name}/expected.bin", "rb").read()).reshape(-1, 10)
 models = json.load(open(f"{folder}/models.json"))
 scene = bpy.context.scene
-same("transparent bounces", scene.cycles.transparent_max_bounces, 32)
+same("transparent bounces", scene.cycles.transparent_max_bounces, 1024)
 group = bpy.data.node_groups["StarBreaker Placed Objects"]
 same("nodes that choose", [node.bl_idname for node in group.nodes if "Random" in node.bl_idname or "Distribute" in node.bl_idname], [])
 same("links that Blender refuses", [link.to_socket.name for link in group.links if not link.is_valid], [])

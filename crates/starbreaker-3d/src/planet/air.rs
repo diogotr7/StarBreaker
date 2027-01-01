@@ -224,12 +224,13 @@ impl Air {
         [self.sun_through(radius, sun_height), self.many_at(self.seen(), radius, sun_height)]
     }
 
-    /// The air for the nodes of a camera inside it. `light` is the image of [`Air::light_inside`], `ground_radius` is that of the
+    /// The air for the nodes of a camera inside it. `light` is the image of [`Air::light_inside`] and `sky` that of [`Air::sky_light`]. `ground_radius` is that of the
     /// ground of the air in the unit of the mesh, and `sun` is the light of the lamp.
-    pub(super) fn inside<'a>(&self, light: &'a str, ground_radius: f64, sun: DVec3) -> AirInside<'a> {
+    pub(super) fn inside<'a>(&self, [light, sky]: [&'a str; 2], ground_radius: f64, sun: DVec3) -> AirInside<'a> {
         let Self { rayleigh, mie, absorption, .. } = self;
         AirInside {
             light,
+            sky,
             ground_radius,
             top: self.top,
             rayleigh: AirPart { scale: rayleigh.scale, scatter: rayleigh.scatter.into(), extinction: rayleigh.scatter.into() },

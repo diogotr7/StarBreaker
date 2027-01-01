@@ -114,6 +114,7 @@ pub(super) fn body_json() -> Value {
                 "NightSky": { "Brightness": 0.01, "Tint": [0.2, 0.3, 0.4] },
                 "Radiometry": { "UseSolarIrradiance": true },
                 "UnifiedRaymarching": { "UseNewMultiscatterLut": true },
+                "SunIntensityByAltitude": { "Enabled": true, "Intensity": 30.0, "Surface Intensity": 5000.0, "HighAltitude": 80.0, "LowAltitude": 3.0 },
             },
             "cloudParams": {
                 "General": { "Enabled": false, "LayerHeight": 4.0, "Tint": [1.0, 0.5, 0.25] },
@@ -213,6 +214,10 @@ fn a_body_keeps_its_values_and_source_paths() {
     assert_eq!(planet.atmosphere.night_sky, NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.4] });
     assert!(planet.atmosphere.solar_irradiance);
     assert!(planet.atmosphere.new_multiscatter);
+    assert_eq!(planet.atmosphere.sun_by_altitude, Some(SunByAltitude { intensity: 30.0, high: 80.0, low: 3.0 }));
+    let mut off = body_json();
+    off["data"]["atmoParams"]["SunIntensityByAltitude"]["Enabled"] = false.into();
+    assert_eq!(read(&off).unwrap().atmosphere.sun_by_altitude, None);
 }
 
 #[test]
@@ -240,6 +245,7 @@ pub(super) fn volume_clouds() -> Value {
         "Shape": {
             "UseImprovedCloudShaping": true, "ShapeNoiseTileFactor": 0.25, "ErosionNoiseTileFactor": 0.5, "ErosionScale": 0.25,
             "DetailedDensityBlendInScale": 0.7, "DetailedDensityBlendInBias": 0.1, "ShapeFactorControl": 1.2,
+            "Wind": { "MaxOffset": 4.0, "ShapeImpactScale": -2.0, "ShapeImpactBias": 0.75 },
         },
         "Animation": { "EnableDynamicGlobalPropertyMap": true, "WindSpeed": 90.0, "ShapeNoiseWindSpeedRatio": 0.25 },
         "Textures": {
@@ -280,6 +286,7 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     assert_eq!((clouds.property_map.as_str(), clouds.type_map.as_str()), (r"Data\Textures\Moon\clouds.dds", r"Data\Textures\Moon\s.dds"));
     assert_eq!((clouds.heights, clouds.u_offset, clouds.tint_gradient, clouds.dynamic), ([2.0, 9.0], 0.25, None, true));
     assert_eq!(clouds.wind, CloudWind { speed: 90.0, noise_ratio: 0.25 });
+    assert_eq!(clouds.shape.lean, CloudLean { max_offset: 4.0, scale: -2.0, bias: 0.75 });
     assert_eq!((clouds.stencil.as_deref(), clouds.type_offset), (Some(r"Data\Textures\Moon\h.dds"), None));
     assert_eq!(clouds.shape_noise, CloudNoise { path: r"Data\Textures\Moon\s.dds".into(), range: [-0.5, 1.5], level_bias: -1.0 });
     assert_eq!((clouds.erosion_noise.range, clouds.erosion_noise.level_bias), ([0.0, 1.0], -2.0));

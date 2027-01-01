@@ -11,13 +11,14 @@ use std::path::Path;
 use glam::DVec3;
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
-use starbreaker_nodes::{self as nodes, Ground};
+use starbreaker_nodes::{self as nodes, Display, Ground};
 use starbreaker_p4k::MappedP4k;
 
 use super::Area;
 use super::air::Air;
-use super::air_images::{AirImages, image_inside};
+use super::air_images::{AirImages, image_inside, image_of_sky};
 use super::area_export::{AreaGround, area_package, euler};
+use super::chart::chart_at;
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
 use super::object_export::ObjectFiles;
@@ -34,6 +35,8 @@ use crate::skybox::export_world;
 /// How far from the centre the sun lamp stands, in radii. A sun lamp lights the same from each
 /// place; here it is outside the body and in sight.
 const LAMP_PLACE: f64 = 1.5;
+/// The luminance weights of the light meter of the game.
+const METER: DVec3 = DVec3::new(0.2126, 0.7152, 0.0722);
 
 /// Export-root-relative path of the `scene.json` of a body.
 pub fn planet_scene_path(planet: &Planet) -> String {
@@ -83,6 +86,14 @@ fn export(
     let level = sea.as_ref().map(|sea| sea.sea.level);
     let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level, &mut files)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
+    // The scene of an area has the sun and the body in its own axes.
+    let (shot, body, sun_direction) = match &area {
+        Some((_, area)) => (area.shot, area.body(), area.sun),
+        None => (Shot::of(radius, sky.sun.direction), Place { rotation: euler(sky.rotation), ..Place::default() }, sky.sun.direction),
+    };
+    let from_centre = (shot.position - DVec3::from_array(body.position)).length();
+    let sky = Sky { sun: sky.sun.seen_from(from_centre - radius, planet.atmosphere.sun_by_altitude), ..sky };
+    let chart = chart_at(p4k, db, planet, from_centre, &sky.sun.container, sky.sun.distance, &mut files)?;
     let air = Air::new(&planet.atmosphere, planet.air_radius())
         .and_then(|air| match &planet.volume_clouds {
             Some(clouds) if planet.atmosphere.new_multiscatter => air.under(clouds, planet.air_radius()),
@@ -97,27 +108,35 @@ fn export(
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
-    // Only the camera of an area can be inside the air.
-    let light_inside = area.as_ref().map(|_| {
-        let image = image_inside(&air).ok_or_else(no_air)?;
-        Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, ".air_inside.exr"), image))
-    }).transpose()?;
+    // The camera of an area can be inside the air, and the clouds are in it. Only an area has ground at more than one height.
+    let mut image_in_air = |name: &str, image: Option<Vec<u8>>| {
+        Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image.ok_or_else(no_air)?))
+    };
+    let light_inside = (area.is_some() || clouds.is_some()).then(|| image_in_air("inside", image_inside(&air))).transpose()?;
+    let sky_inside = area.is_some().then(|| image_in_air("sky", image_of_sky(&air))).transpose()?;
     let sunlight = DVec3::from_array(sky.sun.color) * sky.sun.lamp_strength();
     let ground_radius = units(planet.air_radius()).into();
-    let inside = light_inside.as_deref().map(|light| air.inside(light, ground_radius, sunlight));
+    // Only the surfaces of an area read the second image.
+    let inside = light_inside.as_deref().map(|light| air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight));
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
-        let object_air = ObjectAir { image, air: air.inside("", ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT };
+        let object_air = ObjectAir { image, air: air.inside(["", ""], ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT };
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
     let sun_color = air.sun_color.to_array();
+    // The meter of the game takes the light on all sides of a small thing in the scene: the sun shines on a quarter of a ball. In space there is
+    // only the sun, and no air in front of it.
+    let on_ball = match &area {
+        Some((_, area)) => {
+            // The air starts at its own ground, which can be over the real one.
+            let height = (area.origin().length() / planet.air_radius()).max(1.0);
+            air.sun_light(height, area.sun.z) / 4.0 + air.sky_light(height, area.sun.z)
+        }
+        None => DVec3::ONE / 4.0,
+    };
+    let light_on_ground = METER.dot(sky.sun.light() * on_ball);
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
-    // The scene of an area has the sun and the body in its own axes.
-    let (shot, body, sun_direction) = match &area {
-        Some((_, area)) => (area.shot, area.body(), area.sun),
-        None => (Shot::of(radius, sky.sun.direction), Place { rotation: euler(sky.rotation), ..Place::default() }, sky.sun.direction),
-    };
     let place = |position: DVec3| Place { position: position.to_array(), rotation: facing(position.normalize()) };
     let (sky_image, sky_strength) = world_sky(&planet.container, &world)?;
     let scene = PlanetScene {
@@ -133,7 +152,7 @@ fn export(
             sea: sea.as_ref().map(|sea| sea.nodes(planet)),
             reflectance: planet.surface.specular,
             air,
-            clouds: clouds.as_ref().map(|clouds| clouds.scene(&air)),
+            clouds: clouds.as_ref().zip(inside).map(|(clouds, inside)| clouds.scene(&air, inside)),
             sun: SunLamp {
                 place: place(sun_direction * radius * LAMP_PLACE),
                 color: sky.sun.color,
@@ -149,17 +168,23 @@ fn export(
         picture: PICTURE,
         sky: sky_image,
         sky_strength,
+        display: Some(Display { chart: &chart.image, light_on_ground }),
         placed: objects.as_ref().and_then(|(objects, origin)| objects.scene(*origin, Place { rotation: body.rotation, ..Place::default() })),
     };
     let blend = scene.write()?;
     let mut record = planet_record(p4k, planet, &sky, &shot, &images, sea.as_ref(), &air);
     record["air"]["sun_color"] = json!(sun_color);
+    record["display"] = json!({ "default": "game", "chart": chart.record, "light_on_ground": light_on_ground });
     if let Some(clouds) = &clouds {
         record["clouds"] = clouds.record(p4k, planet);
     }
     if let Some((_, area)) = &area {
         record["area"] = area.record(&area_object(&planet.id));
-        record["air"]["inside"] = light_inside.as_deref().into();
+    }
+    for (name, image) in [("inside", &light_inside), ("sky", &sky_inside)] {
+        if let Some(image) = image {
+            record["air"][name] = json!(image);
+        }
     }
     if let Some((objects, _)) = &objects {
         record["objects"] = objects.record();
@@ -414,6 +439,7 @@ fn planet_record(p4k: &MappedP4k, planet: &Planet, sky: &Sky, shot: &Shot, image
             "color": sun.color,
             "brightness": sun.brightness,
             "curve_covers_distance": sun.curve_covers,
+            "altitude_factor": sun.altitude_factor,
             "lamp_strength": sun.lamp_strength(),
         },
         "camera": camera_record(shot),

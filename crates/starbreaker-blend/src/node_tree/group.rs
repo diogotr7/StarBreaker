@@ -27,6 +27,7 @@ const ID_NAME_BYTES: usize = 255;
 pub enum TreeKind {
     Shader,
     Geometry,
+    Compositor,
 }
 
 impl TreeKind {
@@ -35,8 +36,18 @@ impl TreeKind {
         let (idname, number) = match self {
             Self::Shader => ("ShaderNodeTree", 0),
             Self::Geometry => ("GeometryNodeTree", 3),
+            Self::Compositor => ("CompositorNodeTree", 1),
         };
         tree.text("idname", idname).i32("type", number);
+    }
+
+    /// The type of a node that uses a group of this kind.
+    fn user(self) -> &'static str {
+        match self {
+            Self::Shader => "ShaderNodeGroup",
+            Self::Geometry => "GeometryNodeGroup",
+            Self::Compositor => "CompositorNodeGroup",
+        }
     }
 }
 
@@ -223,7 +234,7 @@ impl NodeTree {
     /// Add a node that uses `group`, with the group's sockets and default values.
     pub fn group_node(&mut self, ptrs: &mut PtrAlloc, name: &str, group: &NodeGroup, location: [f32; 2]) -> usize {
         let index = self.add(
-            ptrs, spec(name, "ShaderNodeGroup", NODE_GROUP, specs(&group.inputs), specs(&group.outputs)), location);
+            ptrs, spec(name, group.kind.user(), NODE_GROUP, specs(&group.inputs), specs(&group.outputs)), location);
         let node: &mut Node = self.node_mut(index);
         node.id_ptr = group.ptr;
         index

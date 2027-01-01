@@ -14,10 +14,10 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, AreaColors, Camera, Display, Ground, GroundAir, GroundCells, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
-use super::placed_objects::{PlacedScene, LEAF_DEPTH};
+use super::placed_objects::PlacedScene;
 use super::planet_clouds::{write_collection, CloudSun, PlanetClouds};
 use super::scene_materials::SceneMaterial;
 use super::scene_world::Skybox;
@@ -28,6 +28,10 @@ use super::*;
 pub(crate) const METERS_PER_UNIT: f64 = 1000.0;
 /// `USER_UNIT` index of the kilometre in Blender's list of metric lengths.
 const LENGTH_IN_KILOMETRES: f64 = 0.0;
+/// `R_DOCOMP` of `r.scemode`: a render goes through the compositor.
+const RENDER_COMPOSITED: i64 = 1 << 6;
+/// The names and the suffixes of the render views of a new Blender scene. Without them the 3D view crashes when the compositor reads an image.
+const VIEWS: [[&str; 2]; 2] = [["left", "_L"], ["right", "_R"]];
 
 /// Where an object is: metres from the centre of the body, and XYZ Euler angles in radians.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -111,6 +115,8 @@ pub(crate) struct PlanetScene<'a> {
     pub picture: [u32; 2],
     pub sky: &'a str,
     pub sky_strength: f64,
+    /// The display of the game. `None`: the scene is shown as a new Blender file, through AgX. The path of its chart is relative to the export root.
+    pub display: Option<Display<'a>>,
     pub placed: Option<PlacedScene<'a>>,
 }
 
@@ -163,8 +169,11 @@ impl PlanetScene<'_> {
         let material = SceneMaterial::plain(&mut ptrs, tree);
         let sky = Skybox::new(&mut ptrs, self.package, self.sky.to_owned(), self.sky_strength, self.area.map_or([0.0; 3], |area| area.sky_turn));
 
+        let scene = ptrs.alloc();
+        let compositor = self.display.map(|display| library.display_tree(&mut ptrs, scene, &Display { chart: &self.from_package(display.chart), ..display }));
+
         let mut out = BLEND_MAGIC.to_vec();
-        self.write_scene(&mut out, &mut ptrs, &objects, &groups, camera, &sky)?;
+        self.write_scene(&mut out, &mut ptrs, scene, compositor, &objects, &groups, camera, &sky)?;
         out.extend(blocks);
         material.write(&mut out, self.body, material_ptr)?;
         match self.area {
@@ -217,8 +226,8 @@ impl PlanetScene<'_> {
 
         let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
         let sunlight = sun.color.map(|channel| channel * sun.strength);
-        let light_inside = self.area.map(|area| self.from_package(area.air.light));
-        let inside = self.area.zip(light_inside.as_deref()).map(|(area, light)| AirInside { light, ..area.air });
+        let images_inside = self.area.map(|area| [area.air.light, area.air.sky].map(|path| self.from_package(path)));
+        let inside = self.area.zip(images_inside.as_ref()).map(|(area, [light, sky])| AirInside { light, sky, ..area.air });
         let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes, inside });
         let height = planet.sea.map(|sea| self.from_package(sea.height));
         let snow_share = planet.sea.and_then(|sea| match sea.look {
@@ -252,7 +261,9 @@ impl PlanetScene<'_> {
             objects.push(object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, place).write(ptrs, blocks));
             let paths = area.colors.textures.map(|textures| [textures.image, textures.bumps, textures.table].map(|path| self.from_package(path)));
             let textures = area.colors.textures.zip(paths.as_ref()).map(|(textures, [image, bumps, table])| GroundTextures { image, bumps, table, ..textures });
-            let tree = library.area_tree(ptrs, &surface, &AreaColors { textures, ..area.colors }, objects[0]);
+            let paths = area.colors.cells.map(|cells| [cells.image, cells.bumps, cells.cells].map(|path| self.from_package(path)));
+            let cells = area.colors.cells.zip(paths.as_ref()).map(|(images, [image, bumps, cells])| GroundCells { image, bumps, cells, ..images });
+            let tree = library.area_tree(ptrs, &surface, &AreaColors { textures, cells, ..area.colors }, objects[0]);
             let mut material = SceneMaterial::plain(ptrs, tree);
             // The ground gives the light of the haze. Cycles would take each of its millions of faces for a lamp, which
             // is most of the memory and of the time of a render.
@@ -297,29 +308,48 @@ impl PlanetScene<'_> {
 
     /// The file head, the window with its 3D views, the scene and the world. The DATA blocks of the
     /// scene come directly after it: Blender forgets them at the next datablock. The body is the first of the `objects`.
-    /// Each of the `groups` gets a collection.
-    fn write_scene(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, objects: &[u64], groups: &[Group], camera: u64, sky: &Skybox) -> Result<(), Error> {
-        let [scene, view_layer, tool_settings, curve_points, world, world_tree, base, collection, layer_collection] = std::array::from_fn(|_| ptrs.alloc());
+    /// Each of the `groups` gets a collection. With the tree `compositor` the scene has the view transform that this tree needs.
+    #[allow(clippy::too_many_arguments)]
+    fn write_scene(
+        &self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, scene: u64, compositor: Option<u64>, objects: &[u64], groups: &[Group], camera: u64, sky: &Skybox,
+    ) -> Result<(), Error> {
+        let [view_layer, tool_settings, curve_points, world, world_tree, base, collection, layer_collection] = std::array::from_fn(|_| ptrs.alloc());
         // For each group its collection, the entry in the scene collection and the one in the view layer.
         let [collections, children, layers]: [Vec<u64>; 3] = std::array::from_fn(|_| groups.iter().map(|_| ptrs.alloc()).collect());
         let entries_of = |entries: &[u64]| -> Vec<(u64, u64)> { entries.iter().copied().zip(collections.iter().copied()).collect() };
         let ends = |list: &[u64]| [list.first(), list.last()].map(|end| end.copied().unwrap_or(0));
-        let cycles = allocate_cycles_scene_props(ptrs, &[if self.placed.is_some() { LEAF_DEPTH } else { TRANSPARENT_DEPTH }]);
+        let cycles = allocate_cycles_scene_props(ptrs, &[TRANSPARENT_DEPTH]);
         let entries: Vec<(u64, u64)> = objects.iter().map(|object| (ptrs.alloc(), *object)).collect();
         write_block(out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &build_file_global(STARTUP_UI_SCREEN_PTR, scene, view_layer));
-        out.extend(startup_ui_through_camera(camera, units(self.clip_start), units(self.clip_end)));
+        out.extend(startup_ui_through_camera(camera, units(self.clip_start), units(self.clip_end), compositor.is_some()));
 
         let data = build_scene_with_motion_blur_curve_and_properties(
             self.body, view_layer, collection, tool_settings, curve_points, cycles.root_ptr, world, "CYCLES",
         );
         let [width, height] = self.picture;
-        Record::from_bytes("Scene", data)
+        let mut record = Record::from_bytes("Scene", data);
+        if let Some(tree) = compositor {
+            let switches = record.whole_number("r.scemode") | RENDER_COMPOSITED;
+            record.ptr("compositing_node_group", tree).text("view_settings.view_transform", "Standard").number("r.scemode", switches as f64);
+        }
+        let views = [ptrs.alloc(), ptrs.alloc()];
+        record
             .ptr("camera", camera)
+            .list("r.views", &views)
             .number("r.xsch", width.into())
             .number("r.ysch", height.into())
             .f32("unit.scale_length", METERS_PER_UNIT as f32)
             .number("unit.length_unit", LENGTH_IN_KILOMETRES)
             .write(out, b"SC\0\0", scene);
+        for (index, [name, suffix]) in VIEWS.into_iter().enumerate() {
+            let beside = |index: usize| views.get(index).copied().unwrap_or(0);
+            Record::new("SceneRenderView")
+                .ptr("next", beside(index + 1))
+                .ptr("prev", beside(index.wrapping_sub(1)))
+                .text("name", name)
+                .text("suffix", suffix)
+                .write(out, b"DATA", views[index]);
+        }
         write_block(out, b"DATA", 0, curve_points, 3, &build_motion_blur_shutter_curve_points());
         write_cycles_scene_props(out, &cycles);
         write_block(out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings, 1, &build_tool_settings());
@@ -356,8 +386,9 @@ mod tests {
     use crate::planet::{DetailRule, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::{AirPart, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
-    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
+    use crate::pipeline::blend_assembly::planet_clouds::PlanetCloudVolume;
+    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
+    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
     fn samplings(file: &BlendFile) -> usize {
@@ -382,7 +413,7 @@ mod tests {
             package: "moon1", body: "moon1", radius: 295_000.0, body_rotation: [0.0, 0.0, 1.5], area: None,
             surface: BodySurface::Planet(planet),
             camera: Place { position: [0.0, -1_800_000.0, 0.0], rotation: [1.5, 0.0, 0.0] }, lens_mm: 50.0, sensor_width_mm: 36.0,
-            clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0, placed: None,
+            clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0, display: None, placed: None,
         };
         let file = BlendFile::parse(&scene.write().unwrap()).unwrap();
         let number = |name: &str, data: &[u8], field: &str| f32_at(data, layout(name).offset(field));
@@ -454,23 +485,63 @@ mod tests {
             forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7, air_octaves: true,
             forward_through: [0.9; 3],
         };
+        let noise = |image| CloudNoiseImage { image, size: [288, 36], across: 16, levels: &[[16, 0], [8, 18]], tiles: 0.1, level_bias: 0.0, range: [0.0, 1.0] };
+        let by_shape = ByShape { scale: 1.0, bias: 0.0 };
+        let thin = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+        let volume = PlanetCloudVolume {
+            density: CloudDensity {
+                property_map: "Data/x/property.png", still_map: None, type_map: "Data/x/types.png", shape_noise: noise("Data/x/shape.png"), erosion_noise: noise("Data/x/erosion.png"),
+                ground: 6360.0, layer: [6370.0, 6420.0], shift: 0.0, noise_ratio: 0.4, improved_shaping: true, shape_control: 1.0, erosion: 0.5, detail: by_shape, lean_turns: 0.0,
+                lean: by_shape, occlusion_strength: 5.0, occlusion_local: 0.5,
+            },
+            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, sun: [4.5; 3] },
+            edge: CloudEdgeRule { amplitude: 0.5, density_ramp: 1.0, density_falloff: 1.0, depth_falloff: 0.1, occlusion: 0.5 },
+            local_length: 1.0,
+        };
         let clouds = PlanetClouds {
-            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005, moves: true,
-            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], sun_color: [1.0; 3], phases,
+            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005, turns_per_second: Some(-1e-6),
+            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], sun_color: [1.0; 3], phases, volume,
         };
         let surface = BodySurface::Planet(PlanetBody { clouds: Some(clouds), ..planet });
         let cloudy = BlendFile::parse(&PlanetScene { surface, ..scene.clone() }.write().unwrap()).unwrap();
         has_images(&cloudy, &[
-            "cl.exr", "climate.exr", "clouds.exr", "cm.exr", "cr.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "tint.exr",
+            "cl.exr", "climate.exr", "clouds.exr", "cm.exr", "cr.exr", "erosion.png", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "property.png", "r.exr", "shape.png",
+            "sky.world.exr", "tint.exr", "types.png",
         ]);
         let objects: Vec<_> = cloudy.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
-        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "Camera"]);
+        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "moon1 Clouds Floor", "moon1 Clouds Ceiling", "moon1 Clouds Space", "Camera"]);
+        // The volume belongs to the layer, and only the camera sees it. The floor is at the bottom of the clouds, and the others are around what they have to hold.
+        let radius = |object: usize| {
+            let mesh = file_mesh(&cloudy, ptr_at(objects[object].data, layout("Object").offset("data")));
+            mesh.mesh.arrays.positions.iter().map(|point| point.iter().map(|axis| axis * axis).sum::<f32>().sqrt()).fold(0.0, f32::max)
+        };
+        for volume in &objects[7..10] {
+            assert_eq!(ptr_at(volume.data, layout("Object").offset("parent")), objects[3].old_ptr);
+            assert_eq!(hidden(volume.data) & (starbreaker_blend::OB_HIDE_CAMERA | HIDE_SHADOW), HIDE_SHADOW);
+        }
+        assert!((radius(7) - 295.0 * 6370.0 / 6360.0).abs() < 1e-2 && radius(8) > 295.0 * 6420.0 / 6360.0 && radius(9) > radius(3), "{:?}", [3, 7, 8, 9].map(radius));
         let shell = objects[3];
         assert_eq!(ptr_at(shell.data, layout("Object").offset("parent")), objects[0].old_ptr);
         assert_eq!(hidden(shell.data) & HIDE_SHADOW, 0);
         assert!(cloudy.list(shell.data, layout("Object").offset("constraints")).is_empty(), "its own rotation moves the clouds");
         assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
+
+        // A camera in the air and one outside it have their own switch. The data of a material follows it in the file.
+        let mut material = String::new();
+        let mut switches = Vec::new();
+        for block in cloudy.blocks() {
+            if block.code == *b"MA\0\0" {
+                material = block.id_name().to_string();
+            }
+            let path = ["[\"clouds_3d\"]\0", "[\"clouds_3d_space\"]\0"].into_iter().find(|path| block.data.starts_with(path.as_bytes()));
+            switches.extend(path.map(|path| (material.clone(), path.trim_end_matches('\0'))));
+        }
+        switches.sort();
+        assert_eq!(switches.iter().map(|(material, path)| (material.as_str(), *path)).collect::<Vec<_>>(), [
+            ("moon1 Clouds", "[\"clouds_3d_space\"]"), ("moon1 Clouds Ceiling", "[\"clouds_3d\"]"), ("moon1 Clouds Floor", "[\"clouds_3d\"]"),
+            ("moon1 Clouds Space", "[\"clouds_3d_space\"]"),
+        ]);
 
         // Only clouds that move have a time.
         let times = |file: &BlendFile| {
@@ -481,10 +552,11 @@ mod tests {
             // A double takes the place of the two whole numbers.
             properties.iter().map(|property| (cstr(property.data, field("name"), 64).to_owned(), property.data[field("data.val")..][..8].to_vec())).collect::<Vec<_>>()
         };
-        assert_eq!(times(&cloudy), [("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
-        let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { moves: false, ..clouds }), ..planet });
+        let [in_air, in_space] = ["clouds_3d", "clouds_3d_space"].map(|name| (name.to_owned(), 1.0_f64.to_le_bytes().to_vec()));
+        assert_eq!(times(&cloudy), [in_air.clone(), in_space.clone(), ("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
+        let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { turns_per_second: None, ..clouds }), ..planet });
         let calm = BlendFile::parse(&PlanetScene { surface: calm, ..scene.clone() }.write().unwrap()).unwrap();
-        assert_eq!(times(&calm), []);
+        assert_eq!(times(&calm), [in_air, in_space]);
 
         let of = |data: &[u8]| -> Vec<u64> {
             let entries = cloudy.list(data, layout("Collection").offset("gobject"));
@@ -493,9 +565,9 @@ mod tests {
         let at_index = |indices: &[usize]| indices.iter().map(|index| objects[*index].old_ptr).collect::<Vec<_>>();
         let collections: Vec<_> = cloudy.ids(b"GR").collect();
         assert_eq!(collections.iter().map(|collection| collection.id_name()).collect::<Vec<_>>(), ["moon1 Air", "moon1 Clouds"]);
-        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6])]);
+        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6, 7, 8, 9])]);
         let master = cloudy.block(ptr_at(cloudy.ids(b"SC").next().unwrap().data, at("master_collection"))).unwrap();
-        assert_eq!(of(master.data), at_index(&[0, 1, 7]));
+        assert_eq!(of(master.data), at_index(&[0, 1, 10]));
         // EEVEE draws the air first because its collection is the first one, in the scene and in the view layer.
         let in_order: Vec<_> = collections.iter().map(|collection| collection.old_ptr).collect();
         let children = cloudy.list(master.data, layout("Collection").offset("children"));
@@ -513,14 +585,14 @@ mod tests {
         let (ground, rest) = (one_face(0.5), one_face(-295.0));
         let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
         let air = AirInside {
-            light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
+            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
-        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None }, air };
+        let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None, cells: None }, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.
         assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 1);
-        has_images(&on_ground, &["climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        has_images(&on_ground, &["air_sky.exr", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
         // The images of the ground textures are in the package of the area.
         let textures = GroundTextures {
             image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,
@@ -528,7 +600,16 @@ mod tests {
         };
         let textured = AreaScene { colors: AreaColors { textures: Some(textures), ..area.colors }, ..area };
         let textured = BlendFile::parse(&PlanetScene { area: Some(textured), ..scene.clone() }.write().unwrap()).unwrap();
-        has_images(&textured, &["bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
+        has_images(&textured, &["air_sky.exr", "bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
+        // So are those of the small cells of a tech v5 body.
+        let faces = [CubeFace { axis: 2, negative: false, mirrored: false, first: [0; 2], size: [2; 2], row: 0 }];
+        let cells = GroundCells {
+            image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, cells: "Data/x/cells.png", size: [2; 2], faces: &faces,
+            cells_per_radius: 1000.0, turned: 0, rock: 1, snow: 1, origin: [0.0, 0.0, 295.5], radius: 295.0, repeats: 1000.0, side_repeats: 300.0, hue: 0.1, saturation: 0.1, snow_color: 0.5,
+        };
+        let on_cells = AreaScene { colors: AreaColors { cells: Some(cells), ..area.colors }, ..area };
+        let on_cells = BlendFile::parse(&PlanetScene { area: Some(on_cells), ..scene.clone() }.write().unwrap()).unwrap();
+        has_images(&on_cells, &["air_sky.exr", "bumps.png", "cells.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
         assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);
@@ -560,6 +641,32 @@ mod tests {
             file.blocks().any(|block| block.code == *b"DATA" && block.data.len() == size && ptr_at(block.data, 0) == shell)
         };
         assert_eq!([Some(area), None].map(reads_shell), [true, false]);
+
+        // The display of the game: a tree of the compositor, on in the 3D views too, and the view transform that it needs.
+        let view = |file: &BlendFile| {
+            let scene = file.ids(b"SC").next().unwrap();
+            let shading = layout("View3D").offset("shading.use_compositor");
+            let views: Vec<u8> = file.blocks().filter(|block| block.sdna == layout("View3D").sdna_index).map(|block| block.data[shading]).collect();
+            assert!(!views.is_empty() && views.iter().all(|view| *view == views[0]));
+            // `R_DOCOMP`: a render goes through the tree.
+            let in_render = Record::from_bytes("Scene", scene.data.to_vec()).whole_number("r.scemode") & 0x40 != 0;
+            (cstr(scene.data, at("view_settings.view_transform"), 64).to_owned(), ptr_at(scene.data, at("compositing_node_group")), views[0], in_render)
+        };
+        assert_eq!(view(&file), ("AgX".to_owned(), 0, 0, false));
+        let display = Some(Display { chart: "Data/x/c.chart.exr", light_on_ground: 2.0 });
+        let shown = BlendFile::parse(&PlanetScene { display, ..scene.clone() }.write().unwrap()).unwrap();
+        has_images(&shown, &["c.chart.exr", "climate.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        let (transform, tree, in_views, in_render) = view(&shown);
+        assert_eq!((transform.as_str(), in_views, in_render), ("Standard", 2, true));
+        // Blender reads the name of a view of the scene for each image of the tree, and the 3D view crashes without one.
+        let views: Vec<_> = shown.blocks().filter(|block| block.sdna == layout("SceneRenderView").sdna_index).collect();
+        let texts = |block: &Block| ["name", "suffix"].map(|field| cstr(block.data, layout("SceneRenderView").offset(field), 64).to_owned());
+        assert_eq!(views.iter().map(texts).collect::<Vec<_>>(), [["left", "_L"], ["right", "_R"]]);
+        let scene_data = shown.ids(b"SC").next().unwrap().data;
+        assert_eq!([0, 8].map(|end| ptr_at(scene_data, at("r.views") + end)), [views[0].old_ptr, views[1].old_ptr]);
+        assert_eq!([ptr_at(views[0].data, 0), ptr_at(views[1].data, 8)], [views[1].old_ptr, views[0].old_ptr]);
+        let tree = shown.ids(b"NT").find(|group| group.old_ptr == tree).unwrap();
+        assert_eq!((tree.id_name(), cstr(tree.data, layout("bNodeTree").offset("idname"), 64)), (starbreaker_nodes::DISPLAY_TREE, "CompositorNodeTree"));
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };

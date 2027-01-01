@@ -7,11 +7,12 @@
 //! wrap 0.2 round the edge of the leaf; that needs the direction of the light, so it is left out.
 //!
 //! No light goes through a blade of grass (the output `grass`), but the game lights it by its normal alone.
-//! That normal points up along the blade, and the flat face stands upright. Cycles gives a face no light from
-//! behind it, unless the material has a shader that lets light through: `Builder::light_from_both_sides` adds one
-//! that is too weak to see. Cycles also dims the light by the angle between the normal and the face, and only a
-//! setting of the material stops that ([`lit_by_normal_alone`]). The box of a model that is a grid of pictures
-//! ([`is_picture_box`]) is the same: its faces are not those of the object in the picture. A leaf keeps the setting: its normal is near that of its face.
+//! That normal points up along the blade, and the flat face stands upright. Cycles gives a shader only the light
+//! from the side of the face to which its normal leans. So `Builder::light_from_both_sides` makes one shader for
+//! each side: the surface for the side of the viewer, and a Translucent BSDF for the other. Cycles also dims the
+//! light by the angle between the normal and the face, and only a setting of the material stops that
+//! ([`lit_by_normal_alone`]). The box of a model that is a grid of pictures ([`is_picture_box`]) is the same: its
+//! faces are not those of the object in the picture. A leaf keeps the setting: its normal is near that of its face.
 
 use starbreaker_blend::node_tree::SocketRef;
 
@@ -24,9 +25,9 @@ use crate::group_copy::{named_input, Fed};
 pub(crate) const THROUGH_SHEET: &str = "ShaderNodeBsdfTranslucent";
 /// The weights of the luma in the deferred pass (`TiledDeferredShadingCS`).
 const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
-/// The light that a blade of grass lets through, so that Cycles does not leave out the light from behind its face. Cycles
-/// drops a shader with a weight below 1e-5.
-const TRACE: f64 = 0.001;
+/// The normal of each of the two shaders of [`Builder::light_from_both_sides`] leans at least this much to its own side of
+/// the face, as a sine. At 0 Cycles gives it the light from both sides, so there would be two times the light.
+const LEAN: f64 = 0.001;
 
 /// The game does not look at the flat face of this surface: the material needs `use_bump_map_correction` of Cycles off.
 pub fn lit_by_normal_alone(graph: &ShaderGraph) -> bool {
@@ -46,12 +47,7 @@ impl Builder<'_> {
         let [albedo, normal, reflectance] = ["Albedo", "Normal", "Reflectance"].map(|name| self.fed(lighting, name));
         self.feed(albedo, (colour, 0));
 
-        // What the surface does not mirror, on the pixels that it draws.
-        let luma = self.measure("DOT_PRODUCT", &[[0.0; 3].into(), LUMA.into()], "Mirrored Share");
-        self.feed(reflectance, (luma.0, 0));
-        let rest = self.number("SUBTRACT", &[1.0.into(), luma.into()], "");
-        let drawn = self.drawn_share(lighting);
-        let share = self.number("MULTIPLY", &[rest.into(), drawn.into()], "");
+        let share = self.diffuse_share(lighting, reflectance);
         let light = self.scaled((colour, 0).into(), share.into(), "Light Through The Sheet");
 
         let through = self.labelled(THROUGH_SHEET, "Light Through The Sheet");
@@ -65,16 +61,63 @@ impl Builder<'_> {
         self.add_shaders((lighting, 0), through)
     }
 
-    /// `shader` of the group node `lighting`, for a surface that gets light on both sides of its face. `trace`: a Math node
-    /// that multiplies; its second input has the share of the grass lighting.
-    pub(crate) fn light_from_both_sides(&mut self, shader: SocketRef, lighting: usize, trace: usize) -> SocketRef {
-        self.connect(TRACE.into(), (trace, 0));
-        let drawn = self.drawn_share(lighting);
-        let light = self.number("MULTIPLY", &[(trace, 0).into(), drawn.into()], "");
-        let through = self.labelled(THROUGH_SHEET, "Lets Cycles Light Both Sides");
-        let input = self.input(through, "Color");
-        self.link(light, input);
+    /// `shader` of the group node `lighting`, for a surface that the game lights by its normal alone.
+    ///
+    /// The surface takes the light on the side of the viewer, a Translucent BSDF the light on the other side. On the side to
+    /// which the normal leans, the shader keeps the normal and all the colour. On the other side the nearest normal that gets
+    /// light there lies in the face. It has the share `1 - |lean|`, where `lean` is the cosine between the normal and that of
+    /// the face: then the two sides together get all the light of an even sky, `(1 + |lean|) / 2` and `(1 - |lean|) / 2`.
+    pub(crate) fn light_from_both_sides(&mut self, shader: SocketRef, lighting: usize) -> SocketRef {
+        let [albedo, normal, reflectance] = ["Albedo", "Normal", "Reflectance"].map(|name| self.fed(lighting, name));
+        // With no link the normal is that of the mesh: no light comes from behind it.
+        let Fed::Link(normal) = normal else { return shader };
+        let geometry = self.add("ShaderNodeNewGeometry");
+        let face = self.output(geometry, "Normal");
+        let lean = self.measure("DOT_PRODUCT", &[normal.into(), face.into()], "Lean To The Viewer");
+
+        let missing = self.number("SUBTRACT", &[LEAN.into(), lean.into()], "");
+        let push = self.number("MAXIMUM", &[missing.into(), 0.0.into()], "Push To The Viewer");
+        let push = self.scaled(face.into(), push.into(), "");
+        let near = self.vector("ADD", &[normal.into(), push.into()], "");
+        let near = self.vector("NORMALIZE", &[near.into()], "Normal, Side Of The Viewer");
+        let share = self.number("ADD", &[1.0.into(), lean.into()], "");
+        let share = self.number("MINIMUM", &[share.into(), 1.0.into()], "Share, Side Of The Viewer");
+        let colour = self.vector_math("MULTIPLY", 2, "Albedo, Side Of The Viewer");
+        self.feed(albedo, (colour, 0));
+        self.link(share, (colour, 1));
+        for (name, from) in [("Albedo", (colour, 0)), ("Normal", near)] {
+            let input = named_input(self.tree, lighting, name).expect("each lighting group has the inputs of a surface");
+            self.tree.relink(self.ptrs, from, input);
+        }
+
+        // A Translucent BSDF takes the light from behind its normal.
+        let excess = self.number("ADD", &[lean.into(), LEAN.into()], "");
+        let push = self.number("MAXIMUM", &[excess.into(), 0.0.into()], "Push From The Viewer");
+        let push = self.scaled(face.into(), push.into(), "");
+        let far = self.vector("SUBTRACT", &[push.into(), normal.into()], "");
+        let far = self.vector("NORMALIZE", &[far.into()], "Normal, Other Side, Turned");
+        let share = self.number("SUBTRACT", &[1.0.into(), lean.into()], "");
+        let share = self.number("MINIMUM", &[share.into(), 1.0.into()], "Share, Other Side");
+        let diffuse = self.diffuse_share(lighting, reflectance);
+        let share = self.number("MULTIPLY", &[share.into(), diffuse.into()], "");
+        let colour = self.vector_math("MULTIPLY", 2, "Albedo, Other Side");
+        self.feed(albedo, (colour, 0));
+        self.link(share, (colour, 1));
+        let through = self.labelled(THROUGH_SHEET, "Light On The Other Side");
+        for (name, from) in [("Color", (colour, 0)), ("Normal", far)] {
+            let input = self.input(through, name);
+            self.link(from, input);
+        }
         self.add_shaders(shader, through)
+    }
+
+    /// What the surface does not mirror, on the pixels that it draws.
+    fn diffuse_share(&mut self, lighting: usize, reflectance: Fed) -> SocketRef {
+        let luma = self.measure("DOT_PRODUCT", &[[0.0; 3].into(), LUMA.into()], "Mirrored Share");
+        self.feed(reflectance, (luma.0, 0));
+        let rest = self.number("SUBTRACT", &[1.0.into(), luma.into()], "");
+        let drawn = self.drawn_share(lighting);
+        self.number("MULTIPLY", &[rest.into(), drawn.into()], "")
     }
 
     fn fed(&self, lighting: usize, input: &str) -> Fed {
@@ -109,21 +152,31 @@ mod tests {
     use crate::{Library, MaterialInputs};
 
     fn tree(changes: Value) -> NodeTree {
+        made(changes).1
+    }
+
+    /// The material of a graph with these outputs, and the groups that it uses.
+    fn made(changes: Value) -> (Library, NodeTree) {
         let mut graph = json!({
             "contract_version": starbreaker_shadergraph::CONTRACT_VERSION,
             "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},
             "family": "Test", "variant_key": "0123456789",
-            "inputs": [{"name": "normal", "class": "mesh_attribute", "type": "vector", "attribute": "normal"}],
+            "inputs": [
+                {"name": "normal", "class": "mesh_attribute", "type": "vector", "attribute": "normal"},
+                {"name": "position", "class": "mesh_attribute", "type": "vector", "attribute": "position"},
+            ],
             "regions": [], "ops": [],
             "outputs": {"lighting_type": "standard", "albedo": [0.5, 0.25, 1.0], "smoothness": 0.5, "normal": {"input": "normal"}, "reflectance": [0.5, 0.0, 0.0]},
         });
         graph["outputs"].as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
         let graph = parse_graph(&graph.to_string()).unwrap();
         assert_eq!(crate::refusal(&graph), None);
-        Library::default().material_tree(&mut PtrAlloc::new(0x1000), &graph, MaterialInputs {
+        let mut library = Library::default();
+        let tree = library.material_tree(&mut PtrAlloc::new(0x1000), &graph, MaterialInputs {
             values: &Map::new(), textures: &FxHashMap::default(), instance_wear: 0.0, casts_no_shadow: false, shrinks_textures: false, cull_back: false,
             decal: None, palette: None, slots: &FxHashMap::default(), face: None,
-        })
+        });
+        (library, tree)
     }
 
     fn find(tree: &NodeTree, idname: &str) -> Option<usize> {
@@ -147,14 +200,44 @@ mod tests {
         }
     }
 
-    /// Cycles drops the light from behind a face with no shader of this kind (WOR-4912).
+    /// The light of an even sky on a shader that gets only the side to which its normal leans, for the cosine of that lean.
+    fn even_sky(lean: f64) -> f64 {
+        0.5 * (1.0 + lean)
+    }
+
+    /// Cycles gives a shader only the light from the side of the face to which its normal leans (WOR-4993).
     #[test]
-    fn grass_lets_a_trace_through_so_that_cycles_lights_both_sides() {
-        for (discard, want) in [(0.0, 0.001), (1.0, 0.0)] {
-            let tree = tree(json!({"grass": 1.0, "discard": discard}));
-            let through = find(&tree, "ShaderNodeBsdfTranslucent").expect("the trace");
-            assert_near(Reader::of_body(&tree, [0.0; 3], &[]).input(through, 0), [want; 3]);
+    fn grass_has_a_shader_for_the_light_on_each_side_of_its_face() {
+        const ALBEDO: [f64; 3] = [0.5, 0.25, 1.0];
+        // What the surface does not mirror: 1 - 0.2126 * 0.5.
+        const REST: f64 = 0.8937;
+        for discard in [0.0, 1.0] {
+            let (library, tree) = made(json!({"grass": 1.0, "discard": discard, "normal": {"input": "position"}}));
             let lighting = tree.nodes().iter().position(|node| node.inputs().any(|socket| socket.name == "Reflectance")).unwrap();
+            let through = find(&tree, "ShaderNodeBsdfTranslucent").expect("the other side");
+            let input = |reader: &Reader, node: usize, name: &str| reader.input(node, tree.node_ref(node).inputs().position(|socket| socket.name == name).unwrap());
+            // The face of the reader looks along z. The graph takes the way from the camera as its normal.
+            for lean in [-1.0, -0.6, -0.1, 0.0, 0.1, 0.6, 1.0_f64] {
+                let along = (1.0 - lean * lean).sqrt();
+                let reader = Reader { library: Some(&library), incoming: [-along, 0.0, -lean], view_distance: 1.0, ..Reader::of_body(&tree, [0.0; 3], &[]) };
+                let near = input(&reader, lighting, "Normal");
+                let far = input(&reader, through, "Normal").map(|axis| -axis);
+                assert!(near[2] > 0.0 && far[2] < 0.0, "lean {lean}: each normal is on its own side: {near:?} {far:?}");
+                let keeps = if lean > 0.0 { near } else { far };
+                if lean != 0.0 {
+                    assert_near(keeps, [along, 0.0, lean]);
+                }
+                let share = |color: [f64; 3], rest: f64| [0, 1, 2].map(|channel| color[channel] / ALBEDO[channel] / rest);
+                let near_share = share(input(&reader, lighting, "Albedo"), 1.0);
+                assert_near(near_share, [f64::min(1.0 + lean, 1.0); 3]);
+                let far_color = input(&reader, through, "Color");
+                if discard == 1.0 {
+                    assert_near(far_color, [0.0; 3]);
+                    continue;
+                }
+                let sky = near_share[0] * even_sky(near[2]) + share(far_color, REST)[0] * even_sky(-far[2]);
+                assert!((sky - 1.0).abs() < 2e-3, "lean {lean}: light of an even sky {sky}");
+            }
             let sum = find(&tree, "ShaderNodeAddShader").unwrap();
             assert_eq!([0, 1].map(|index| tree.source((sum, index))), [Some((lighting, 0)), Some((through, 0))]);
             assert_eq!(tree.source((find(&tree, "ShaderNodeOutputMaterial").unwrap(), 0)), Some((sum, 0)));

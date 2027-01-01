@@ -98,16 +98,17 @@ pub(super) fn colors(texels: &[[u8; 4]], srgb: bool) -> Vec<f32> {
     texels.iter().flat_map(|[red, green, blue, _]| [*red, *green, *blue].map(linear)).collect()
 }
 
-fn exr(width: u32, height: u32, rgb: &[f32]) -> Option<Vec<u8>> {
+/// An EXR file with RGB as 32-bit floats, row by row from the top.
+pub(super) fn exr(width: u32, height: u32, rgb: &[f32]) -> Option<Vec<u8>> {
     rgb_to_exr(width, height, rgb, false, exr::prelude::Encoding::SMALL_LOSSLESS)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// RGB, row by row from the top.
-    fn read(file: Vec<u8>) -> Vec<f32> {
+    pub(in crate::planet) fn read(file: Vec<u8>) -> Vec<f32> {
         use exr::prelude::*;
         let image = exr::prelude::read().no_deep_data().largest_resolution_level().all_channels().first_valid_layer().all_attributes()
             .from_buffered(std::io::Cursor::new(file)).unwrap();

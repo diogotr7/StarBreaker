@@ -14,6 +14,7 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{BlendFile, i32_at, ptr_at};
 use starbreaker_datacore::database::Database;
+use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
 /// The archive and its DataCore.
@@ -30,10 +31,14 @@ fn game_data() -> Option<(MappedP4k, Vec<u8>)> {
     Some((p4k, dcb))
 }
 
-/// The images and the objects that the clouds of a body add: their layer, their colour, the three images of the air over them;
-/// the shell and three empties.
+/// The images and the objects that the clouds of a body add. The flat layer: itself, its colour, the three images of the air over it; the shell and
+/// three empties. The volume: the property map, the types, two noises, the light inside the air, the maps that the wind does not turn; three shells.
 fn of_clouds(planet: &Planet) -> [usize; 2] {
-    planet.volume_clouds.as_ref().map_or([0, 0], |clouds| [4 + usize::from(clouds.tint_gradient.is_some()), 4])
+    planet.volume_clouds.as_ref().map_or([0, 0], |clouds| {
+        let is_still = clouds.stencil.is_some() || clouds.type_offset.is_some();
+        let noises = 1 + usize::from(clouds.shape_noise.path != clouds.erosion_noise.path);
+        [4 + usize::from(clouds.tint_gradient.is_some()) + 3 + noises + usize::from(is_still), 4 + 3]
+    })
 }
 
 #[test]
@@ -84,10 +89,10 @@ fn a_package_has_its_files_and_finds_its_images() {
     let (surface, air) = (&planet["surface"], &planet["air"]);
     // The air of this body is 5 km high, over a ground 366 m under the radius.
     assert_eq!(["ground_radius", "top_radius"].map(|key| air[key].as_f64().unwrap().round()), [294_634.0, 299_634.0]);
-    assert_eq!(air["inside"], serde_json::Value::Null, "only for an area");
+    assert_eq!([&air["inside"], &air["sky"]], [&serde_json::Value::Null; 2], "only for an area, and the first for clouds too");
     let images = [
         &scene["world"]["environment"], &surface["climate_map"]["image"], &surface["near_colors"][0], &surface["near_colors"][1], &air["rayleigh"], &air["mie"],
-        &air["light"],
+        &air["light"], &planet["display"]["chart"]["image"],
     ];
     assert_eq!(blend.ids(b"IM").count(), images.len());
     for image in images {
@@ -111,8 +116,8 @@ fn each_gas_giant_has_its_clouds_and_its_tint() {
             assert!(!file(surface[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        // The sky, the two above and the three of the air.
-        assert_eq!(blend.ids(b"IM").count(), 6 + of_clouds(&planet)[0], "{}", planet.id);
+        // The sky, the two above, the three of the air and the colour chart.
+        assert_eq!(blend.ids(b"IM").count(), 7 + of_clouds(&planet)[0], "{}", planet.id);
     }
 }
 
@@ -133,8 +138,8 @@ fn each_frozen_sea_has_its_level_and_its_ice() {
             assert!(!file(sea[image]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         }
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        // The sky, the climate, two tables, three of the air and the two above.
-        assert_eq!(blend.ids(b"IM").count(), 9 + of_clouds(&planet)[0], "{}", planet.id);
+        // The sky, the climate, two tables, three of the air, the two above and the colour chart.
+        assert_eq!(blend.ids(b"IM").count(), 10 + of_clouds(&planet)[0], "{}", planet.id);
         let snow = image::load_from_memory(file(sea["snow_share"]["image"].as_str().unwrap())).unwrap().into_luma8();
         let share = snow.iter().map(|texel| f64::from(*texel) / 255.0).sum::<f64>() / f64::from(snow.width() * snow.height());
         if planet.id == "stanton4" {
@@ -176,9 +181,9 @@ fn each_sea_of_water_has_its_level_and_its_colours() {
         assert!(!file(sea["height_map"]["image"].as_str().unwrap()).is_empty(), "{}", planet.id);
         assert!(sea.get("ice").is_none() && sea.get("snow_share").is_none(), "{sea}");
         let blend = BlendFile::parse(file(&format!("Packages/{}/scene.blend", planet.id))).unwrap();
-        // The sky, the climate, two tables, three of the air and the height map.
+        // The sky, the climate, two tables, three of the air, the height map and the colour chart.
         let [cloud_images, cloud_objects] = of_clouds(&planet);
-        assert_eq!(blend.ids(b"IM").count(), 8 + cloud_images, "{}", planet.id);
+        assert_eq!(blend.ids(b"IM").count(), 9 + cloud_images, "{}", planet.id);
         // The body, the lamp, the air, the camera and the three empties of the water.
         assert_eq!(blend.ids(b"OB").count(), 7 + cloud_objects, "{}", planet.id);
         let water = &sea["water"];
@@ -243,7 +248,7 @@ fn the_clouds_are_in_the_package() {
     let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
     let scene: serde_json::Value = serde_json::from_slice(file("Packages/stanton4/scene.json")).unwrap();
     let clouds = &scene["planet"]["clouds"];
-    for image in [&clouds["layer"], &clouds["air"]["rayleigh"], &clouds["air"]["mie"], &clouds["air"]["light"]] {
+    for image in [&scene["planet"]["air"]["inside"], &clouds["layer"], &clouds["air"]["rayleigh"], &clouds["air"]["mie"], &clouds["air"]["light"]] {
         assert!(!file(image.as_str().unwrap()).is_empty());
     }
     assert!(clouds["tint"].is_null() && clouds["changes_in_game"] == true && clouds["sources"]["stencil_map"].is_string(), "{clouds}");
@@ -253,12 +258,56 @@ fn the_clouds_are_in_the_package() {
     assert!((turns * 573.732_483 + 0.000_751_913_292).abs() < 1e-8 && wind["speed"] == 180.0 && clouds["drift"] == 0.0, "{clouds}");
     // The game binds the same numbers for this body (WOR-4761).
     assert_eq!(clouds["octaves"], serde_json::json!({ "game_data": 4, "drawn": 4, "attenuation": 1.0 }));
+    // The values of GPU frames of this body (WOR-4761, WOR-4772).
+    let volume = &clouds["volume"];
+    let number = |value: &serde_json::Value| value.as_f64().unwrap();
+    assert!((number(&volume["lean"]["turns"]) * std::f64::consts::TAU + 0.009_881_42).abs() < 1e-7, "{volume}");
+    assert_eq!((number(&volume["lean"]["scale"]), number(&volume["lean"]["bias"]), number(&volume["game_kilometres"])), (-5.0, 1.0, 0.00636));
+    for (name, tiles, side, levels) in [("shape_noise", 0.0125, 128.0, 6), ("erosion_noise", 0.15, 32.0, 4)] {
+        let noise = &volume[name];
+        assert!((number(&noise["tiles"]) - tiles).abs() < 1e-7 && number(&noise["level_bias"]) == -0.5, "{noise}");
+        assert!(noise["levels"][0]["side"] == side && noise["levels"].as_array().unwrap().len() >= levels, "{noise}");
+        let image = image::load_from_memory(file(noise["image"].as_str().unwrap())).unwrap();
+        assert_eq!(serde_json::json!([image.width(), image.height()]), noise["size"]);
+    }
+    for name in ["property_map", "still_map", "type_map"] {
+        assert!(image::load_from_memory(file(volume[name].as_str().unwrap())).is_ok(), "{name}");
+    }
+    // The size of the map that the game binds for this body (WOR-4973). The file has 2048 rows.
+    let property = image::load_from_memory(file(volume["property_map"].as_str().unwrap())).unwrap();
+    assert_eq!((property.width(), property.height()), (2048, 1024));
+    assert!(volume["tint_gradient"].is_null() && volume["improved_shaping"] == true, "{volume}");
     // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.
     let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;
     let (place, seen) = (height("radius"), height("light_radius"));
     let near = clouds["forward_through"][0].as_f64().unwrap();
     assert!((near - 0.942).abs() < 0.01, "{near}");
     assert!((place - 4.77).abs() < 0.05 && (seen - 5.45).abs() < 0.05, "{place} {seen}");
+}
+
+/// The charts that the GPU frames of `nyx1` and `stanton4` near the ground have (WOR-4992), one of each kind, and the ones from space: the camera of a
+/// whole body is farther away than the charts of `stanton4` reach, and that system has none.
+#[test]
+fn a_package_has_the_display_of_the_game_at_its_camera() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    for (id, at, in_area, in_space, factor) in [
+        ("nyx1", "31.113020,135.527004", "1_nyx1_hcc.dds", "nyx_system_hcc.dds", 12.6664), ("stanton4", "New Babbage", "4_microtech_cch.dds", "default_hcc.dds", 1.0),
+    ] {
+        let planet = find_planet(&p4k, id).unwrap();
+        let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, at).unwrap(), 2000.0, Some(50.0)).unwrap();
+        let near = (export_planet_area(&p4k, &db, &planet, &area, None).unwrap(), area_scene_path(&planet, &area), in_area, factor);
+        let far = (export_planet(&p4k, &db, &planet).unwrap(), format!("Packages/{id}/scene.json"), in_space, 1.0);
+        for (export, path, chart, factor) in [near, far] {
+            let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+            let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+            let (display, sun) = (&scene["planet"]["display"], &scene["planet"]["sun"]);
+            let source = display["chart"]["source"].as_str().unwrap();
+            assert!(source.to_lowercase().ends_with(chart), "{id}: {source}");
+            assert!(!file(display["chart"]["image"].as_str().unwrap()).is_empty() && display["light_on_ground"].as_f64().unwrap() > 0.1, "{display}");
+            assert!((sun["altitude_factor"].as_f64().unwrap() - factor).abs() < 1e-3, "{id}: {sun}");
+        }
+    }
 }
 
 /// The places of the close captures of the game (WOR-4743).
@@ -277,8 +326,10 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let record = &scene["planet"]["area"];
         let three = |value: &serde_json::Value| -> [f64; 3] { serde_json::from_value(value.clone()).unwrap() };
         let length = |[x, y, z]: [f64; 3]| (x * x + y * y + z * z).sqrt();
-        // The light that a camera inside the air needs.
-        assert!(!file(scene["planet"]["air"]["inside"].as_str().unwrap()).is_empty());
+        // The light that a camera inside the air needs, and that of the sky at each height.
+        for image in ["inside", "sky"] {
+            assert!(!file(scene["planet"]["air"][image].as_str().unwrap()).is_empty(), "{image}");
+        }
         let height = record["height"].as_f64().unwrap();
         assert!((length(three(&record["origin"])) - radius - height).abs() < 1e-6);
         let sun = three(&record["sun_direction"]);
@@ -353,6 +404,42 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
 }
 
 #[test]
+fn an_area_of_a_tech_v5_body_has_the_images_of_its_cells() {
+    let Some((p4k, dcb)) = game_data() else { return };
+    let db = Database::from_bytes(&dcb).unwrap();
+    let planet = find_planet(&p4k, "nyx1").unwrap();
+    let (area, _) = plan_area(&p4k, &planet, find_place(&p4k, &db, &planet, "31.113,135.527").unwrap(), 200.0, Some(5.0)).unwrap();
+    let export = export_planet_area(&p4k, &db, &planet, &area, None).unwrap();
+    let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
+    let path = area_scene_path(&planet, &area);
+    let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+    let textures = &scene["planet"]["area"]["textures"];
+    let image = |path: &serde_json::Value| image::load_from_memory(file(path.as_str().unwrap())).unwrap().into_rgb8();
+    let [picture, bumps, cells] = [&textures["image"], &textures["bumps"], &textures["cells"]["image"]].map(image);
+    assert_eq!(picture.dimensions(), bumps.dimensions());
+    assert_eq!(textures["cells"]["size"], serde_json::json!([cells.width(), cells.height()]));
+    // The cells have the images of the package and no others, or none outside the area.
+    let mut numbers: Vec<u8> = cells.pixels().flat_map(|texel| [texel[0], texel[2]]).filter(|image| *image != 255).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), textures["types"].as_array().unwrap().len());
+    assert_eq!(numbers.last().map(|last| usize::from(*last) + 1), Some(numbers.len()));
+
+    let blend = BlendFile::parse(file(&path.replace("scene.json", "scene.blend"))).unwrap();
+    let ground = StoredMesh::read(&blend, "nyx1 Area").unwrap().mesh;
+    assert_eq!(ground.vert_names, ["Ground Colour", "Ground Colour Close", "Ground Colour Middle", "Ground Colour Bare", "Ground Colour Stone", "Ground Colour Rock", "Ground Height"]);
+    let layer = |name: &str| {
+        let Layer::ByteColor(colors) = &ground.arrays.vert_layers[ground.vert_names.iter().position(|other| other == name).unwrap()] else { panic!("{name} is no colour") };
+        &colors[..41 * 41]
+    };
+    // Bare rock shows at some points and not at others. Where there is no other ground around a point, it is the colour that one sees from far away.
+    let (rock, far) = (layer("Ground Colour Rock"), layer("Ground Colour"));
+    let shows: Vec<_> = rock.iter().zip(far).filter(|(rock, _)| rock[3] == 255).collect();
+    assert!(rock.iter().any(|rock| rock[3] == 0) && !shows.is_empty(), "{} of {}", shows.len(), rock.len());
+    assert!(shows.iter().all(|(rock, far)| rock[..3] == far[..3]));
+}
+
+#[test]
 fn an_area_that_cannot_be_exported_says_why() {
     let Some((p4k, dcb)) = game_data() else { return };
     let db = Database::from_bytes(&dcb).unwrap();
@@ -395,6 +482,18 @@ fn an_area_has_the_chosen_objects_and_their_models() {
     let models = record["models"].as_array().unwrap();
     let placed: u64 = models.iter().map(|model| model["objects"].as_u64().unwrap()).sum();
     assert!(placed > 0 && placed == all.count().objects, "{placed}");
+
+    // Each texture of the objects is as large as that of the game: the cut of the leaves is in them (WOR-5028).
+    let mut compared = 0;
+    for texture in &export.files {
+        let Some((stem, _)) = texture.relative_path.strip_suffix(".png").and_then(|path| path.rsplit_once("_TEX")) else { continue };
+        let Ok(source) = p4k.read_file(&format!("{}.dds", stem.replace('/', "\\"))) else { continue };
+        let png = image::ImageReader::with_format(std::io::Cursor::new(&texture.bytes), image::ImageFormat::Png);
+        let game = DdsFile::headers_only(&source).unwrap().dimensions(0);
+        assert_eq!(png.into_dimensions().unwrap(), game, "{}", texture.relative_path);
+        compared += 1;
+    }
+    assert!(compared > 0, "no texture of the objects was compared");
 
     // Each kind that is there is an object of the scene, with one point for each of its objects.
     let blend = BlendFile::parse(file(&format!("{folder}scene.blend"))).unwrap();

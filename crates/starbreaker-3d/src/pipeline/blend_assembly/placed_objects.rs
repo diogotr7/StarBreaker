@@ -21,10 +21,6 @@ use super::*;
 use crate::pipeline::ModelLibrary;
 use crate::planet::{CoverLook, ObjectKind, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
 
-/// The Cycles setting for the number of see-through surfaces on one ray. With the 8 of a new scene thick grass is black
-/// (WOR-4696). A chosen value, not game data.
-pub(super) const LEAF_DEPTH: (&str, i32) = ("transparent_max_bounces", 32);
-
 /// The objects on a body and the file with their models.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlacedScene<'a> {

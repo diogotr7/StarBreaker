@@ -2381,11 +2381,32 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 ## Not in version 18
 
 - Two parts of the light on plants, because a Blender material does not know the
-  direction of a light. From a lamp or the sun, the light through a thin sheet
-  wraps round its edge (`dot(-N, L) + 0.2`); the light of a Translucent BSDF ends
-  where `dot(-N, L)` is 0. Grass (lighting model 6) has its own lobes for these
-  lights, of the third power of `dot(N, L)`; here it is a standard surface that
-  is lit from both sides of its flat face (`translucent.rs` in `starbreaker-nodes`).
+  direction of a light.
+  - From a lamp or the sun, the light through a thin sheet wraps round its edge
+    (`dot(-N, L) + 0.2`); the light of a Translucent BSDF ends where `dot(-N, L)`
+    is 0.
+  - Grass (lighting model 6) has its own lobes for a lamp or the sun:
+    `GrassShadingModel` in `ShadeLib`, with the normal as the direction of the
+    blade. The decoded source shows no call, but the compiled deferred pass
+    (`TiledDeferredShadingCS`) has it. With `t = saturate(dot(N, L))`, the half
+    vector `H`, `F = (1 - |dot(N, V)|)^5`, `n = 2 / 0.36 - 2` and the reflectance
+    `R` (the colour of the blade), for a share of 1:
+    - diffuse, times the albedo:
+      `1.5 t^4 + 1.5 t R (1 - t^3 + F |dot(N, H)|^n (n + 2))`. The pass does not
+      take `1 - luma(R)` of it, as it does for other models;
+    - shine: `0.45 t R F (1 - dot(N, H)^2)^n (n + 2)`: only where the normal is
+      near a right angle to the view.
+
+    The sky and its mirror light are those of a standard surface, but the pass does
+    not take `1 - luma(R)` of the sky light either. This rule gives the grass of a
+    captured frame within 0.4 % (median of 1.18 million pixels, WOR-5007). Here
+    grass is a standard surface that is lit from both sides of its flat face
+    (`translucent.rs` in `starbreaker-nodes`). On the same inputs, with no screen
+    effect, the standard surface gives 1 % more light than the grass lobes at 3 to
+    6 m and 10 % less at 100 to 250 m.
+  - Near the camera the game also dims grass with a screen effect
+    (`DirectionalOccRT`): from 0.49 to 0.32 of the sun at 3 to 6 m. That is not a
+    part of the material, so near grass is brighter here.
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.

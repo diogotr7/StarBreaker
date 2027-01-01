@@ -11,7 +11,7 @@ use crate::{AirShell, Ground, PlanetSurface};
 pub(crate) const RADIUS: f64 = 1000.0;
 /// The numbers of microTech, with an absorbing layer.
 pub(crate) const AIR_INSIDE: AirInside = AirInside {
-    light: "//inside.exr", ground_radius: RADIUS, top: 1.032,
+    light: "//inside.exr", sky: "//sky.exr", ground_radius: RADIUS, top: 1.032,
     rayleigh: AirPart { scale: 0.0035, scatter: [36.9, 85.9, 210.5], extinction: [36.9, 85.9, 210.5] },
     mie: AirPart { scale: 0.001, scatter: [25.4; 3], extinction: [28.3; 3] },
     mie_g: 0.5, mie_ramp: [0.0, 0.0157],
@@ -19,7 +19,7 @@ pub(crate) const AIR_INSIDE: AirInside = AirInside {
 };
 
 /// A light that changes with both coordinates of the image.
-fn light_at(band: LightInside, radius: f64, sun_height: f64) -> [f64; 3] {
+pub(crate) fn light_at(band: LightInside, radius: f64, sun_height: f64) -> [f64; 3] {
     let (height, day) = ((radius - 1.0) / 0.032, (sun_height + 1.0) / 2.0);
     match band {
         LightInside::Rayleigh => [0.5 + 0.5 * height, day, 1.0],
@@ -130,7 +130,7 @@ fn a_few_steps_are_the_whole_sum() {
 #[test]
 fn what_comes_through_waits_for_the_light() {
     let (library, _) = shell();
-    let group = library.groups().find(|group| group.name() == "SB Air In Front").unwrap();
+    let group = library.groups().find(|group| group.name() == "SB Air On Way").unwrap();
     let end = group.tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
     let [light, through] = [0, 1].map(|output| group.tree.source((end, output)).unwrap().0);
     let (mut open, mut needs) = (vec![through], std::collections::BTreeSet::new());

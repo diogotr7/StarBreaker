@@ -202,6 +202,7 @@ pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Err
         picture: PICTURE,
         sky: sky_image,
         sky_strength,
+        display: None,
         placed: None,
     };
     let blend = scene.write()?;

@@ -6,8 +6,11 @@
 //! in [`STEPS`] steps with no noise. They have the densities as formulas, and read the light that is at a height of the air
 //! from one image ([`AirInsideLayout`]).
 //!
-//! The nodes are two groups: the way from the camera to the point, and in it one step of the sum. They give no light and
-//! let all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
+//! The light on a surface in the air is that of its height too ([`Library::light_at_height`]): the sun from that image and the sky from a second one.
+//!
+//! The nodes are three groups: the way from the camera to the point, in it a way with a known start and length, which the clouds use
+//! too ([`Library::air_on_way`]), and in that one step of the sum. The first gives no light and
+//! lets all through where the camera is outside the air, because the shell shows it then, and for a ray that does not come
 //! from the camera: such a ray finds the light of the sky in the shell ([`crate::planet_sky_light`]). A placed object gets them in its
 //! own material ([`crate::object_air`]).
 //!
@@ -54,6 +57,8 @@ pub struct AirLayer {
 pub struct AirInside<'a> {
     /// The image, relative to the `.blend` file (`//...`).
     pub light: &'a str,
+    /// The image of the light of the sky on flat ground at each height: [`AirInsideLayout::SKY_SIZE`]. Only surfaces read it: empty for the clouds.
+    pub sky: &'a str,
     /// The radius of the ground of the air in units of the mesh.
     pub ground_radius: f64,
     /// The radius of the top of the air.
@@ -87,6 +92,8 @@ pub enum LightInside {
 
 impl AirInsideLayout {
     pub const SIZE: [usize; 2] = [SUN_HEIGHTS, BANDS * HEIGHTS];
+    /// The image of the sky: one band.
+    pub const SKY_SIZE: [usize; 2] = [SUN_HEIGHTS, HEIGHTS];
 
     pub fn new(top: f64) -> Self {
         Self { top }
@@ -96,11 +103,17 @@ impl AirInsideLayout {
     /// radii and the cosine between up and the way to the sun.
     pub fn place(&self, [column, line]: [usize; 2]) -> (LightInside, f64, f64) {
         let band = [LightInside::Rayleigh, LightInside::Mie, LightInside::Many][line / HEIGHTS];
-        let to_horizon = (HEIGHTS - 1 - line % HEIGHTS) as f64 / (HEIGHTS - 1) as f64 * self.horizon();
+        let (radius, sun_height) = self.sky_place([column, line % HEIGHTS]);
+        (band, radius, sun_height)
+    }
+
+    /// The same for the image of the sky, which has one light.
+    pub fn sky_place(&self, [column, line]: [usize; 2]) -> (f64, f64) {
+        let to_horizon = (HEIGHTS - 1 - line) as f64 / (HEIGHTS - 1) as f64 * self.horizon();
         let radius = (1.0 + to_horizon * to_horizon).sqrt();
         let place = 2.0 * column as f64 / (SUN_HEIGHTS - 1) as f64 - 1.0;
         let over_horizon = place * place.abs() * self.highest_sun();
-        (band, radius, (over_horizon - to_horizon / radius).clamp(-1.0, 1.0))
+        (radius, (over_horizon - to_horizon / radius).clamp(-1.0, 1.0))
     }
 
     /// From the top of the air to the horizon.
@@ -134,13 +147,19 @@ impl Library {
         AirSeen { light: (node, 0), through: (node, 1) }
     }
 
-    /// The group of the whole way. A file has one body, so one name is enough.
+    /// The same for a way that is known: from `camera` in the direction `sight`, with the length `way`, all in ground radii.
+    pub(crate) fn air_on_way(&mut self, builder: &mut Builder, air: &AirInside, [camera, sight]: [SocketRef; 2], to_sun: Operand, way: SocketRef) -> AirSeen {
+        let group = self.way_group(builder.ptrs, air);
+        let node = self.group_with(builder, group, "Air On Way", [camera.into(), sight.into(), to_sun, way.into()]);
+        AirSeen { light: (node, 0), through: (node, 1) }
+    }
+
+    /// The group of the way from the camera. A file has one body, so one name is enough.
     fn air_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
         const NAME: &str = "SB Air In Front";
         if let Some(group) = self.group(NAME) {
             return group;
         }
-        let step = self.step_group(ptrs, air);
         let vector = SocketValue::Vector([0.0; 3]);
         let mut group = NodeGroup::new(ptrs, NAME, &[("Position", vector), ("Sight", vector), ("To Sun", vector)], &[("Light", vector), ("Through", vector)]);
         let input = group.input_node(ptrs, [0.0; 2]);
@@ -161,7 +180,27 @@ impl Library {
         let shows = builder.number("MULTIPLY", &[is_inside.into(), is_camera_ray.into()], "");
         // A way with no length has no light and lets all through.
         let way = builder.number("MULTIPLY", &[distance.into(), shows.into()], "Way");
+        let seen = self.air_on_way(&mut builder, air, [camera, sight], to_sun.into(), way);
+        builder.link(seen.light, (output, 0));
+        builder.link(seen.through, (output, 1));
+        arrange(&mut group.tree);
+        self.insert(group, None)
+    }
 
+    fn way_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
+        const NAME: &str = "SB Air On Way";
+        if let Some(group) = self.group(NAME) {
+            return group;
+        }
+        let step = self.step_group(ptrs, air);
+        let vector = SocketValue::Vector([0.0; 3]);
+        let mut group = NodeGroup::new(ptrs, NAME, &[("Camera", vector), ("Sight", vector), ("To Sun", vector), ("Way", SocketValue::Float(0.0))], &[("Light", vector), ("Through", vector)]);
+        let input = group.input_node(ptrs, [0.0; 2]);
+        let output = group.output_node(ptrs, [0.0; 2]);
+        let mut builder = Builder { ptrs, tree: &mut group.tree };
+        let [camera, sight, to_sun, way] = [0, 1, 2, 3].map(|index| (input, index));
+
+        let radius_squared = builder.measure("DOT_PRODUCT", &[camera.into(), camera.into()], "Radius Squared");
         let along = builder.measure("DOT_PRODUCT", &[camera.into(), sight.into()], "Along");
         let sun_height = builder.measure("DOT_PRODUCT", &[camera.into(), to_sun.into()], "Sun Height");
         let to_sun = builder.measure("DOT_PRODUCT", &[sight.into(), to_sun.into()], "Sight To Sun");
@@ -265,28 +304,59 @@ impl Library {
     }
 
     /// The three bands of the image at a point: `square` is that of its `radius`.
-    fn light_inside(&mut self, builder: &mut Builder, air: &AirInside, square: SocketRef, radius: SocketRef, sun_height: SocketRef) -> [SocketRef; 3] {
-        let layout = AirInsideLayout::new(air.top);
-        // The square root of a number below 0 is 0 in Blender: a point under the ground of the air.
-        let to_horizon = builder.number("SUBTRACT", &[square.into(), 1.0.into()], "");
-        let to_horizon = builder.number("SQRT", &[to_horizon.into()], "Way To Horizon");
-        let under = builder.number("DIVIDE", &[to_horizon.into(), radius.into()], "");
-        let over_horizon = builder.number("ADD", &[sun_height.into(), under.into()], "Sun Over Horizon");
-        let over_horizon = builder.number("MULTIPLY", &[over_horizon.into(), (1.0 / layout.highest_sun()).into()], "");
-        let u = builder.sun_place(over_horizon);
-        let u = builder.texel_center(u.into(), SUN_HEIGHTS, SUN_HEIGHTS, "Sun U");
-        let lines = (BANDS * HEIGHTS) as f64;
-        let rate = (HEIGHTS - 1) as f64 / (lines * layout.horizon());
+    pub(crate) fn light_inside(&mut self, builder: &mut Builder, air: &AirInside, square: SocketRef, radius: SocketRef, sun_height: SocketRef) -> [SocketRef; 3] {
+        let place = builder.place_inside(air, square, radius, sun_height);
         std::array::from_fn(|band| {
-            let first = ((BANDS - 1 - band) * HEIGHTS) as f64 + 0.5;
-            let v = builder.number("MULTIPLY_ADD", &[to_horizon.into(), rate.into(), (first / lines).into()], "Height V");
-            let address = builder.combine(u, v, "Light UV");
+            let address = builder.in_height_band(air, place, band, BANDS);
             self.air_image(builder, air.light, address, ["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"][band])
         })
     }
+
+    /// The light of the sun and that of the sky on flat ground at `position`, from the centre of the body in units of the mesh, in axes with
+    /// the sun at +Z.
+    pub(crate) fn light_at_height(&mut self, builder: &mut Builder, air: &AirInside, position: SocketRef) -> [SocketRef; 2] {
+        let position = builder.scaled(position.into(), (1.0 / air.ground_radius).into(), "Position To Sun");
+        let square = builder.measure("DOT_PRODUCT", &[position.into(), position.into()], "");
+        let radius = builder.number("SQRT", &[square.into()], "Radius");
+        let to_sun = builder.split("ShaderNodeSeparateXYZ", position)[2];
+        let sun_height = builder.number("DIVIDE", &[to_sun.into(), radius.into()], "Sun Height");
+        let place = builder.place_inside(air, square, radius, sun_height);
+        let sun = builder.in_height_band(air, place, LightInside::Mie as usize, BANDS);
+        let sky = builder.in_height_band(air, place, 0, 1);
+        [(air.light, sun, "Sun Through Air"), (air.sky, sky, "Sky Light")].map(|(path, address, label)| self.air_image(builder, path, address, label))
+    }
+}
+
+/// Where the images have a point of the air: the place along a line, and the way to the horizon, which says the line.
+#[derive(Clone, Copy)]
+struct PlaceInside {
+    u: SocketRef,
+    to_horizon: SocketRef,
 }
 
 impl Builder<'_> {
+    /// `square` is that of the `radius`.
+    fn place_inside(&mut self, air: &AirInside, square: SocketRef, radius: SocketRef, sun_height: SocketRef) -> PlaceInside {
+        let layout = AirInsideLayout::new(air.top);
+        // The square root of a number below 0 is 0 in Blender: a point under the ground of the air.
+        let to_horizon = self.number("SUBTRACT", &[square.into(), 1.0.into()], "");
+        let to_horizon = self.number("SQRT", &[to_horizon.into()], "Way To Horizon");
+        let under = self.number("DIVIDE", &[to_horizon.into(), radius.into()], "");
+        let over_horizon = self.number("ADD", &[sun_height.into(), under.into()], "Sun Over Horizon");
+        let over_horizon = self.number("MULTIPLY", &[over_horizon.into(), (1.0 / layout.highest_sun()).into()], "");
+        let u = self.sun_place(over_horizon);
+        PlaceInside { u: self.texel_center(u.into(), SUN_HEIGHTS, SUN_HEIGHTS, "Sun U"), to_horizon }
+    }
+
+    /// The address of the place in a band, from the top, of an image with this number of `bands`.
+    fn in_height_band(&mut self, air: &AirInside, PlaceInside { u, to_horizon }: PlaceInside, band: usize, bands: usize) -> SocketRef {
+        let lines = (bands * HEIGHTS) as f64;
+        let rate = (HEIGHTS - 1) as f64 / (lines * AirInsideLayout::new(air.top).horizon());
+        let first = ((bands - 1 - band) * HEIGHTS) as f64 + 0.5;
+        let v = self.number("MULTIPLY_ADD", &[to_horizon.into(), rate.into(), (first / lines).into()], "Height V");
+        self.combine(u, v, "Light UV")
+    }
+
     /// How much of the Mie light a way of this length has.
     fn mie_ramp(&mut self, way: SocketRef, [start, distance]: [f64; 2]) -> Operand {
         if distance == 0.0 {

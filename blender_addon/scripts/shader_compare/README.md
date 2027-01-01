@@ -105,9 +105,10 @@ snap Blender, set `TMPDIR` to a folder under your home.
    `docs/game-tone-map-and-exposure.md`): `ToSRGB(HuePreservingShoulder(c * exposure))`.
    `--exposure auto` (the default) meters each shot the way the engine does
    (the add-on's `starbreaker_addon/runtime/auto_exposure.py`: a solid-angle weighted 256-bucket log-luminance histogram,
-   exposed to middle grey 0.18) and records the metering in the report. The engine's
-   CPU constants for it are not in the data; the neutral values taken are registered
-   in the doc. A number gives a fixed exposure instead.
+   exposed to middle grey 0.18) and records the metering in the report. Its constants are
+   those of game 4.10, the version of the kept game pictures (`COMPARE_4_10_PARAMS`,
+   registered in the doc); the Auto Exposure button has those of 5.0. A number gives a
+   fixed exposure instead.
 
    Render rule (WOR-1317, WOR-1986): denoise is always on, OpenImageDenoise on the GPU.
    `--samples` is 64 by default; more than 256 stops the script. Noise left at 256 is a

@@ -15,7 +15,9 @@
 //! body, `shot` the camera, `images` makes the images and `export` puts the files together.
 //! `air` works out the light of the air, and `air_images` puts it into images.
 //! `sea` reads the sea, of ice or water, and `sea_snow` works out the snow on its ice.
-//! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat and `cloud_export` writes them.
+//! `chart` finds the colour chart of the game at the camera.
+//! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat, `cloud_images` has the images
+//! and values to draw them as a volume, and `cloud_export` writes them.
 //!
 //! [`BodyGround`] answers the height and the colour of the ground near the surface, with the ground tiles
 //! of the game: [`Ground`] for a tech v4 body and [`GroundV5`] for a tech v5 body. [`named_places`] lists the places on it and [`find_place`] finds one.
@@ -40,7 +42,9 @@ mod air;
 mod air_images;
 mod ale;
 mod area_export;
+mod chart;
 mod cloud_export;
+mod cloud_images;
 mod cloud_map;
 mod cloud_volume;
 mod clouds;
@@ -71,7 +75,7 @@ mod tree;
 mod tree_tests;
 
 pub(crate) use detail::Detail;
-pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
+pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors, middle_colors};
@@ -177,6 +181,21 @@ pub struct Atmosphere {
     /// The light that this air scatters many times is made by the newer rule of the game, with the clouds of the body in it where it has
     /// some. Else the older rule adds it order by order.
     pub new_multiscatter: bool,
+    /// `None`: the sun near the ground is the light of the star.
+    pub sun_by_altitude: Option<SunByAltitude>,
+}
+
+/// `SunIntensityByAltitude`: the sun of this body gets brighter on the way down. `sun` has the rule. Heights are in kilometres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SunByAltitude {
+    /// The luminance of the sun at `low` and under it.
+    #[serde(rename(deserialize = "Intensity"))]
+    pub intensity: f64,
+    /// From here up the sun is the light of the star.
+    #[serde(rename(deserialize = "HighAltitude"))]
+    pub high: f64,
+    #[serde(rename(deserialize = "LowAltitude"))]
+    pub low: f64,
 }
 
 /// What the ground gives back to the air. It is not the colour of the terrain, and it can be over 1.
@@ -456,6 +475,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             night_sky: atmosphere.night_sky,
             solar_irradiance: atmosphere.radiometry.solar_irradiance,
             new_multiscatter: atmosphere.raymarching.new_multiscatter,
+            sun_by_altitude: atmosphere.sun_by_altitude.enabled.then_some(atmosphere.sun_by_altitude.rule),
         },
         ocean_offset,
         ocean,
