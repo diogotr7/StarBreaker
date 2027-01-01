@@ -32,7 +32,7 @@ const SUN_STEPS: usize = 8;
 /// the sky is the same within 0.3 % with no fine noise at all (WOR-5026).
 const SMOOTH: f64 = 4.0;
 /// The game does not count more cloud than that on the way to the sun.
-const DEEPEST: f64 = 11.5;
+pub(crate) const DEEPEST: f64 = 11.5;
 /// Other white noises than those of the steps of the clouds, which have a whole number more than 0.37.
 const VIEW_NOISE: f64 = 0.61;
 const WALK_NOISE: f64 = 0.83;
@@ -130,9 +130,9 @@ impl Library {
         self.air_in_front(builder, air, position, sight, sun.into(), Some(&shade))
     }
 
-    /// What the light of the air changes by the clouds. `camera` is in radii of the ground of the air.
+    /// What the light of the air changes by the clouds, on top of its low fog. `camera` is in radii of the ground of the air.
     pub(crate) fn light_lost_in_shade(
-        &mut self, builder: &mut Builder, shade: &Shade, [camera, sight, to_sun]: [SocketRef; 3], picked: [Operand; PICKED.len()],
+        &mut self, builder: &mut Builder, air: &AirInside, shade: &Shade, [camera, sight, to_sun]: [SocketRef; 3], picked: [Operand; PICKED.len()],
     ) -> SocketRef {
         let [sum, way, direct, even] = picked;
         let place = builder.scaled(sight.into(), way, "");
@@ -143,14 +143,28 @@ impl Library {
 
         let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
         let [jitter, _] = builder.cloud_random(seed, WALK_NOISE.into());
+        // The fog has taken its part of the light in the steps already.
+        let fog = air.fog.filter(|fog| fog.dims_sun).map(|fog| {
+            let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
+            let height = builder.number("MAXIMUM", &[height.into(), 0.0.into()], "Height");
+            let loss_sun = builder.loss_sun(&fog, to_sun);
+            let here = self.fog_at(builder, &fog, place, height, loss_sun);
+            builder.fog_to_sun(&fog, &here, sun_height)
+        });
         let place = builder.scaled(place.into(), shade.density.ground.into(), "Picked Place In Clouds");
         let group = self.over_air_group(builder.ptrs, shade.density);
         let inputs = [place, to_sun, jitter].map(Operand::from).into_iter().chain(shade.view.operands());
         let depth = (self.group_with(builder, group, "Clouds To Sun", inputs), 0);
         let depth = builder.number("MULTIPLY", &[depth.into(), extinction_to_sun(shade.extinction).into()], "");
         let depth = builder.number("MULTIPLY", &[depth.into(), shade.is_on], "");
-        let depth = builder.number("MINIMUM", &[depth.into(), DEEPEST.into()], "Depth To Sun");
-        let [lost, more] = builder.under_clouds(depth, sun_height);
+        let both = fog.map_or(depth, |fog| builder.number("ADD", &[depth.into(), fog.into()], "With Fog"));
+        let depth = builder.number("MINIMUM", &[both.into(), DEEPEST.into()], "Depth To Sun");
+        let mut change = builder.under_clouds(depth, sun_height);
+        if let Some(fog) = fog {
+            let of_fog = builder.under_clouds(fog, sun_height);
+            change = [0, 1].map(|index| builder.number("SUBTRACT", &[change[index].into(), of_fog[index].into()], "More Than The Fog"));
+        }
+        let [lost, more] = change;
 
         let direct_change = builder.scaled(direct, lost.into(), "");
         let even_change = builder.scaled(even, more.into(), "");
@@ -237,7 +251,7 @@ impl Builder<'_> {
 
     /// What a cloud of this depth does at a place with this sine of the height of the sun: the change of the sunlight as a part of it, which is under 0, and the light
     /// that is scattered many times on top, as a part of the sun.
-    fn under_clouds(&mut self, depth: SocketRef, sun_height: SocketRef) -> [SocketRef; 2] {
+    pub(crate) fn under_clouds(&mut self, depth: SocketRef, sun_height: SocketRef) -> [SocketRef; 2] {
         let [through, soft] = [-1.0, -0.75].map(|rate| {
             let power = self.number("MULTIPLY", &[depth.into(), rate.into()], "");
             self.number("EXPONENT", &[power.into()], "")
@@ -269,7 +283,7 @@ impl Builder<'_> {
     }
 
     /// `vector`, in the axes of the shell of the air, in those of the object with these [`Self::axes_in_shell`].
-    pub(crate) fn from_shell(&mut self, vector: SocketRef, axes: [SocketRef; 3], label: &str) -> SocketRef {
+    pub(crate) fn from_shell(&mut self, vector: SocketRef, axes: [impl Into<Operand> + Copy; 3], label: &str) -> SocketRef {
         let node = self.labelled("ShaderNodeCombineXYZ", label);
         for (index, axis) in axes.into_iter().enumerate() {
             let part = self.measure("DOT_PRODUCT", &[vector.into(), axis.into()], "");

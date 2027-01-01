@@ -194,6 +194,11 @@ impl<'a> AreaGround<'a> {
         self.frame.origin
     }
 
+    /// The axes of the body in those of the scene.
+    pub(super) fn body_axes(&self) -> [[f64; 3]; 3] {
+        self.frame.axes.transpose().to_cols_array_2d()
+    }
+
     /// The colours of the ground, with lengths in Blender units and paths from the export root.
     pub(super) fn colors(&self) -> AreaColors<'_> {
         let units = |fade: [f64; 2]| fade.map(|metres| metres / METERS_PER_UNIT);

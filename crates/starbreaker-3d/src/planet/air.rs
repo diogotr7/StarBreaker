@@ -44,7 +44,7 @@ mod orders;
 /// buffers of each frame that was captured on `stanton1` and `stanton4`, and not in the data of a body.
 pub(super) const GAME_RADIUS: f64 = 6360.0;
 /// The part of the Mie extinction that is scatter. A constant of the engine, seen in the same buffers.
-const MIE_ALBEDO: f64 = 0.9;
+pub(super) const MIE_ALBEDO: f64 = 0.9;
 /// The sunlight in the air of a body with `UseSolarIrradiance`: `SolarIrradiance` of the shaders, seen in a GPU frame of `stanton2`
 /// (WOR-4878). It is the spectrum of the sun at 680, 550 and 440 nm divided by 1.5. That spectrum is a table in the program of the
 /// game, the one of the public code of Bruneton (`precomputed_atmospheric_scattering`), and it is not in the data of a body.
@@ -241,6 +241,7 @@ impl Air {
             layer: (absorption.half_thickness > 0.0).then(|| AirLayer {
                 height: absorption.height, half_thickness: absorption.half_thickness, extinction: absorption.absorb.into(),
             }),
+            fog: None,
             sun: (self.tint * sun).into(),
         }
     }
