@@ -392,7 +392,8 @@ mod tests {
     use crate::planet::{DetailRule, ObjectKind, ObjectModel, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook};
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
-    use starbreaker_nodes::{AirPart, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
+    use crate::pipeline::blend_assembly::planet_clouds::PlanetCloudVolume;
+    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -490,23 +491,63 @@ mod tests {
             forward: 0.8, backward: -0.3, preferred: 0.5, octaves: 3, attenuation: 0.5, contribution: 0.6, eccentricity: 0.7, air_octaves: true,
             forward_through: [0.9; 3],
         };
+        let noise = |image| CloudNoiseImage { image, size: [288, 36], across: 16, levels: &[[16, 0], [8, 18]], tiles: 0.1, level_bias: 0.0, range: [0.0, 1.0] };
+        let by_shape = ByShape { scale: 1.0, bias: 0.0 };
+        let thin = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+        let volume = PlanetCloudVolume {
+            density: CloudDensity {
+                property_map: "Data/x/property.png", still_map: None, type_map: "Data/x/types.png", shape_noise: noise("Data/x/shape.png"), erosion_noise: noise("Data/x/erosion.png"),
+                ground: 6360.0, layer: [6370.0, 6420.0], shift: 0.0, noise_ratio: 0.4, improved_shaping: true, shape_control: 1.0, erosion: 0.5, detail: by_shape, lean_turns: 0.0,
+                lean: by_shape, occlusion_strength: 5.0, occlusion_local: 0.5,
+            },
+            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, sun: [4.5; 3] },
+            edge: CloudEdgeRule { amplitude: 0.5, density_ramp: 1.0, density_falloff: 1.0, depth_falloff: 0.1, occlusion: 0.5 },
+            local_length: 1.0,
+        };
         let clouds = PlanetClouds {
-            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005, moves: true,
-            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], sun_color: [1.0; 3], phases,
+            layer: "Data/x/clouds.exr", tint: Some("Data/x/tint.exr"), air: tables, radius: 1.005, seen_radius: 1.006, top: 1.01, thickness: 0.005, turns_per_second: Some(-1e-6),
+            scatter: [0.9; 3], extinction: [1.0; 3], light_tint: [1.0; 3], sun_color: [1.0; 3], phases, volume,
         };
         let surface = BodySurface::Planet(PlanetBody { clouds: Some(clouds), ..planet });
         let cloudy = BlendFile::parse(&PlanetScene { surface, ..scene.clone() }.write().unwrap()).unwrap();
         has_images(&cloudy, &[
-            "cl.exr", "climate.exr", "clouds.exr", "cm.exr", "cr.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "tint.exr",
+            "cl.exr", "climate.exr", "clouds.exr", "cm.exr", "cr.exr", "erosion.png", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "property.png", "r.exr", "shape.png",
+            "sky.world.exr", "tint.exr", "types.png",
         ]);
         let objects: Vec<_> = cloudy.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
-        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "Camera"]);
+        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "moon1 Clouds Floor", "moon1 Clouds Ceiling", "moon1 Clouds Space", "Camera"]);
+        // The volume belongs to the layer, and only the camera sees it. The floor is at the bottom of the clouds, and the others are around what they have to hold.
+        let radius = |object: usize| {
+            let mesh = file_mesh(&cloudy, ptr_at(objects[object].data, layout("Object").offset("data")));
+            mesh.mesh.arrays.positions.iter().map(|point| point.iter().map(|axis| axis * axis).sum::<f32>().sqrt()).fold(0.0, f32::max)
+        };
+        for volume in &objects[7..10] {
+            assert_eq!(ptr_at(volume.data, layout("Object").offset("parent")), objects[3].old_ptr);
+            assert_eq!(hidden(volume.data) & (starbreaker_blend::OB_HIDE_CAMERA | HIDE_SHADOW), HIDE_SHADOW);
+        }
+        assert!((radius(7) - 295.0 * 6370.0 / 6360.0).abs() < 1e-2 && radius(8) > 295.0 * 6420.0 / 6360.0 && radius(9) > radius(3), "{:?}", [3, 7, 8, 9].map(radius));
         let shell = objects[3];
         assert_eq!(ptr_at(shell.data, layout("Object").offset("parent")), objects[0].old_ptr);
         assert_eq!(hidden(shell.data) & HIDE_SHADOW, 0);
         assert!(cloudy.list(shell.data, layout("Object").offset("constraints")).is_empty(), "its own rotation moves the clouds");
         assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
+
+        // A camera in the air and one outside it have their own switch. The data of a material follows it in the file.
+        let mut material = String::new();
+        let mut switches = Vec::new();
+        for block in cloudy.blocks() {
+            if block.code == *b"MA\0\0" {
+                material = block.id_name().to_string();
+            }
+            let path = ["[\"clouds_3d\"]\0", "[\"clouds_3d_space\"]\0"].into_iter().find(|path| block.data.starts_with(path.as_bytes()));
+            switches.extend(path.map(|path| (material.clone(), path.trim_end_matches('\0'))));
+        }
+        switches.sort();
+        assert_eq!(switches.iter().map(|(material, path)| (material.as_str(), *path)).collect::<Vec<_>>(), [
+            ("moon1 Clouds", "[\"clouds_3d_space\"]"), ("moon1 Clouds Ceiling", "[\"clouds_3d\"]"), ("moon1 Clouds Floor", "[\"clouds_3d\"]"),
+            ("moon1 Clouds Space", "[\"clouds_3d_space\"]"),
+        ]);
 
         // Only clouds that move have a time.
         let times = |file: &BlendFile| {
@@ -517,10 +558,11 @@ mod tests {
             // A double takes the place of the two whole numbers.
             properties.iter().map(|property| (cstr(property.data, field("name"), 64).to_owned(), property.data[field("data.val")..][..8].to_vec())).collect::<Vec<_>>()
         };
-        assert_eq!(times(&cloudy), [("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
-        let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { moves: false, ..clouds }), ..planet });
+        let [in_air, in_space] = ["clouds_3d", "clouds_3d_space"].map(|name| (name.to_owned(), 1.0_f64.to_le_bytes().to_vec()));
+        assert_eq!(times(&cloudy), [in_air.clone(), in_space.clone(), ("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
+        let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { turns_per_second: None, ..clouds }), ..planet });
         let calm = BlendFile::parse(&PlanetScene { surface: calm, ..scene.clone() }.write().unwrap()).unwrap();
-        assert_eq!(times(&calm), []);
+        assert_eq!(times(&calm), [in_air, in_space]);
 
         let of = |data: &[u8]| -> Vec<u64> {
             let entries = cloudy.list(data, layout("Collection").offset("gobject"));
@@ -529,9 +571,9 @@ mod tests {
         let at_index = |indices: &[usize]| indices.iter().map(|index| objects[*index].old_ptr).collect::<Vec<_>>();
         let collections: Vec<_> = cloudy.ids(b"GR").collect();
         assert_eq!(collections.iter().map(|collection| collection.id_name()).collect::<Vec<_>>(), ["moon1 Air", "moon1 Clouds"]);
-        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6])]);
+        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6, 7, 8, 9])]);
         let master = cloudy.block(ptr_at(cloudy.ids(b"SC").next().unwrap().data, at("master_collection"))).unwrap();
-        assert_eq!(of(master.data), at_index(&[0, 1, 7]));
+        assert_eq!(of(master.data), at_index(&[0, 1, 10]));
         // EEVEE draws the air first because its collection is the first one, in the scene and in the view layer.
         let in_order: Vec<_> = collections.iter().map(|collection| collection.old_ptr).collect();
         let children = cloudy.list(master.data, layout("Collection").offset("children"));

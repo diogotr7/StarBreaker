@@ -11,6 +11,7 @@
 //! - Two noise volumes cut into the density. Far away they are read at a high level, where they are almost even.
 //! - The wind turns the property map around the axis of the body, and the shape noise by a part of that ([`CloudWind`]).
 //!   The stencil map, the type offset map and the erosion noise stay.
+//! - A fixed wind leans both noises, more to the top of the layer ([`CloudLean`]). It does not depend on the time.
 //!
 //! Lengths in this file are kilometres on a planet of [`GAME_RADIUS`], as in the game: heights are scaled with the
 //! radius of the body, coefficients and noise are not.
@@ -76,6 +77,12 @@ impl VolumeClouds {
     /// with this radius in metres.
     pub fn turns_per_second(&self, radius: f64) -> f64 {
         -f64::from(self.wind.speed) / KMH * DRAWN_WIND / (TAU * (radius + f64::from(self.heights[1]) * 1000.0))
+    }
+
+    /// The turn of both noises by [`CloudLean::max_offset`], as a part of a turn, over a ground of the air with this radius in metres.
+    /// 5 GPU frames have it: `stanton4`, `stanton1`, and `stanton2`, whose clouds do not move (WOR-4998).
+    pub fn lean(&self, radius: f64) -> f64 {
+        -f64::from(self.shape.lean.max_offset) * 1000.0 / (TAU * (radius + f64::from(self.heights[1]) * 1000.0))
     }
 
     /// If the wind moves them.
@@ -238,6 +245,21 @@ pub struct CloudShape {
     pub blend_bias: f32,
     #[serde(rename(deserialize = "ShapeFactorControl"))]
     pub control: f32,
+    #[serde(rename(deserialize = "Wind"))]
+    pub lean: CloudLean,
+}
+
+/// The fixed wind that leans the clouds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudLean {
+    /// How far the top of the layer moves, in kilometres.
+    #[serde(rename(deserialize = "MaxOffset"))]
+    pub max_offset: f32,
+    /// The part of it that counts is the bias + the scale * the shape value of the type map, from 0 to 1.
+    #[serde(rename(deserialize = "ShapeImpactScale"))]
+    pub scale: f32,
+    #[serde(rename(deserialize = "ShapeImpactBias"))]
+    pub bias: f32,
 }
 
 impl CloudScattering {
@@ -276,6 +298,21 @@ pub(super) struct Map {
 }
 
 impl Map {
+    /// The size of the copy of the property map that the game makes for a `dynamic` body (`GlobalPropertyMapGenCS`).
+    /// It is the size of the bound map in the GPU frames of microTech and Hurston (WOR-4973, WOR-4976), and in no file.
+    const GAME_COPY: [usize; 2] = [2048, 1024];
+
+    /// The copy of a property map that the game makes for a `dynamic` body: a linear read at each texel of the copy, so a file with
+    /// 2048 rows gives the mean of each pair of rows. A smaller file stays as it is: no frame shows what the game does with one.
+    pub(super) fn game_copy(self) -> Self {
+        let size @ [width, height] = Self::GAME_COPY;
+        if self.size[0] < width || self.size[1] < height {
+            return self;
+        }
+        let texel = |index: usize| self.at([((index % width) as f64 + 0.5) / width as f64, ((index / width) as f64 + 0.5) / height as f64]);
+        Self { size, texels: (0..width * height).map(|index| texel(index).map(|value| value as f32)).collect(), repeats: self.repeats }
+    }
+
     pub(super) fn at(&self, [u, v]: [f64; 2]) -> [f64; 4] {
         let [(left, right, across), (top, bottom, down)] = [0, 1].map(|axis| {
             let size = self.size[axis] as i64;
@@ -319,6 +356,8 @@ pub(super) struct CloudRule<'a> {
     pub local_length: f64,
     /// The turn of the property map since the cloud time 0: [`VolumeClouds::turns_per_second`] times the cloud time.
     pub drift: f64,
+    /// [`VolumeClouds::lean`].
+    pub lean: f64,
 }
 
 impl CloudRule<'_> {
@@ -349,7 +388,8 @@ impl CloudRule<'_> {
     pub(super) fn density(&self, place: &CloudPlace, up: DVec3, radius: f64) -> [f64; 2] {
         let shape = &self.clouds.shape;
         let [bottom, top] = self.layer;
-        let [density, shaping, noise_kind, occlusion] = self.types.at([place.kind, (top - radius) / (top - bottom)]);
+        let depth = (top - radius) / (top - bottom);
+        let [density, shaping, noise_kind, occlusion] = self.types.at([place.kind, depth]);
         let density = density * place.cover;
         let lowest = 1.0 - (density * f64::from(shape.control) * (1.0 - shaping)).clamp(0.0, 1.0);
         if density <= 0.0 || lowest >= 1.0 {
@@ -358,7 +398,10 @@ impl CloudRule<'_> {
         let noise = |volume: &Volume, up: DVec3, tiles: f32, level: f64| volume.at((up * radius * f64::from(tiles)).to_array(), level);
         let mix = |first: f64, second: f64, part: f64| first + (second - first) * part;
         let [low, high] = self.clouds.shape_noise.range.map(f64::from);
-        let turned = DMat3::from_rotation_z(TAU * f64::from(self.clouds.wind.noise_ratio) * self.drift) * up;
+        let turn = |turns: f64, up: DVec3| DMat3::from_rotation_z(TAU * turns) * up;
+        let part = (f64::from(shape.lean.bias) + f64::from(shape.lean.scale) * shaping).clamp(0.0, 1.0) * (1.0 - depth);
+        let up = up.lerp(turn(self.lean, up), part).normalize();
+        let turned = turn(f64::from(self.clouds.u_offset) + f64::from(self.clouds.wind.noise_ratio) * self.drift, up);
         let [first, second] = noise(&self.shape_noise, turned, shape.shape_tiles, self.levels[0]).map(|value| mix(low, high, value).clamp(0.0, 1.0));
         let cut = if shape.improved { mix(first, second, noise_kind) } else { first };
         let shaped = ((cut - lowest) / (1.0 - lowest)).clamp(0.0, 1.0);

@@ -92,6 +92,7 @@ blender_addon/
 
 │   ├── shader_inventory.py     # CLI: shader-family usage summary of an export root
 │   ├── ui.py                   # N-panel + operators, the timers after a load or an append
+│   ├── planet_clouds.py        # cloud time of a planet scene: panel rows and buttons
 │   ├── old_export_ui.py        # the message for an old or unfinished export
 │   ├── preferences.py          # add-on preferences (incl. starbreaker program, Data.p4k)
 │   ├── character/              # character builder: link to `starbreaker character build`

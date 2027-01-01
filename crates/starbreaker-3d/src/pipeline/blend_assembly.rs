@@ -5789,7 +5789,7 @@ mod planet_clouds;
 mod planet_scene;
 mod planet_sun_disc;
 mod placed_objects;
-pub(crate) use planet_clouds::PlanetClouds;
+pub(crate) use planet_clouds::{PlanetCloudVolume, PlanetClouds};
 pub(crate) use placed_objects::PlacedScene;
 pub(crate) use planet_sun_disc::{SunDisc, SUN_DISC};
 pub(crate) use planet_scene::{area_object, units, AreaScene, BodySurface, Place, PlanetAir, PlanetBody, PlanetScene, SunLamp, METERS_PER_UNIT};
