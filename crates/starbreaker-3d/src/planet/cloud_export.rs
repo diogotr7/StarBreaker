@@ -5,14 +5,16 @@
 //!
 //! - `<container>.clouds.exr`: the three sums of [`CloudMap`], with 16 bits,
 //! - `<container>.cloud_tint.exr`: the colour, for a body with a tint gradient,
-//! - `<container>.cloud_air_{rayleigh,mie,light}.exr`: the air over the clouds ([`AirImages::over_clouds`]).
+//! - `<container>.cloud_air_{rayleigh,mie,light}.exr`: the air over the clouds ([`AirImages::over_clouds`]),
+//! - what the clouds as a volume need ([`VolumeImages`]).
 
 use serde_json::{Value as Json, json};
-use starbreaker_nodes::CloudPhases;
+use starbreaker_nodes::{AirInside, CloudPhases};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::{Air, GAME_RADIUS};
 use super::air_images::AirImages;
+use super::cloud_images::{VolumeImages, edge_rule};
 use super::cloud_map::{CloudMap, texel_length};
 use super::cloud_volume::Volume;
 use super::clouds::{CloudRule, Map, VolumeClouds};
@@ -20,7 +22,7 @@ use super::images::read_map;
 use super::{Planet, planet_error};
 use crate::Error;
 use crate::decomposed::{OutputFiles, insert_binary_file, normalize_source_path, replace_extension, rgb_to_exr};
-use crate::pipeline::blend_assembly::{PlanetAir, PlanetClouds};
+use crate::pipeline::blend_assembly::{PlanetAir, PlanetCloudVolume, PlanetClouds};
 
 /// The clouds of a body and their exported images, as export paths.
 pub(super) struct CloudImages<'a> {
@@ -45,6 +47,11 @@ pub(super) struct CloudImages<'a> {
     sun_color: [f64; 3],
     /// The part of the body that they hide.
     cover: f64,
+    volume: VolumeImages,
+    /// The turns of the clouds in a second, if the wind moves them.
+    turns_per_second: Option<f64>,
+    /// `LocalAsymmetryEstimateUnitLength` in kilometres of the game.
+    local_length: f64,
 }
 
 impl<'a> CloudImages<'a> {
@@ -64,6 +71,7 @@ impl<'a> CloudImages<'a> {
         // From radii of the ground of the air to radii of the body.
         let scale = planet.air_radius() / f64::from(planet.radius);
         let container = normalize_source_path(p4k, &planet.container);
+        let volume = VolumeImages::export(p4k, planet, &rule, planet.air_radius(), files)?;
         let mut write = |name: &str, image: Vec<u8>| insert_binary_file(files, replace_extension(&container, &format!(".{name}.exr")), image);
         let [width, height] = map.size.map(|size| size as u32);
         let image = |texels: &[[f32; 3]]| {
@@ -86,10 +94,14 @@ impl<'a> CloudImages<'a> {
             light_tint: planet.atmosphere.shading.inscatter_tint.map(f64::from),
             sun_color: air.sun_color.to_array(),
             cover: map.cover(extinction.element_sum() / 3.0),
+            volume,
+            turns_per_second: clouds.moves().then(|| clouds.turns_per_second(planet.air_radius())),
+            local_length: rule.local_length,
         }))
     }
 
-    pub(super) fn scene(&self, air: &PlanetAir) -> PlanetClouds<'_> {
+    /// `inside` is the air of the body around them.
+    pub(super) fn scene<'s>(&'s self, air: &PlanetAir, inside: AirInside<'s>) -> PlanetClouds<'s> {
         let [rayleigh, mie, light] = &self.air;
         let scattering = &self.clouds.scattering;
         PlanetClouds {
@@ -100,7 +112,11 @@ impl<'a> CloudImages<'a> {
             seen_radius: self.seen_radius,
             top: self.top,
             thickness: self.thickness,
-            moves: self.clouds.moves(),
+            turns_per_second: self.turns_per_second,
+            volume: PlanetCloudVolume {
+                density: self.volume.density(self.clouds), air: inside, edge: edge_rule(self.clouds),
+                local_length: self.local_length,
+            },
             scatter: self.scatter,
             extinction: self.extinction,
             light_tint: self.light_tint,
@@ -156,15 +172,17 @@ impl<'a> CloudImages<'a> {
             "light_tint": self.light_tint,
             "octaves": { "game_data": clouds.scattering.octaves, "drawn": clouds.scattering.drawn_octaves(), "attenuation": clouds.scattering.drawn_attenuation() },
             "air": { "rayleigh": rayleigh, "mie": mie, "light": light },
+            "volume": self.volume.record(planet, self.extinction),
         })
     }
 }
 
-/// The rule with its images, for a map with the texels of the property map. `radius` is that of the ground of the air in metres,
+/// The rule with its images, for a map with the texels of the property map that the game reads. `radius` is that of the ground of the air in metres,
 /// `time` the cloud time in seconds.
 fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64, time: f64) -> Result<CloudRule<'a>, Error> {
     let changed = |path: &Option<String>| path.as_deref().map(|path| read_map(p4k, path, true)).transpose();
-    let property = read_map(p4k, &clouds.property_map, true)?;
+    let file = read_map(p4k, &clouds.property_map, true)?;
+    let property = if clouds.dynamic { file.game_copy() } else { file };
     let [shape_noise, erosion_noise] = [Volume::load(p4k, &clouds.shape_noise.path)?, Volume::load(p4k, &clouds.erosion_noise.path)?];
     let levels = CloudRule::levels(clouds, &shape_noise, &erosion_noise, texel_length(property.size, GAME_RADIUS));
     let types: Map = read_map(p4k, &clouds.type_map, false)?;
@@ -172,5 +190,6 @@ fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64, time: f64) -
         clouds, property, types, stencil: changed(&clouds.stencil)?, type_offset: changed(&clouds.type_offset)?, shape_noise, erosion_noise,
         layer: CloudRule::layer(clouds, radius), levels, local_length: CloudRule::game_length(clouds.scattering.local_length, radius),
         drift: clouds.turns_per_second(radius) * time,
+        lean: clouds.lean(radius),
     })
 }

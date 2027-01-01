@@ -151,7 +151,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
     let mut groups = names(&hazy, b"NT");
     groups.retain(|name| !names(&plain, b"NT").contains(name));
     groups.sort();
-    assert_eq!(groups, ["SB Air In Front", "SB Air In Front Of Object", "SB Air Step"]);
+    assert_eq!(groups, ["SB Air In Front", "SB Air In Front Of Object", "SB Air On Way", "SB Air Step"]);
     assert_eq!([names(&plain, b"MA"), names(&plain, b"OB")], [names(&hazy, b"MA"), names(&hazy, b"OB")]);
     // Cycles does not take a leaf with haze for a lamp.
     let sampling = |file: &BlendFile| {

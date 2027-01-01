@@ -15,7 +15,7 @@ fn shell(phases: CloudPhases, tint: Option<&str>) -> CloudShell<'_> {
     let air = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: 102.0, top: 1.1, mie_g: 0.5, sun: [2.0, 3.0, 4.0] };
     CloudShell {
         layer: "//layer.exr", tint, air, radius: 101.0, thickness: 0.01, scatter: [0.9, 0.8, 0.7], extinction: [1.0, 0.9, 0.8], light_tint: [1.0, 0.5, 0.9],
-        sun_color: [1.0; 3], phases, sun_shell: AIR.shell, sun_axes: AIR.sun_axes,
+        sun_color: [1.0; 3], phases, sun_shell: AIR.shell, sun_axes: AIR.sun_axes, controls: CloudControls { object: 0xD1, volume: "clouds_3d", time: None },
     }
 }
 
@@ -136,5 +136,27 @@ fn each_side_has_its_own_place_on_the_map() {
         let point = [101.5 / SHELL, y * (1.0 - (101.5f64 / SHELL).powi(2)).sqrt(), 0.0];
         let reader = Reader { incoming: [0.0, 1.0, 0.0], is_back, is_shadow_ray: is_back, ..reader(&tree, point, [0.0, 0.0, 1.0], &pictures) };
         assert_near(reader.output((reader.node("Seen Through Clouds"), 0)), [1.0; 3]);
+    }
+}
+
+/// The cloud time turns the map, and the camera sees the volume in place of the layer only if the user wants that.
+#[test]
+fn the_time_turns_the_layer_and_the_volume_hides_it() {
+    let moving = CloudShell { controls: CloudControls { object: 0xD1, volume: "clouds_3d", time: Some(("cloud_time", -0.001)) }, ..shell(PHASES, None) };
+    let (still, moving) = (tree(PHASES, None), tree_of(&moving));
+    let u = |reader: &Reader| reader.input(reader.node("Cloud Layer"), 0)[0];
+    let point = [0.6, 0.0, 0.8];
+    let values = [("Turn Of Clouds", [-0.1; 3]), ("Clouds As Volume", [1.0; 3])];
+    let turned = Reader { instance: &values, ..reader(&moving, point, [0.0, 0.0, 1.0], &[]) };
+    assert_near([u(&turned)], [u(&reader(&still, point, [0.0, 0.0, 1.0], &[])) - 0.1]);
+
+    let drivers: Vec<_> = moving.drivers().map(|(_, expression, variables)| (expression.to_string(), variables[0].object, variables[0].data_path.clone())).collect();
+    assert_eq!(drivers, [
+        ("value * -0.00100000000000000".into(), Some(0xD1), "[\"cloud_time\"]".into()), ("value".into(), Some(0xD1), "[\"clouds_3d\"]".to_string()),
+    ]);
+    for (is_camera_ray, volume, hidden) in [(true, 1.0, 1.0), (true, 0.0, 0.0), (false, 1.0, 0.0)] {
+        let values = [("Clouds As Volume", [volume; 3])];
+        let reader = Reader { instance: &values, is_camera_ray, ..reader(&moving, point, [0.0, 0.0, 1.0], &[]) };
+        assert_near([reader.output((reader.node("Volume Shows Instead"), 0))[0]], [hidden]);
     }
 }
