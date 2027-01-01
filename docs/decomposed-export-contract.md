@@ -4067,7 +4067,8 @@ renders and for the 3D views in the rendered mode.
 
 Not as in the game, or not known:
 
-- The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not.
+- The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not. So the disc of the sun in an area can be its brightest pixel.
+  With a light of 16 added to pictures of microTech, the sun at 30, 6 and 1 degrees in a view of 70 degrees, the picture half of the meter moves by 0, 0 and 0.14 stops.
 - The game measures the light on the ground at 128 places in view (shader `ExposureIncident`): the sun at the height of the camera, with its shadows, the sky, and the light probes of
   the scene. The package has no probes, so it has less light and its picture is a little too bright. Light for the sun of the frame, game and package: `nyx1` 11.53 and 9.46, `stanton4` 0.405 and 0.294.
 - The exposure of the game moves slowly to a new value. The tree has the end value at once.
@@ -4110,7 +4111,8 @@ of the ground textures, see "Ground textures".
 - `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages), so there is no glow around it. Cycles does not show a
   lamp to the camera. It stands 3 radii of the body from the origin, behind the air and the clouds, and has the `angular_diameter` of the record there. So the
   materials of the air and the clouds dim and colour it, and the ground hides it. Only the camera sees it: the lamp is the one light of the sun. Its parent,
-  the hidden empty `Sun Disc Turn`, has the rotation of the lamp. A camera whose clip end is nearer than the disc does not show it.
+  the hidden empty `Sun Disc Turn`, has the rotation of the lamp. A camera whose clip end is nearer than the disc does not show it. It has the light of the star, without `sun.altitude_factor`:
+  what the game does with the disc on such a body (`nyx1`) was not compared with a frame.
 - Each ring has steps two times as wide as the ring inside it. Where two rings meet, the wide faces are cut so that they use all the points of the fine side.
 - The material of `<body> Area` has the Cycles setting `emission_sampling` `NONE`. It gives the light of the haze, and without the setting
   Cycles takes each face for a lamp: 10.6 GB of memory and 21 s for a render, in place of 3.1 GB and 7 s (6.2 million points).
