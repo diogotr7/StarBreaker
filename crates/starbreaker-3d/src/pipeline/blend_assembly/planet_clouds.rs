@@ -16,7 +16,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeGroup;
 use starbreaker_nodes::{
     cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShade, CloudShell, CloudVolume,
-    Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
+    GroundFog, Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
 use super::planet_scene::{Place, PlanetAir, PlanetScene, object, units};
@@ -196,7 +196,10 @@ impl PlanetScene<'_> {
     ) -> Result<Vec<u64>, Error> {
         let density = &volume.density;
         let air = self.from_package(volume.air.light);
-        let volume = CloudVolume { air: AirInside { light: &air, ..volume.air }, ..*volume };
+        let fog_map = volume.air.fog.map(|fog| self.from_package(fog.map));
+        // The volume has the axes of the body itself, so the fog needs no empties here.
+        let fog = volume.air.fog.zip(fog_map.as_deref()).map(|(fog, map)| GroundFog { map, ..fog });
+        let volume = CloudVolume { air: AirInside { light: &air, fog, ..volume.air }, ..*volume };
         let meters = volume.air.ground_radius * METERS_PER_UNIT / density.ground;
         let [bottom, top] = density.layer.map(|radius| radius * meters);
         let top = radius_around(top);

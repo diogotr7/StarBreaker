@@ -94,7 +94,7 @@ impl Library {
     }
 
     /// The group with the air in front of the instance that is drawn. With no attributes, as in the file of the models, there is none.
-    fn object_air(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
+    pub(crate) fn object_air(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
         const NAME: &str = "SB Air In Front Of Object";
         if let Some(group) = self.group(NAME) {
             return group;
@@ -119,6 +119,12 @@ impl Library {
         let position = builder.vector("ADD", &[position.into(), far.into()], "Position");
         let sight = builder.scaled(to_viewer.into(), (-1.0).into(), "Sight");
         let to_sun = builder.output(to_sun, "Vector");
+        // The map of the low fog has the axes of the body.
+        let [position, sight, to_sun] = match air.fog {
+            Some(fog) => [(position, "Position On Body"), (sight, "Sight On Body"), (to_sun, "Sun On Body")]
+                .map(|(vector, label)| builder.from_shell(vector, fog.body_axes, label)),
+            None => [position, sight, to_sun],
+        };
         let seen = self.air_in_front(&mut builder, air, position, sight, to_sun.into(), None);
         builder.link(seen.light, (output, 0));
         builder.link(seen.through, (output, 1));

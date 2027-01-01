@@ -11,11 +11,11 @@ use crate::planet_air_inside::tests::{light_at, picture, AIR_INSIDE, RADIUS};
 use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
 use crate::{AirShell, Ground, GroundAir, LightInside, PlanetSurface};
 
-const AXES: [u64; 3] = [0xE1, 0xE2, 0xE3];
-const EXTINCTION: [f64; 3] = [0.03, 0.02, 0.01];
-const COVER: f64 = 0.5;
+pub(crate) const AXES: [u64; 3] = [0xE1, 0xE2, 0xE3];
+pub(crate) const EXTINCTION: [f64; 3] = [0.03, 0.02, 0.01];
+pub(crate) const COVER: f64 = 0.5;
 
-fn clouds() -> CloudShade<'static> {
+pub(crate) fn clouds() -> CloudShade<'static> {
     // The noise does not count: the cloud is as dense as the maps say.
     let density = CloudDensity { erosion: 0.0, shape_control: 1e6, detail: ByShape { scale: 1.0, bias: 0.0 }, ..CLOUDS };
     CloudShade { density, extinction: EXTINCTION, sun_shell: AIR.shell, sun_axes: AXES, controls: CloudControls { object: 0xD1, volume: "clouds_3d", space: "clouds_3d_space", time: Some(("cloud_time", 0.25)) } }
@@ -36,33 +36,38 @@ fn ground() -> (Library, NodeTree) {
     (library, tree)
 }
 
-type Turn = [[f64; 3]; 3];
+pub(crate) type Turn = [[f64; 3]; 3];
 
 /// The axes of an object that is turned by these parts of a turn around Z and then around X.
-fn axes(first: f64, second: f64) -> Turn {
+pub(crate) fn axes(first: f64, second: f64) -> Turn {
     let ((a, b), (c, d)) = ((TAU * first).sin_cos(), (TAU * second).sin_cos());
     [[b, a * d, a * c], [-a, b * d, b * c], [0.0, -c, d]]
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn along(from: [f64; 3], way: [f64; 3], length: f64) -> [f64; 3] {
+pub(crate) fn along(from: [f64; 3], way: [f64; 3], length: f64) -> [f64; 3] {
     std::array::from_fn(|axis| from[axis] + way[axis] * length)
 }
 
 /// The places of the empties with these addresses, from the centre.
-fn empties(addresses: [u64; 3], axes: Turn) -> Vec<(u64, [f64; 3])> {
+pub(crate) fn empties(addresses: [u64; 3], axes: Turn) -> Vec<(u64, [f64; 3])> {
     addresses.into_iter().zip(axes.map(|axis| axis.map(|part| part * RADIUS))).collect()
+}
+
+/// The images of [`clouds`], which are as dense everywhere.
+pub(crate) fn pictures_of_clouds() -> Vec<(&'static str, Picture)> {
+    let maps = [("Cloud Property", [0.5, 0.5, 1.0]), ("Cloud Still", [0.0, 1.0, 0.0]), ("Cloud Types", [COVER, 0.0, 0.0]), ("Cloud Types Alpha", [1.0; 3])];
+    let noises = ["Cloud Shape Noise", "Cloud Shape Noise Alpha", "Cloud Erosion Noise", "Cloud Erosion Noise Alpha"].map(|label| (label, [1.0; 3]));
+    maps.into_iter().chain(noises).map(|(label, texel)| (label, Picture::one(texel))).collect()
 }
 
 /// The light and what comes through for a point at `length` ground radii from the camera, by the label of the group. The sun is at +Z.
 fn seen((library, tree): &(Library, NodeTree), label: &str, [camera, sight]: [[f64; 3]; 2], length: f64, is_on: bool) -> [[f64; 3]; 2] {
-    let air = picture();
-    let [property, still, types, one] = [[0.5, 0.5, 1.0], [0.0, 1.0, 0.0], [COVER, 0.0, 0.0], [1.0; 3]].map(Picture::one);
-    let mut pictures = vec![("Cloud Property", &property), ("Cloud Still", &still), ("Cloud Types", &types), ("Cloud Types Alpha", &one)];
-    pictures.extend(["Cloud Shape Noise", "Cloud Shape Noise Alpha", "Cloud Erosion Noise", "Cloud Erosion Noise Alpha"].map(|label| (label, &one)));
+    let (air, of_clouds) = (picture(), pictures_of_clouds());
+    let mut pictures: Vec<_> = of_clouds.iter().map(|(label, picture)| (*label, picture)).collect();
     pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &air)));
     let point = along(camera, sight, length).map(|axis| axis * RADIUS);
     let values = [("Clouds As Volume", [f64::from(is_on); 3]), ("Turn Of Clouds", [0.0; 3])];

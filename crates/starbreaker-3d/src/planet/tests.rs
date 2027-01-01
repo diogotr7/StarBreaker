@@ -126,6 +126,7 @@ pub(super) fn body_json() -> Value {
                 "Animation": { "EnableDynamicGlobalPropertyMap": true, "WindSpeed": 90.0, "ShapeNoiseWindSpeedRatio": 0.25 },
                 "Textures": { "GlobalPropertyMap": "", "TintGradientMap": "" },
             },
+            "groundFogParams": { "General": { "Enabled": false } },
             "oceanParams": {
                 "General": { "Enabled": false, "Frozen": true },
                 "Geometry": { "MaterialOceanPlanet": "engine/gone.mtl", "OceanRadius": -3.0 },
@@ -268,7 +269,7 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     let planet = read(&json).unwrap();
     // The sea is off, and its level is still the ground of the air.
     assert_eq!(planet.air_radius(), f64::from(planet.radius) - 3.0);
-    assert_eq!((planet.ocean, planet.cloud_layer, planet.volume_clouds), (None, None, None));
+    assert_eq!((planet.ocean, planet.cloud_layer, planet.volume_clouds, planet.ground_fog), (None, None, None, None));
 
     let data = &mut json["data"];
     data["oceanParams"]["General"]["Enabled"] = true.into();
@@ -276,8 +277,12 @@ fn a_layer_that_is_off_is_none_and_one_that_is_on_is_read() {
     data["cloudParams"]["General"]["Enabled"] = true.into();
     data["cloudParams"]["Textures"]["globalCloudsMap"] = "textures/moon/clouds.tif".into();
     data["volCloudParams"] = volume_clouds();
+    data["groundFogParams"] = super::ground_fog::tests::ground_fog();
+    data["groundFogParams"]["Textures"]["globalHeightMap"] = "textures/moon/clouds.tif".into();
     let planet = read(&json).unwrap();
     assert_eq!(planet.ocean_offset, -3.0);
+    let fog = planet.ground_fog.unwrap();
+    assert_eq!((fog.textures.map.as_str(), fog.heights), (r"Data\Textures\Moon\clouds.dds", FogHeights { lowest: 0.5, highest: 1.5 }));
     let ocean = planet.ocean.unwrap();
     assert_eq!((ocean.material.as_str(), ocean.frozen), (r"Data\Textures\Moon\sea.mtl", true));
     let layer = planet.cloud_layer.unwrap();

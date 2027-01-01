@@ -39,7 +39,7 @@ impl Library {
         let radius = builder.measure("LENGTH", &[(in_shell, 0).into()], "");
         let starts_inside = builder.number("GREATER_THAN", &[(shell.top * shell.ground_radius).into(), radius.into()], "Starts In Air");
         // +Z of the shell points to the sun.
-        let [sun, light] = self.light_at_height(builder, inside, (in_shell, 0));
+        let [sun, light] = self.light_at_height(builder, inside, (in_shell, 0), 0);
 
         let light = builder.vector("MULTIPLY", &[light.into(), shell.sun.map(|light| light / PI).into()], "");
         let light = builder.scaled(light.into(), starts_inside.into(), "Sky On All");

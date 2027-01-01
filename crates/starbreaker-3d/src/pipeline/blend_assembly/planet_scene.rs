@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, AreaColors, Camera, Display, Ground, GroundAir, GroundCells, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_RAYCAST, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, AreaColors, Camera, Display, Ground, GroundAir, GroundCells, GroundFog, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
 use super::placed_objects::PlacedScene;
@@ -224,7 +224,11 @@ impl PlanetScene<'_> {
         let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
         let sunlight = sun.color.map(|channel| channel * sun.strength);
         let images_inside = self.area.map(|area| [area.air.light, area.air.sky].map(|path| self.from_package(path)));
-        let inside = self.area.zip(images_inside.as_ref()).map(|(area, [light, sky])| AirInside { light, sky, ..area.air });
+        let fog_map = self.area.and_then(|area| area.air.fog).map(|fog| self.from_package(fog.map));
+        let inside = self.area.zip(images_inside.as_ref()).map(|(area, [light, sky])| {
+            let fog = area.air.fog.zip(fog_map.as_deref()).map(|(fog, map)| GroundFog { map, sun_axes, ..fog });
+            AirInside { light, sky, fog, ..area.air }
+        });
         let clouds = planet.clouds.as_ref().map(|clouds| (clouds, self.write_cloud_object(clouds, objects[0], lamp, ptrs, blocks), self.cloud_images(clouds)));
         let shade = clouds.as_ref().map(|(clouds, object, images)| images.shade(clouds, object, shell));
         let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes, inside, clouds: shade });
@@ -382,7 +386,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use crate::pipeline::blend_assembly::planet_clouds::PlanetCloudVolume;
-    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
+    use starbreaker_nodes::{AirPart, ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CubeFace, FogPart, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
     use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
@@ -489,7 +493,7 @@ mod tests {
                 ground: 6360.0, layer: [6370.0, 6420.0], shift: 0.0, noise_ratio: 0.4, improved_shaping: true, shape_control: 1.0, erosion: 0.5, detail: by_shape, lean_turns: 0.0,
                 lean: by_shape, occlusion_strength: 5.0, occlusion_local: 0.5,
             },
-            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, sun: [4.5; 3] },
+            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, fog: None, sun: [4.5; 3] },
             edge: CloudEdgeRule { amplitude: 0.5, density_ramp: 1.0, density_falloff: 1.0, depth_falloff: 0.1, occlusion: 0.5 },
             local_length: 1.0,
         };
@@ -600,7 +604,7 @@ mod tests {
         let (ground, rest) = (one_face(0.5), one_face(-295.0));
         let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
         let air = AirInside {
-            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
+            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, fog: None, sun: [4.5; 3],
         };
         let noise = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };
         let sun_disc = SunDisc { surface: StarSurface { color: [1.0, 0.5, 0.25], strength: 18.0, image: Some(noise) }, rotation: [0.1, 0.2, 0.3] };
@@ -614,6 +618,22 @@ mod tests {
         let under_clouds = BlendFile::parse(&PlanetScene { area: Some(area), surface, ..scene.clone() }.write().unwrap()).unwrap();
         let in_air = ["moon1", "moon1 Air", "moon1 Area"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
         assert_eq!(switches(&under_clouds), in_air.into_iter().chain(of_clouds).collect::<Vec<_>>());
+        // One map has the low fog for the ground, the sky and the clouds.
+        let mist = FogPart { length: 0.001, doublings: 10.0, scatter: [1.0; 3], extinction: [1.0; 3] };
+        let fog = GroundFog {
+            map: "Data/x/fog.exr", bottom: 0.001, height: 0.001, rayleigh: Some(mist), mie: Some(mist), mie_g: 0.5, loss: None, dims_sun: true, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3],
+        };
+        let air_with_fog = AirInside { fog: Some(fog), ..air };
+        let BodySurface::Planet(mut planet) = surface else { panic!("a planet") };
+        if let Some(clouds) = &mut planet.clouds {
+            clouds.volume.air.fog = Some(fog);
+        }
+        let in_fog = PlanetScene { area: Some(AreaScene { air: air_with_fog, ..area }), surface: BodySurface::Planet(planet), ..scene.clone() }.write().unwrap();
+        let in_fog = BlendFile::parse(&in_fog).unwrap();
+        let names = |file: &BlendFile| file.ids(b"IM").map(|image| image.id_name().to_owned()).collect::<Vec<_>>();
+        let mut more = names(&in_fog);
+        more.retain(|name| !names(&under_clouds).contains(name));
+        assert_eq!(more, ["fog.exr (stored)"]);
         // The images of the ground textures are in the package of the area.
         let textures = GroundTextures {
             image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,

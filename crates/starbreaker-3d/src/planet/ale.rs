@@ -55,6 +55,8 @@ pub(super) struct Data {
     pub clouds: Clouds,
     #[serde(rename = "volCloudParams")]
     pub volume_clouds: serde_json::Value,
+    #[serde(rename = "groundFogParams")]
+    pub ground_fog: serde_json::Value,
     #[serde(rename = "oceanParams")]
     pub ocean: Ocean,
     #[serde(rename = "nearColorGlossLUT")]

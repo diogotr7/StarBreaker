@@ -11,7 +11,7 @@ use std::path::Path;
 use glam::DVec3;
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
-use starbreaker_nodes::{self as nodes, Display, Ground};
+use starbreaker_nodes::{self as nodes, AirInside, Display, Ground, GroundFog};
 use starbreaker_p4k::MappedP4k;
 
 use super::Area;
@@ -117,10 +117,27 @@ fn export(
     let sky_inside = area.is_some().then(|| image_in_air("sky", image_of_sky(&air))).transpose()?;
     let sunlight = DVec3::from_array(sky.sun.color) * sky.sun.lamp_strength();
     let ground_radius = units(planet.air_radius()).into();
+    // Only a camera in the air sees the low fog, and it starts there in an area.
+    let fog = area.as_ref().zip(planet.ground_fog.as_ref()).map(|((_, area), fog)| {
+        let nodes = fog.nodes(planet.air_radius(), planet.volume_clouds.is_some(), area.body_axes()).map_err(|reason| planet_error(&planet.container, reason))?;
+        let Some(nodes) = nodes else { return Ok(None) };
+        let source = normalize_source_path(p4k, &fog.textures.map);
+        let image = insert_binary_file(&mut files, replace_extension(&source, ".exr"), values_exr(p4k, &fog.textures.map)?);
+        Ok::<_, Error>(Some((source, image, nodes)))
+    }).transpose()?.flatten();
     // Only the surfaces of an area read the second image.
-    let inside = light_inside.as_deref().map(|light| air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight));
+    let inside = light_inside.as_deref().map(|light| AirInside {
+        fog: fog.as_ref().map(|(_, map, fog)| GroundFog { map, ..*fog }),
+        ..air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight)
+    });
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
-        let object_air = ObjectAir { image, air: air.inside(["", ""], ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT, shadow_texel: shadow_texel(p4k)? };
+        let object_air = ObjectAir {
+            image,
+            fog_map: fog.as_ref().map(|(_, map, _)| map.clone()),
+            air: AirInside { fog: fog.as_ref().map(|(_, _, fog)| *fog), ..air.inside(["", ""], ground_radius, sunlight) },
+            meters_per_unit: METERS_PER_UNIT,
+            shadow_texel: shadow_texel(p4k)?,
+        };
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
     let sun_color = air.sun_color.to_array();
@@ -198,6 +215,10 @@ fn export(
         if let Some(image) = image {
             record["air"][name] = json!(image);
         }
+    }
+    if let Some((source, image, fog)) = &fog {
+        let [bottom, height] = [fog.bottom, fog.height].map(|length| length * planet.air_radius());
+        record["air"]["ground_fog"] = json!({ "source": source, "image": image, "lowest_top": bottom, "highest_top": bottom + height, "dims_sun": fog.dims_sun });
     }
     if let Some((objects, _)) = &objects {
         record["objects"] = objects.record();
