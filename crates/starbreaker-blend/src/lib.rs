@@ -38,6 +38,7 @@ mod light_tree_clip;
 mod light_tree_cone;
 mod light_tree_point;
 mod nodes_modifier;
+mod scene;
 mod text;
 mod ui_prefix;
 
@@ -50,6 +51,7 @@ pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindo
 pub use light_tree_clip::LampClipBox;
 pub use light_tree_cone::PlanarCone;
 pub use nodes_modifier::NodesModifier;
+pub use scene::write_scene;
 pub use text::write_text;
 pub use ui_prefix::{startup_ui_prefix_bytes, startup_ui_through_camera, STARTUP_UI_SCREEN_PTR};
 
