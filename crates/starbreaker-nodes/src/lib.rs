@@ -72,6 +72,7 @@ pub mod plan;
 mod planet;
 mod planet_air;
 mod planet_air_inside;
+mod planet_air_shadow;
 mod planet_clouds;
 mod planet_clouds_camera;
 mod planet_clouds_density;
@@ -120,6 +121,7 @@ pub use placed_objects::{placed_objects_group, placed_objects_modifier, write_po
 pub use planet::{AreaColors, Ground, GroundFades, PlanetSurface, GROUND_COLOR, GROUND_COLOR_CLOSE, GROUND_COLOR_MIDDLE, GROUND_HEIGHT};
 pub use planet_air::{AirLayout, AirShell, AirView, GroundAir, Sight};
 pub use planet_air_inside::{AirInside, AirInsideLayout, AirLayer, AirPart, LightInside};
+pub use planet_air_shadow::CloudShade;
 pub use planet_clouds::{CloudPhases, CloudShell, extinction_to_sun};
 pub use planet_clouds_camera::{cloud_camera_group, cloud_dome_group, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER};
 pub use planet_clouds_density::{ByShape, CloudDensity, CloudNoiseImage};

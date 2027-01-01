@@ -53,6 +53,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) in_shell: [f64; 3],
     /// The way to the sun in the space of the object, as long as the empties of [`AIR`] are away from its centre.
     pub(crate) sun: [f64; 3],
+    /// Empties that are turned as the shell, with their places from its centre in its axes. For a tree that reads more of them than `sun` has.
+    pub(crate) empties: &'a [(u64, [f64; 3])],
     /// The direction to the viewer. The object is not turned.
     pub(crate) incoming: [f64; 3],
     /// The point is on a face that looks away from the viewer.
@@ -91,7 +93,7 @@ pub(crate) struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
-            tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
+            tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], empties: &[], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
             view_distance: f64::NAN, ray_length: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, objects: &[], library: None, group_inputs: Vec::new(), in_32_bits: false, known: RefCell::default(),
         }
     }
@@ -137,6 +139,9 @@ impl<'a> Reader<'a> {
             "ShaderNodeTexCoord" if data.outputs().nth(output).unwrap().name == "Window" => [self.window[0], self.window[1], 0.0],
             "ShaderNodeTexCoord" => {
                 assert_eq!(data.outputs().nth(output).unwrap().name, "Object");
+                if let Some((_, place)) = self.empties.iter().find(|(empty, _)| *empty == data.id_ptr) {
+                    return each(self.in_shell, *place, |here, empty| here - empty);
+                }
                 match (data.id_ptr, AIR.sun_axes.iter().position(|axis| *axis == data.id_ptr)) {
                     (0, _) => self.point,
                     (SHELL, _) => self.in_shell,
@@ -375,7 +380,7 @@ fn each(a: [f64; 3], b: [f64; 3], value: impl Fn(f64, f64) -> f64) -> [f64; 3] {
 /// The addresses of the shell of the air, and of the body that an area belongs to.
 const SHELL: u64 = 0xA1;
 const BODY: u64 = 0xC1;
-pub(crate) const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI], sun_axes: [0xB1, 0xB2, 0xB3], inside: None };
+pub(crate) const AIR: GroundAir = GroundAir { light: "//light.exr", shell: SHELL, sun: [PI, 2.0 * PI, 3.0 * PI], sun_axes: [0xB1, 0xB2, 0xB3], inside: None, clouds: None };
 
 fn body() -> (Library, NodeTree) {
     let mut library = Library::default();

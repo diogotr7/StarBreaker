@@ -26,9 +26,10 @@ use crate::library::Library;
 use crate::planet::LINEAR;
 use crate::planet_air::AirSeen;
 use crate::planet_air_inside::AirInside;
+use crate::planet_air_shadow::Shade;
 use crate::planet_clouds::{extinction_to_sun, CloudPhases};
 use crate::planet_clouds_density::{group_inputs, CloudDensity, CloudView, VIEW_INPUTS};
-use crate::planet_clouds_way::{CloudPart, CloudSight};
+use crate::planet_clouds_way::{CloudPart, CloudPiece, CloudSight};
 use crate::surface::TextureFile;
 
 /// The steps along the line of sight. Chosen, not game data (WOR-4976).
@@ -50,7 +51,7 @@ const THINNEST: f64 = 1e-4;
 const FIRST_NOISE: f64 = 0.37;
 const REST_NOISE: f64 = 0.71;
 /// The direction changes little from one sample to the next, so the noise gets this multiple of it.
-const SPREAD: f64 = 7919.0;
+pub(crate) const SPREAD: f64 = 7919.0;
 /// A length between two pixels, for the camera that gives none: the noise is sharp then.
 const SMALLEST_PIXEL: f64 = 1e-6;
 
@@ -128,7 +129,7 @@ impl Library {
             CloudPart::First => FIRST_NOISE,
             CloudPart::Rest => REST_NOISE,
         };
-        let seen = self.clouds_on_way(&mut builder, clouds, &line, sun, [piece.from, piece.to], noise);
+        let seen = self.clouds_on_way(&mut builder, clouds, &line, sun, &piece, noise);
         let lit = builder.shows_air(&seen);
         let clear = (builder.clear(""), 0);
         let volume = builder.mix_shader(piece.shows, clear, lit, "Clouds Or Nothing");
@@ -140,11 +141,12 @@ impl Library {
         tree
     }
 
-    /// The clouds and the air in front of them from the first to the second of two places on the line. The air starts at the
+    /// The clouds of a piece of the line and the air in front of them. The air starts at the
     /// camera, or where the line comes into it. `noise`: the white noise of this material.
     fn clouds_on_way(
-        &mut self, builder: &mut Builder, clouds: &CloudVolume, line: &CloudSight, sun: SocketRef, [from, to]: [SocketRef; 2], noise: f64,
+        &mut self, builder: &mut Builder, clouds: &CloudVolume, line: &CloudSight, sun: SocketRef, piece: &CloudPiece, noise: f64,
     ) -> AirSeen {
+        let CloudPiece { from, to, in_air, .. } = *piece;
         let seed = builder.scaled(line.sight.into(), SPREAD.into(), "Noise Seed");
         let [_, random] = builder.cloud_random(seed, noise.into());
         let [edge_shift, random_level, jitter] = builder.split("ShaderNodeSeparateColor", random);
@@ -217,7 +219,9 @@ impl Library {
         let place = builder.scaled(place.into(), scale.into(), "");
         let back = builder.scaled(line.sight.into(), way.into(), "");
         let start = builder.vector("SUBTRACT", &[place.into(), back.into()], "Start Of Air");
-        let air = self.air_on_way(builder, &clouds.air, [start, line.sight], sun.into(), way);
+        // A camera outside the air has the images of the air around the clouds, which have no shadow in them.
+        let shade = Shade { density: &clouds.density, extinction: clouds.extinction, is_on: in_air.into(), view };
+        let air = self.air_on_way(builder, &clouds.air, [start, line.sight], sun.into(), way, Some(&shade));
         let hides = builder.vector("SUBTRACT", &[[1.0; 3].into(), through], "");
         let in_front = builder.vector("MULTIPLY", &[hides.into(), air.light.into()], "");
         let light = builder.vector("MULTIPLY_ADD", &[light.into(), air.through.into(), in_front.into()], "Light Of Clouds And Air");
@@ -376,7 +380,7 @@ impl Builder<'_> {
     }
 
     /// Random numbers for each render sample: one, and three of which the first is the same one.
-    fn cloud_random(&mut self, seed: SocketRef, other: Operand) -> [SocketRef; 2] {
+    pub(crate) fn cloud_random(&mut self, seed: SocketRef, other: Operand) -> [SocketRef; 2] {
         let noise = self.labelled("ShaderNodeTexWhiteNoise", "Random For Each Sample");
         self.set(noise, "noise_dimensions", Setting::Text("4D"));
         let [vector, w] = ["Vector", "W"].map(|name| self.input(noise, name));

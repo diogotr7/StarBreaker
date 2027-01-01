@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 use super::*;
 use crate::planet::tests::{Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{picture, sum, AIR_INSIDE, RADIUS};
+use crate::planet_air_shadow::tests::change;
 use crate::planet_clouds_camera::{CLOUD_CAMERA, CLOUD_DOME, DOME_RADIUS};
 use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
 use crate::planet_clouds_way::CloudMesh;
@@ -37,6 +38,8 @@ fn tree(clouds: &CloudVolume, part: CloudPart) -> (Library, NodeTree) {
 }
 
 struct Seen {
+    /// 1 if the air in front of the clouds has their shadow.
+    shadow: f64,
     shows: f64,
     light: [f64; 3],
     through: [f64; 3],
@@ -63,7 +66,7 @@ fn see((library, tree): &(Library, NodeTree), camera: [f64; 3], sight: [f64; 3],
         ..Reader::of_body(tree, point, &pictures)
     };
     let of = |label: &str| reader.output((reader.node(label), 0));
-    Seen { shows: of("Shows Volume")[0], light: of("Light Of Clouds And Air"), through: of("Seen Through Clouds") }
+    Seen { shadow: reader.input(reader.node("Air On Way"), 4)[0], shows: of("Shows Volume")[0], light: of("Light Of Clouds And Air"), through: of("Seen Through Clouds") }
 }
 
 pub(crate) fn length(vector: [f64; 3]) -> f64 {
@@ -109,6 +112,8 @@ fn an_object_in_the_layer_has_the_cloud_in_front_of_it_and_a_hole_shows_the_rest
         }
         for (seen, ends) in pieces {
             assert_eq!(seen.shows, 1.0, "{height} {angle} {ends:?}");
+            // The images of the air for a camera outside it have no shadow of the clouds.
+            assert_eq!(seen.shadow, f64::from(height < 32.0), "{height} {angle} {ends:?}");
             let way = in_layer(camera, sight, ends);
             for (got, extinction) in seen.through.into_iter().zip(EXTINCTION) {
                 // A step at an edge of the layer is in or out as a whole.
@@ -171,7 +176,11 @@ fn the_points_that_get_light_stand_for_all_steps() {
     let (high, day) = ((radius - 1.0) / 0.032, (place[2] / radius + 1.0) / 2.0);
     let sunlight = [day, 0.3, 0.2 + 0.8 * high];
     let even = [0.05, 0.1 * day, 0.2 * (1.0 - high)];
-    let [air, air_through] = sum(camera.map(|axis| axis / RADIUS), sight, middle / 6360.0);
+    let (start, way) = (camera.map(|axis| axis / RADIUS), middle / 6360.0);
+    let [air, air_through] = sum(start, sight, way);
+    // The air in front of the clouds has their shadow.
+    let shadow = change(start, sight, way, EXTINCTION[0]);
+    let air: [f64; 3] = std::array::from_fn(|channel| air[channel] + shadow[channel]);
     let wanted: [f64; 3] = std::array::from_fn(|channel| {
         let color = clouds.sun_color[channel];
         let sun = |power: f64| (sunlight[channel] / color).powf(power) * color;

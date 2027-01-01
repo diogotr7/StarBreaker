@@ -30,7 +30,7 @@ use starbreaker_blend::PtrAlloc;
 use crate::builder::{Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
-use crate::planet_air::GroundAir;
+use crate::planet_air::{AirSeen, GroundAir};
 use crate::planet_ground_bumps::{GroundFinish, GROUND_GLOSS};
 use crate::planet_ground_cells::{GroundCells, UnderCells, GROUND_COLOR_ROCK, GROUND_COLOR_STONE};
 use crate::planet_ground_texture::{GroundTextures, UnderTexture, GROUND_COLOR_BARE};
@@ -169,15 +169,19 @@ impl Library {
                 _ => (finish.normal, finish.smoothness.into()),
             };
         }
+        let (bare_albedo, bare_reflectance) = (albedo, reflectance);
         // What the air in front does not let through is taken from all that the ground gives back.
+        let behind = |builder: &mut Builder, seen: &AirSeen| {
+            let albedo = builder.vector("MULTIPLY", &[bare_albedo.into(), seen.through.into()], "Albedo Through Air");
+            (albedo, Operand::from(builder.vector("MULTIPLY", &[bare_reflectance, seen.through.into()], "")))
+        };
         let in_front = surface.air.inside.as_ref().map(|inside| {
             let position = builder.position_from(body);
             let sight = builder.sight();
             let sun = builder.way_to_sun(surface.air.shell, surface.air.sun_axes);
-            let seen = self.air_in_front(&mut builder, inside, position, sight, sun.into());
-            albedo = builder.vector("MULTIPLY", &[albedo.into(), seen.through.into()], "Albedo Through Air");
-            reflectance = builder.vector("MULTIPLY", &[reflectance, seen.through.into()], "").into();
-            seen
+            let seen = self.air_in_front(&mut builder, inside, position, sight, sun.into(), None);
+            (albedo, reflectance) = behind(&mut builder, &seen);
+            (seen, inside, sight)
         });
         let light = self.air_on_ground(&mut builder, &surface.air, albedo);
 
@@ -185,13 +189,27 @@ impl Library {
             Some((place, SeaLook::Water(water))) => Some((place, water)),
             _ => None,
         };
-        let look = GroundLook { normal, smoothness, reflectance, water, body, air: &surface.air, haze: in_front.as_ref().map(|seen| seen.light) };
+        let look = GroundLook { normal, smoothness, reflectance, water, body, air: &surface.air, haze: in_front.as_ref().map(|(seen, ..)| seen.light) };
         let sun = match &in_front {
-            Some(seen) if water.is_some() => builder.vector("MULTIPLY", &[light.sun.into(), seen.through.into()], "Sun Through Both"),
+            Some((seen, ..)) if water.is_some() => builder.vector("MULTIPLY", &[light.sun.into(), seen.through.into()], "Sun Through Both"),
             _ => light.sun,
         };
         let shader = self.lit_ground(&mut builder, &look, light.sunlit, light.sky.into(), sun);
-        if let Some(seen) = &in_front {
+        if let Some((seen, inside, sight)) = in_front {
+            // A camera in the air sees clouds only in Cycles, so only there they shade the air.
+            let (seen, look, albedo) = match &surface.air.clouds {
+                Some(clouds) => {
+                    let position = builder.position_from(surface.air.shell);
+                    let own_axes = builder.axes_in_shell(surface.air.shell, surface.air.sun_axes);
+                    let sight = builder.to_shell(sight, own_axes, "Sight In Shell");
+                    let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
+                    let seen = self.air_under_clouds(&mut builder, inside, clouds, [position, sight], axes);
+                    let (albedo, reflectance) = behind(&mut builder, &seen);
+                    let haze = Some(seen.light);
+                    (seen, GroundLook { reflectance, haze, ..look }, albedo)
+                }
+                None => (seen, look, albedo),
+            };
             let in_cycles = self.lit_ground(&mut builder, &look, albedo, [0.0; 3].into(), seen.through);
             self.cycles_output(&mut builder, in_cycles);
         }

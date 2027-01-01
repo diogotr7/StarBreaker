@@ -82,6 +82,8 @@ pub(crate) struct CloudPiece {
     pub(crate) from: SocketRef,
     pub(crate) to: SocketRef,
     pub(crate) shows: SocketRef,
+    /// 1 if the camera is in the air.
+    pub(crate) in_air: SocketRef,
 }
 
 /// The piece that a line has if nothing stands in the layer.
@@ -100,6 +102,8 @@ struct CameraPlace {
     in_layer: SocketRef,
     over: SocketRef,
     in_space: SocketRef,
+    /// 1 for the first three.
+    in_air: SocketRef,
 }
 
 /// The ray in the world and in units of the mesh.
@@ -174,7 +178,7 @@ impl Builder<'_> {
         let shows = self.number("MULTIPLY", &[shows.into(), is_long.into()], "");
         let sees = self.sees_clouds();
         let shows = self.number("MULTIPLY", &[shows.into(), sees.into()], "Shows Volume");
-        CloudPiece { from, to, shows }
+        CloudPiece { from, to, shows, in_air: camera.in_air }
     }
 
     /// 1 for a ray that shows what the camera sees: one from the camera, also through the glass of a ship. All others have the flat layer.
@@ -210,7 +214,7 @@ impl Builder<'_> {
         let in_air = self.number("LESS_THAN", &[line.radius.into(), air_top.into()], "Camera In Air");
         let over = self.number("MULTIPLY", &[is_over.into(), in_air.into()], "Camera Over Clouds");
         let in_space = self.number("SUBTRACT", &[1.0.into(), in_air.into()], "Camera In Space");
-        CameraPlace { under, in_layer, over, in_space }
+        CameraPlace { under, in_layer, over, in_space, in_air }
     }
 
     fn ray(&mut self) -> Ray {

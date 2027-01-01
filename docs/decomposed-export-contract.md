@@ -3819,6 +3819,20 @@ gives the light of that air and what it lets through. The inner side of `<body> 
 with it: they add the light, and take away what the air does not let through. A camera outside the air sees what the package of a whole body
 shows. Only what the camera sees directly has this air: a reflection of the sky is the even light of the next paragraph.
 
+**The shadow of the clouds in that air** (WOR-5026). On a body with clouds the sky, the ground and the clouds have the air of the group `SB Air In Front With Shadow` or
+`SB Air On Way With Shadow` in Cycles. At a point of the air, *d* is the cloud depth from there to the sun, at most 11.5: the largest of the three numbers of `clouds.extinction` × the density of
+[Clouds as a volume](#clouds-as-a-volume) × the way. *T* = exp(−*d*), and *m* is the sine of the height of the sun, 0 to 1. Then, as in the game:
+
+1. The sunlight that the air scatters one time, Rayleigh and Mie, is multiplied by *T*. The light of the night is not.
+2. The light that is scattered many times gets sun × *m* × clamp(*F* − *T*, 0, 1) / 2π on top, with *F* = (2 + 3*m* + (2 − 3*m*) × exp(−0.75 *d*)) / (4 + 3 *d* *m*).
+
+For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from there in 8 steps. Its change stands for that of all steps, so this
+part has noise. What the air lets through does not change. A way to the sun in each step has no room in Cycles.
+Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: without it the materials need up to 219
+of the 255 numbers that Cycles has room for, and with it 95. With more than 255 Cycles draws nothing, and only the log says so ("out of SVM stack space").
+The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
+shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, where a camera in the air sees no clouds, for a camera outside the air, and in the air in front of placed objects.
+
 **The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
 the shell gets them for the place where it starts, with its height in the air (WOR-4995): a mountain has more sun and a darker sky than the land under it.
@@ -3898,7 +3912,7 @@ The add-on shows it in its panel, with buttons that move it and a button for a k
 
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
-| `clouds_3d` | in the air | 1 | the volume | no clouds: the flat layer shows nothing from inside. Much faster |
+| `clouds_3d` | in the air | 1 | the volume | no clouds, and no shadow of them in the air: the flat layer shows nothing from inside. Much faster |
 | `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:

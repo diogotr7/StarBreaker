@@ -1,5 +1,6 @@
-//! The clouds in the `scene.blend` of a planet: [`PlanetScene::write_clouds`] makes their shell and [`write_collection`]
-//! the collection that they are in.
+//! The clouds in the `scene.blend` of a planet: [`PlanetScene::write_cloud_object`] makes the object of their shell, [`PlanetScene::write_clouds`] its
+//! material and the rest of them, and [`write_collection`] the collection that they are in. The object comes first, because the air reads it: it has
+//! the shadow of the clouds ([`CloudImages::shade`]).
 //!
 //! The shell is a child of the body. Its rotation around Z moves the clouds over the ground. With the check box
 //! of the collection they are gone from the view and from the render. Where the wind moves the clouds, the shell has
@@ -14,7 +15,7 @@ use starbreaker_blend::{IdPropValue, NodesModifier, PtrAlloc};
 use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeGroup;
 use starbreaker_nodes::{
-    cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShell, CloudVolume,
+    cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShade, CloudShell, CloudVolume,
     Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
@@ -80,31 +81,82 @@ impl<'a> PlanetClouds<'a> {
     }
 }
 
-/// The objects that light the clouds and the light of the lamp.
+/// The shell that turns with the sun, and the light of the lamp.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CloudSun {
-    pub body: u64,
-    pub lamp: u64,
     pub air_shell: u64,
     pub light: [f64; 3],
 }
 
+/// The object of the clouds and the three empties on its axes that turn with the sun, with the addresses of its mesh and its material.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CloudObject {
+    shell: u64,
+    sun_axes: [u64; 3],
+    mesh: u64,
+    material: u64,
+}
+
+/// The paths of the images of the density, as the package has them.
+pub(super) struct CloudImages {
+    property: String,
+    still: Option<String>,
+    types: String,
+    shape: String,
+    erosion: String,
+}
+
+impl CloudImages {
+    fn density<'s>(&'s self, density: &CloudDensity<'s>) -> CloudDensity<'s> {
+        CloudDensity {
+            property_map: &self.property, still_map: self.still.as_deref(), type_map: &self.types, shape_noise: CloudNoiseImage { image: &self.shape, ..density.shape_noise },
+            erosion_noise: CloudNoiseImage { image: &self.erosion, ..density.erosion_noise }, ..*density
+        }
+    }
+
+    /// What the air needs to have the shadow of the clouds.
+    pub(super) fn shade<'s>(&'s self, clouds: &PlanetClouds<'s>, object: &CloudObject, air_shell: u64) -> CloudShade<'s> {
+        CloudShade {
+            density: self.density(&clouds.volume.density), extinction: clouds.extinction, sun_shell: air_shell, sun_axes: object.sun_axes, controls: clouds.controls(object),
+        }
+    }
+}
+
+impl PlanetClouds<'_> {
+    fn controls(&self, object: &CloudObject) -> CloudControls<'static> {
+        CloudControls { object: object.shell, volume: CLOUD_VOLUME, space: CLOUD_VOLUME_SPACE, time: self.turns_per_second.map(|turns| (CLOUD_TIME, turns)) }
+    }
+}
+
 impl PlanetScene<'_> {
-    /// Adds the shell of the clouds and three empties that turn with the sun to `blocks`. Gives the objects.
-    pub(super) fn write_clouds(
-        &self, clouds: &PlanetClouds, sun: &CloudSun, ptrs: &mut PtrAlloc, library: &mut Library, blocks: &mut Vec<u8>,
-    ) -> Result<Vec<u64>, Error> {
-        let [mesh, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
+    pub(super) fn cloud_images(&self, clouds: &PlanetClouds) -> CloudImages {
+        let density = &clouds.volume.density;
+        let [property, types, shape, erosion] =
+            [density.property_map, density.type_map, density.shape_noise.image, density.erosion_noise.image].map(|path| self.from_package(path));
+        CloudImages { property, still: density.still_map.map(|path| self.from_package(path)), types, shape, erosion }
+    }
+
+    /// Adds the object of the clouds and its three empties to `blocks`, as children of the object `body`.
+    pub(super) fn write_cloud_object(&self, clouds: &PlanetClouds, body: u64, lamp: u64, ptrs: &mut PtrAlloc, blocks: &mut Vec<u8>) -> CloudObject {
+        let [mesh, material] = std::array::from_fn(|_| ptrs.alloc());
         let name = format!("{} Clouds", self.body);
         let mut properties = vec![(CLOUD_VOLUME.to_owned(), IdPropValue::Double(1.0)), (CLOUD_VOLUME_SPACE.to_owned(), IdPropValue::Double(1.0))];
         properties.extend(clouds.turns_per_second.map(|_| (CLOUD_TIME.to_owned(), IdPropValue::Double(0.0))));
-        let shell = SceneObject { parent: sun.body, properties, hidden_from: HIDE_RAYCAST, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
-        let sun_axes = self.write_sun_axes(&name, shell, sun.lamp, ptrs, blocks);
+        let shell = SceneObject { parent: body, properties, hidden_from: HIDE_RAYCAST, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
+        let sun_axes = self.write_sun_axes(&name, shell, lamp, ptrs, blocks);
+        CloudObject { shell, sun_axes, mesh, material }
+    }
 
+    /// Adds the mesh and the material of the clouds and the shells of the volume to `blocks`. Gives the objects.
+    pub(super) fn write_clouds(
+        &self, clouds: &PlanetClouds, object: &CloudObject, images: &CloudImages, sun: &CloudSun, ptrs: &mut PtrAlloc, library: &mut Library, blocks: &mut Vec<u8>,
+    ) -> Result<Vec<u64>, Error> {
+        let CloudObject { shell, sun_axes, mesh, material: material_ptr } = *object;
+        let name = format!("{} Clouds", self.body);
         let [layer, rayleigh, mie, light] = [clouds.layer, clouds.air.rayleigh, clouds.air.mie, clouds.air.light].map(|path| self.from_package(path));
         let tint = clouds.tint.map(|path| self.from_package(path));
         let radius = self.radius / METERS_PER_UNIT;
-        let controls = CloudControls { object: shell, volume: CLOUD_VOLUME, space: CLOUD_VOLUME_SPACE, time: clouds.turns_per_second.map(|turns| (CLOUD_TIME, turns)) };
+        let controls = clouds.controls(object);
         let tree = library.cloud_tree(ptrs, &CloudShell {
             layer: &layer,
             tint: tint.as_deref(),
@@ -131,7 +183,7 @@ impl PlanetScene<'_> {
         let around = radius_around(air_top.max(clouds.top));
         write_sphere(ptrs, blocks, mesh, &name, units(self.radius * around), material_ptr);
         let volume = CloudVolume {
-            sun: sun.light, sun_shell: sun.air_shell, sun_axes, controls, tint: tint.as_deref(), ..clouds.as_volume()
+            density: images.density(&clouds.volume.density), sun: sun.light, sun_shell: sun.air_shell, sun_axes, controls, tint: tint.as_deref(), ..clouds.as_volume()
         };
         let meshes = self.write_cloud_volume(&volume, shell, self.radius * radius_around(around), ptrs, library, blocks)?;
         Ok([shell].into_iter().chain(sun_axes).chain(meshes).collect())
@@ -143,17 +195,8 @@ impl PlanetScene<'_> {
         &self, volume: &CloudVolume, layer: u64, outer: f64, ptrs: &mut PtrAlloc, library: &mut Library, blocks: &mut Vec<u8>,
     ) -> Result<Vec<u64>, Error> {
         let density = &volume.density;
-        let [property, types, shape, erosion, air] =
-            [density.property_map, density.type_map, density.shape_noise.image, density.erosion_noise.image, volume.air.light].map(|path| self.from_package(path));
-        let still = density.still_map.map(|path| self.from_package(path));
-        let volume = CloudVolume {
-            density: CloudDensity {
-                property_map: &property, still_map: still.as_deref(), type_map: &types, shape_noise: CloudNoiseImage { image: &shape, ..density.shape_noise },
-                erosion_noise: CloudNoiseImage { image: &erosion, ..density.erosion_noise }, ..*density
-            },
-            air: AirInside { light: &air, ..volume.air },
-            ..*volume
-        };
+        let air = self.from_package(volume.air.light);
+        let volume = CloudVolume { air: AirInside { light: &air, ..volume.air }, ..*volume };
         let meters = volume.air.ground_radius * METERS_PER_UNIT / density.ground;
         let [bottom, top] = density.layer.map(|radius| radius * meters);
         let top = radius_around(top);
