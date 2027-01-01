@@ -94,6 +94,16 @@ fn each_kind_is_one_mesh_of_points_and_each_model_is_linked_one_time() {
     assert!(entries(&master, "children", "CollectionChild", "collection").is_empty(), "the models are not in the scene");
 }
 
+/// A ray low over thick grass passes more than 100 leaves, and Cycles ends it black at the limit (WOR-4971).
+#[test]
+fn a_scene_with_plants_has_the_see_through_limit_of_every_package() {
+    let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["fern".into()]] };
+    let placed = PlacedObjects { models: vec![model("fern.cgf")], objects: vec![object(ObjectKind::Plant, 0, 1.0)], soils: [(CLIMATE, SNOW)].into() };
+    let on = PlacedScene { placed: &placed, library: &library, levels: &[ModelLevels::default()], origin: DVec3::ZERO, place: Place::default() };
+    let limit = |placed| number(&scene("ball", 5000.0, placed).write().unwrap(), TRANSPARENT_DEPTH.0);
+    assert_eq!([limit(Some(on)), limit(None)], [Some(1024); 2]);
+}
+
 #[test]
 fn a_list_that_does_not_fit_the_models_is_an_error() {
     let library = ModelLibrary { blend: "Packages/kit/scene.blend".into(), models: vec![vec!["oak".into()]] };

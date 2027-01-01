@@ -82,6 +82,8 @@ pub(crate) struct Reader<'a> {
     /// The groups of the tree, and for the tree of a group the values of its inputs.
     pub(crate) library: Option<&'a Library>,
     pub(crate) group_inputs: Vec<[f64; 3]>,
+    /// Each number is rounded to 32 bits, as in Blender. The random numbers of a cell need it.
+    pub(crate) in_32_bits: bool,
     /// The outputs that were worked out: a step of a sum is read many times.
     pub(crate) known: RefCell<HashMap<SocketRef, [f64; 3]>>,
 }
@@ -90,7 +92,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
             tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
-            view_distance: f64::NAN, ray_length: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, objects: &[], library: None, group_inputs: Vec::new(), known: RefCell::default(),
+            view_distance: f64::NAN, ray_length: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, objects: &[], library: None, group_inputs: Vec::new(), in_32_bits: false, known: RefCell::default(),
         }
     }
 
@@ -111,6 +113,7 @@ impl<'a> Reader<'a> {
         let known = self.known.borrow().get(&socket).copied();
         known.unwrap_or_else(|| {
             let value = self.work_out(socket);
+            let value = if self.in_32_bits { value.map(|number| f64::from(number as f32)) } else { value };
             self.known.borrow_mut().insert(socket, value);
             value
         })
@@ -150,6 +153,8 @@ impl<'a> Reader<'a> {
                     (Some(GROUND_COLOR), "Color") => [red, green, blue],
                     (Some(GROUND_COLOR_CLOSE), "Color") => self.close_colors[0],
                     (Some(GROUND_COLOR_MIDDLE), "Color") => self.close_colors[1],
+                    // The alpha of another layer has a name of its own here.
+                    (Some(layer), "Alpha") => self.instance.iter().find(|(name, _)| name.strip_suffix(" Alpha") == Some(layer)).unwrap_or_else(|| panic!("{layer} Alpha")).1,
                     (layer, _) => self.instance.iter().find(|(name, _)| Some(*name) == layer).unwrap_or_else(|| panic!("{layer:?}")).1,
                 }
             }
@@ -272,6 +277,7 @@ impl<'a> Reader<'a> {
                     () if is("LOGARITHM") => if a > 0.0 { a.log(b) } else { 0.0 },
                     () if is("EXPONENT") => a.exp(),
                     () if is("FLOOR") => a.floor(),
+                    () if is("FRACT") => a - a.floor(),
                     () if is("ROUND") => (a + 0.5).floor(),
                     () if is("ABSOLUTE") => a.abs(),
                     () if is("SIGN") => if a == 0.0 { 0.0 } else { a.signum() },
@@ -281,13 +287,18 @@ impl<'a> Reader<'a> {
                     () if is("MODULO") => if b == 0.0 { 0.0 } else { a % b },
                     () if is("GREATER_THAN") => f64::from(a > b),
                     () if is("COMPARE") => f64::from((a - b).abs() <= c()[0]),
-                    () if is("FRACT") => a - a.floor(),
                     () if is("COSINE") => a.cos(),
                     () if is("SINE") => a.sin(),
                     () => panic!("node {}", data.name()),
                 };
                 // `use_clamp`.
                 [if data.custom2 == 0 { result } else { result.clamp(0.0, 1.0) }; 3]
+            }
+            "ShaderNodeSeparateColor" if has_setting(data, "mode", "HSL") => [to_hsl(a())[output]; 3],
+            "ShaderNodeCombineColor" => {
+                assert!(has_setting(data, "mode", "HSL"));
+                // A vector on a number is its mean.
+                from_hsl([a, b, c].map(|value| value().iter().sum::<f64>() / 3.0))
             }
             "ShaderNodeSeparateXYZ" | "ShaderNodeSeparateColor" => [a()[output]; 3],
             "ShaderNodeCombineXYZ" => [a()[0], b()[0], c()[0]],
@@ -305,6 +316,31 @@ impl<'a> Reader<'a> {
             idname => panic!("{idname}"),
         }
     }
+}
+
+/// `rgb_to_hsl` and `hsl_to_rgb` of Cycles.
+pub(crate) fn to_hsl(color: [f64; 3]) -> [f64; 3] {
+    let [red, green, blue] = color;
+    let (high, low) = (red.max(green).max(blue), red.min(green).min(blue));
+    let (range, light) = (high - low, (high + low) / 2.0);
+    if range == 0.0 {
+        return [0.0, 0.0, light];
+    }
+    let saturation = if light > 0.5 { range / (2.0 - high - low) } else { range / (high + low) };
+    let hue = if high == red {
+        (green - blue) / range + if green < blue { 6.0 } else { 0.0 }
+    } else if high == green {
+        (blue - red) / range + 2.0
+    } else {
+        (red - green) / range + 4.0
+    };
+    [hue / 6.0, saturation, light]
+}
+
+pub(crate) fn from_hsl([hue, saturation, light]: [f64; 3]) -> [f64; 3] {
+    let pure = [(hue * 6.0 - 3.0).abs() - 1.0, 2.0 - (hue * 6.0 - 2.0).abs(), 2.0 - (hue * 6.0 - 4.0).abs()];
+    let chroma = (1.0 - (2.0 * light - 1.0).abs()) * saturation;
+    pure.map(|part| (part.clamp(0.0, 1.0) - 0.5) * chroma + light)
 }
 
 /// The tangent, Blender's bitangent and the normal of the mesh at the point.
@@ -499,7 +535,7 @@ fn the_ground_has_the_sun_through_the_air_and_the_sky() {
     }
 }
 
-const COLORS: AreaColors = AreaColors { fades: GroundFades { middle: [0.5, 0.75], far: [0.5, 3.0] }, textures: None };
+const COLORS: AreaColors = AreaColors { fades: GroundFades { middle: [0.5, 0.75], far: [0.5, 3.0] }, textures: None, cells: None };
 
 #[test]
 fn an_area_has_its_colours_by_the_distance_from_the_camera() {
