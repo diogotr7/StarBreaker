@@ -16,14 +16,21 @@ The game exposes each frame from a 256-bucket histogram of log2 luminance
   piecewise linear in EV (breaks at 4, 8, 12); and, as ``RTT_CalculateLDRExposure`` spells
   out, ``exposure = clamp(0.18 / 2^(logTarget - evComp), minExposure, maxExposure)``.
 
-The compute pass that fills ``FrameState`` is not in the shader cache, and its CPU
-constants (``SExposureParams``, ``SHistogramParams``) are not in the P4k. They are the
-defaults of the engine's ``r_Exposure*`` console variables, read from ``StarCitizen.exe``
-(WOR-1525; ``scripts/shader_compare/exe_cvar_defaults.py`` reads them again).
-``ExposureParams`` defaults to the EV compensation curve and the discard ratios. The
-exposure clamp, the threshold range and the incident meter mix are not applied (the doc,
-"Engine CVar defaults (WOR-1525)"). The pass's time adaptation (``PigmentAdaptation`` /
-``PupilAdaptation``) is left out: a screenshot is a settled frame.
+The pass that puts these steps together (``ExposureAdaptationCS``) is read from frame
+captures, and its constants are the defaults of the engine's ``r_Exposure*`` console
+variables, read from ``StarCitizen.exe`` (``scripts/shader_compare/exe_cvar_defaults.py``
+reads them again). ``ExposureParams`` defaults to the whole rule of game 5.0 (WOR-5008; the
+doc, "The rule of game 5.0"):
+
+- ``logLumAvg``: the mean after the discard, of the buckets within ``dynamic_range`` stops
+  of the brightest one that is left.
+- ``logLumMetered``: the engine mixes that with the light on the surfaces and limits the mix
+  to one stop above ``logLumAvg``. 32 of 37 kept ship frames are at that limit, so the
+  limit stands in for the light meter, which a render does not have (``incident_stops``).
+- the exposure is limited to ``[min_exposure, max_exposure]``.
+
+``COMPARE_4_10_PARAMS`` is the meter for pictures of game 4.10. The pass's time adaptation
+is left out: a screenshot is a settled frame.
 """
 
 from __future__ import annotations
@@ -41,10 +48,16 @@ LOG2_LUMINANCE_TO_EV = 3.0
 LOG2_HDR_LUMINANCE_SCALE = math.log2(1000.0)
 REC709 = (0.2126, 0.7152, 0.0722)  # common.GetLuminance
 
-# Engine CVar defaults (StarCitizen.exe 4.10.201, WOR-1525): (EV, evComp) of
-# r_ExposureCompensationEV0/4/8/12/16, and r_ExposureDiscardRatioDark / Bright.
-EV_COMPENSATION_POINTS = ((0.0, -4.5), (4.0, -3.7), (8.0, -1.0), (12.0, 0.5), (16.0, 2.0))
+# Engine CVar defaults (StarCitizen.exe 5.0.205, WOR-5003): (EV, evComp) of
+# r_ExposureCompensationEV0/4/8/12/16; r_ExposureDiscardRatioDark / Bright;
+# r_ExposureThresholdRange (stops); r_exposureIncidentBlendAmt; r_ExposureMultiplierMin / Max.
+EV_COMPENSATION_POINTS = ((0.0, -4.0), (4.0, -3.0), (8.0, -1.0), (12.0, -0.5), (16.0, 0.5))
 DISCARD_RATIO = 0.01
+THRESHOLD_RANGE = 10.0
+INCIDENT_BLEND = 0.5
+MIN_EXPOSURE, MAX_EXPOSURE = 1e-4, 20.0
+# The same curve in StarCitizen.exe 4.10.201 (WOR-1525). The other values are equal.
+EV_COMPENSATION_POINTS_4_10 = ((0.0, -4.5), (4.0, -3.7), (8.0, -1.0), (12.0, 0.5), (16.0, 2.0))
 
 
 def _segments(points) -> tuple[tuple[float, ...], tuple[float, ...]]:
@@ -59,29 +72,37 @@ _SLOPES, _INTERCEPTS = _segments(EV_COMPENSATION_POINTS)
 
 @dataclass(frozen=True)
 class ExposureParams:
-    """``SExposureParams`` and the histogram discard; engine CVar defaults.
+    """The constants of ``ExposureAdaptationCS``; the engine's CVar defaults in game 5.0.
 
     ``discard_dark`` / ``discard_bright`` are fractions of the frame's total weight
     (the engine's counts are in quantized solid angle, whose scale is unknown).
-    ``min_exposure`` / ``max_exposure`` stay unbounded: the engine's
-    ``r_ExposureMultiplierMin`` / ``Max`` (1e-4 / 20) do not fit the game frames in
-    the render's units (the doc, "Engine CVar defaults (WOR-1525)").
+    ``incident_stops`` is the metered value above ``logLumAvg``: the upper limit of meter
+    mode 3, ``2 * IncidentBlendAmt``.
     """
 
     slopes: tuple[float, float, float, float] = _SLOPES
     intercepts: tuple[float, float, float, float] = _INTERCEPTS
     discard_dark: float = DISCARD_RATIO
     discard_bright: float = DISCARD_RATIO
-    min_exposure: float = 0.0
-    max_exposure: float = math.inf
+    dynamic_range: float = THRESHOLD_RANGE
+    incident_stops: float = 2.0 * INCIDENT_BLEND
+    min_exposure: float = MIN_EXPOSURE
+    max_exposure: float = MAX_EXPOSURE
 
 
-# No EV compensation, no discard, no clamp: the shader's rule alone (meters to 0.18).
-NEUTRAL_PARAMS = ExposureParams((0.0,) * 4, (0.0,) * 4, 0.0, 0.0)
+# No EV compensation, no discard, no range, no clamp: the shader's rule alone (meters to 0.18).
+NEUTRAL_PARAMS = ExposureParams((0.0,) * 4, (0.0,) * 4, 0.0, 0.0, math.inf, 0.0, 0.0, math.inf)
+
+# For a compare with the kept pictures of game 4.10 (``scripts/shader_compare``): the curve of
+# 4.10 on the plain mean, the meter that every earlier compare result was made with.
+COMPARE_4_10_PARAMS = ExposureParams(
+    *_segments(EV_COMPENSATION_POINTS_4_10), dynamic_range=math.inf, incident_stops=0.0,
+    min_exposure=0.0, max_exposure=math.inf)
 
 
 @dataclass(frozen=True)
 class Metering:
+    log_lum_avg: float  # ``logLumAvg``: the picture alone, which the DBA_GLOBAL screens read
     log_lum_metered: float
     ev: float
     ev_compensation: float
@@ -134,6 +155,15 @@ def _discard(counts: np.ndarray, dark: float, bright: float) -> np.ndarray:
     return np.maximum(counts - drop, 0.0)
 
 
+def _within_range(counts: np.ndarray, dynamic_range: float) -> np.ndarray:
+    """Drop the buckets more than ``dynamic_range`` stops under the brightest one that is left."""
+    brightest = bucket_log_lum(int(np.flatnonzero(counts)[-1]))
+    t = min(max((brightest - dynamic_range - LOG_MIN) / (LOG_MAX - LOG_MIN), 0.0), 1.0)
+    kept = counts.copy()
+    kept[: math.floor(t * BUCKETS)] = 0.0  # ``thresholdBucket``
+    return kept
+
+
 def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams | None = None) -> Metering:
     """Meter an (H, W, 3) linear scene colour the way the engine does; return the exposure."""
     params = params or ExposureParams()
@@ -145,10 +175,12 @@ def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams
     total = counts.sum()
     bucket0 = float(counts[0] / total)
     counts = _discard(counts, params.discard_dark * total, params.discard_bright * total)
+    counts = _within_range(counts, params.dynamic_range)
     centres = np.array([bucket_log_lum(b) for b in range(BUCKETS)])
-    log_lum = float((counts * centres).sum() / counts.sum())
+    log_lum_avg = float((counts * centres).sum() / counts.sum())
+    log_lum = log_lum_avg + params.incident_stops
     ev = log_lum + LOG2_LUMINANCE_TO_EV + LOG2_HDR_LUMINANCE_SCALE
     comp = ev_compensation(ev, params)
     unclamped = MIDDLE_GREY / 2.0 ** (log_lum - comp)
     exposure = min(max(unclamped, params.min_exposure), params.max_exposure)
-    return Metering(log_lum, ev, comp, unclamped, exposure, bucket0, 2.0 ** (log_lum - comp))
+    return Metering(log_lum_avg, log_lum, ev, comp, unclamped, exposure, bucket0, 2.0 ** (log_lum - comp))

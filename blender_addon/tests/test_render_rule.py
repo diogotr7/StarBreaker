@@ -29,6 +29,7 @@ def _import_render_shots():
     fakes["camera_spec"].ShotCamera = fakes["camera_spec"].load_camera = object
     fakes["game_tonemap"].display_map = object
     fakes["starbreaker_addon.runtime.auto_exposure"].MIDDLE_GREY = 0.18
+    fakes["starbreaker_addon.runtime.auto_exposure"].COMPARE_4_10_PARAMS = object
     fakes["starbreaker_addon.runtime.auto_exposure"].auto_exposure = object
     fakes["starbreaker_addon.runtime.view_exposure"].set_exposure_state = object
     fakes["starbreaker_addon.runtime.view_exposure"].settle_exposure_state = object

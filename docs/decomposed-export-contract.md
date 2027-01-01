@@ -3892,7 +3892,7 @@ The volume follows the two steps above. The flat layer, and so the shadow, turns
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
 | `clouds_3d` | in the air | 1 | the volume | no clouds: the flat layer shows nothing from inside. Much faster |
-| `clouds_3d_space` | outside the air | 0 | the volume, which still shows a regular pattern | the flat layer |
+| `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
 
@@ -4004,7 +4004,8 @@ Reflections, shadows and EEVEE have the flat layer.
 - **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
   `Clouds Rest` as the instance attribute `starbreaker_cloud_camera`, and the radius of the dome as `starbreaker_cloud_dome`. A ray that starts in the layer at another place has no dome, and `Clouds Rest` draws all of its clouds.
 - A camera within the gap between a flat face and the exact sphere has the dome, so no height is without clouds.
-- There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. **Cycles has no room for more steps**: the render then ends at once, and only the log says so.
+- There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. Each step waits for all
+  that the one before it keeps (`Edge After Step`). **Keep that if you change the nodes**: without it Cycles has no room for the numbers of 32 steps, draws no clouds, and only the log says so ("out of SVM stack space").
 - Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.
 - The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
   The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.

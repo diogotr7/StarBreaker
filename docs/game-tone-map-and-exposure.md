@@ -108,6 +108,45 @@ EV-dependent compensation. Over time it adapts with two exponential decays
 (`PigmentAdaptation`: separate dark/bright half-lives; `PupilAdaptation`:
 range-limited), stored in `FrameState`.
 
+### The rule of game 5.0 (WOR-5003, WOR-5008)
+
+The whole pass is `ExposureAdaptationCS`, read from frame captures. Its steps, for a settled frame:
+
+```
+logLumAvg     = mean of the bucket centres after the discard, only of the buckets from
+                floor((logLumMax - DynamicRange + 14) / 30 * 256) up;
+                logLumMax = centre of the brightest bucket that is left after the discard
+logLumScene   = the same mean without that limit (the exposure does not use it)
+logLumIncident = log2(0.18 * sum / weight) of the 128 light samples on the surfaces
+logLumMetered = mix(logLumAvg, logLumIncident, b), and in mode 3
+                clamp(that, logLumAvg - 3b, logLumAvg + 2b);  b = IncidentBlendAmt = 0.5
+exposure      = clamp(0.18 / 2^(logLumMetered - evComp(EV of logLumMetered)), 1e-4, 20)
+adaptedLuminance = 2^(logLumMetered - evComp), without the clamp
+```
+
+Game 5.0 changed one thing, the compensation curve. All the other constants are equal:
+
+| `StarCitizen.exe` | EV 0 | EV 4 | EV 8 | EV 12 | EV 16 |
+|---|---|---|---|---|---|
+| 4.10.201 | -4.5 | -3.7 | -1 | 0.5 | 2 |
+| 5.0.205 | -4 | -3 | -1 | -0.5 | 0.5 |
+
+`auto_exposure.ExposureParams()` has the whole rule of 5.0, with one shortcut. A render has no
+light meter on the surfaces, so the metered value is always the upper limit of mode 3,
+`logLumAvg + 1` (`incident_stops`). Checked with the stored states of 44 game frames:
+
+- `logLumAvg` from the game's own histogram: error under 2e-6 on all 44.
+- 37 ship frames in space (light of 4.10): 32 are at the limit, so the shortcut is exact there.
+  The worst of the other 5 comes out 0.78 stops too dark (the shadow side of a ship).
+- 4 planet frames of 5.0, from space or on the night side: exact.
+- **3 planet frames of 5.0 on the ground in daylight: 0.65, 1.38 and 1.74 stops too dark.** There the picture is as
+  bright as the light on the surfaces, or brighter, so the limit does not hold. Such a scene
+  needs the light on the ground.
+
+The kept game pictures of ships are of 4.10. So the compare tools (`scripts/shader_compare/`) use
+`auto_exposure.COMPARE_4_10_PARAMS`: the curve of 4.10 on `logLumScene`, as before WOR-5008. The
+sections below describe that meter.
+
 ## What the shader cache does NOT give
 
 These are engine CPU constants (`SExposureParams`, `CB_ToneMapping`), not in the
@@ -128,7 +167,7 @@ exposure ones are CVar defaults in `StarCitizen.exe` ("Engine CVar defaults (WOR
   the game curve.
 - `exposure`: `render_shots.py --exposure auto` (the default, WOR-1389) meters
   each render as above (`blender_addon/starbreaker_addon/runtime/auto_exposure.py`) with the
-  neutral constants registered below. This is the engine's rule on the Blender
+  4.10 constants registered below. This is the engine's rule on the Blender
   scene, so where the scene's light distribution differs from the game's (a
   missing light term, a too-bright rig floor), the exposure differs with it: that
   is a finding about the scene, not a reason to pick an exposure by eye.
@@ -139,7 +178,8 @@ exposure ones are CVar defaults in `StarCitizen.exe` ("Engine CVar defaults (WOR
   N-panel's lighting settings (`starbreaker.meter_exposure`,
   `runtime/view_exposure.py`) renders the current view once (the 3D viewport's
   perspective view, framed by a temporary camera, or the scene camera when the
-  viewport looks through it or there is no viewport), meters the linear render with the same `auto_exposure.py`, and
+  viewport looks through it or there is no viewport), meters the linear render with the same `auto_exposure.py`
+  (with the rule of game 5.0, above), and
   sets only Color Management: `exposure = log2(exposure)` stops, view transform
   Standard, look None. Blender has no per-frame auto exposure, so it is run again
   when the camera or the lights change. Materials and lights are not touched.
@@ -153,6 +193,8 @@ cache, and its CPU constants are not in the P4k (searched: `Engine/Config/**/*.c
 has only `r_HDRRendering = 2` and `r_HDREyeAdaptationCache = 0`; no DataCore type,
 no file). No published default exists for this CIG-specific struct, so the compare
 takes the neutral value of each, which leaves the shader's own rule unchanged:
+
+These rows are `COMPARE_4_10_PARAMS`. The Auto Exposure button has the rule of game 5.0 (above).
 
 | Constant | Taken | Effect |
 |---|---|---|
@@ -292,7 +334,8 @@ LIVE 4.10.201 (`sc-alpha-4.10.0`, change 13220821) with
 `uv run blender_addon/scripts/shader_compare/exe_cvar_defaults.py <StarCitizen.exe>`. The
 script finds each CVar's registration (the name and the address of its global), and reads
 the global's initial value. That value is the same as the default passed to the register call.
-`--check` compares the values `auto_exposure.py` uses with the executable. Run it after a game update.
+`--check` compares the values that the Auto Exposure button uses (the rule of game 5.0, above) with the
+executable. Run it after a game update. The table has the values of 4.10 and what the compare tools use.
 
 | CVar | Default | Help text (paraphrased) | Used |
 |---|---|---|---|
@@ -451,7 +494,10 @@ so they all predate WOR-1448. Re-export them before the next compare round, so t
 (the clip box, linked glow and gobo lookup of WOR-1517, WOR-1524 and WOR-1570) are measured
 on a scene that has them. Script and outputs: `reference/in-game/Hyun/hyun_6_solve/wor1604/`.
 
-**Not applied, and why:**
+**Not applied in the compare meter, and why.** This was written before the pass was read from a
+capture. "The rule of game 5.0" above answers the open points: the meter uses the 10 stop range,
+the blend is in log2, the mode 3 clamp is in the shader, and the clamp of 1e-4 to 20 is on the exposure.
+
 
 - `r_ExposureMultiplierMin` / `Max`. If they were `minExposure` / `maxExposure` in the
   render's units, Clipper 7 (game exposure 57 in those units) would be clamped to 20, that is
