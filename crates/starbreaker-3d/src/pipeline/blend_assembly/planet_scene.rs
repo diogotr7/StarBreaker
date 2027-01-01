@@ -28,6 +28,10 @@ use super::*;
 pub(crate) const METERS_PER_UNIT: f64 = 1000.0;
 /// `USER_UNIT` index of the kilometre in Blender's list of metric lengths.
 const LENGTH_IN_KILOMETRES: f64 = 0.0;
+/// `R_DOCOMP` of `r.scemode`: a render goes through the compositor.
+const RENDER_COMPOSITED: i64 = 1 << 6;
+/// The names and the suffixes of the render views of a new Blender scene. Without them the 3D view crashes when the compositor reads an image.
+const VIEWS: [[&str; 2]; 2] = [["left", "_L"], ["right", "_R"]];
 
 /// Where an object is: metres from the centre of the body, and XYZ Euler angles in radians.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -325,15 +329,27 @@ impl PlanetScene<'_> {
         let [width, height] = self.picture;
         let mut record = Record::from_bytes("Scene", data);
         if let Some(tree) = compositor {
-            record.ptr("compositing_node_group", tree).text("view_settings.view_transform", "Standard");
+            let switches = record.whole_number("r.scemode") | RENDER_COMPOSITED;
+            record.ptr("compositing_node_group", tree).text("view_settings.view_transform", "Standard").number("r.scemode", switches as f64);
         }
+        let views = [ptrs.alloc(), ptrs.alloc()];
         record
             .ptr("camera", camera)
+            .list("r.views", &views)
             .number("r.xsch", width.into())
             .number("r.ysch", height.into())
             .f32("unit.scale_length", METERS_PER_UNIT as f32)
             .number("unit.length_unit", LENGTH_IN_KILOMETRES)
             .write(out, b"SC\0\0", scene);
+        for (index, [name, suffix]) in VIEWS.into_iter().enumerate() {
+            let beside = |index: usize| views.get(index).copied().unwrap_or(0);
+            Record::new("SceneRenderView")
+                .ptr("next", beside(index + 1))
+                .ptr("prev", beside(index.wrapping_sub(1)))
+                .text("name", name)
+                .text("suffix", suffix)
+                .write(out, b"DATA", views[index]);
+        }
         write_block(out, b"DATA", 0, curve_points, 3, &build_motion_blur_shutter_curve_points());
         write_cycles_scene_props(out, &cycles);
         write_block(out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings, 1, &build_tool_settings());
