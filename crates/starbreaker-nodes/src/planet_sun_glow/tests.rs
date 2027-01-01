@@ -6,7 +6,7 @@ use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::PtrAlloc;
 
 use super::SunGlow;
-use crate::planet::tests::{Picture, Reader};
+use crate::planet::tests::Reader;
 use crate::planet_air_inside::tests::{picture, AIR_INSIDE, RADIUS};
 use crate::{AirInside, AirShell, Library};
 
