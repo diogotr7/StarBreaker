@@ -128,11 +128,11 @@ class PlanetCloudsTests(unittest.TestCase):
                 self.module._read_planet.cache_clear()
                 drawn, rows = self._draw(_Object("pyro2 Clouds"))
                 self.assertTrue(drawn)
-                self.assertEqual(rows, ["pyro2: the clouds do not change in the game"])
+                self.assertEqual(rows, ["pyro2 Clouds", "Do not change in the game"])
 
     def test_a_package_from_before_the_cloud_time_asks_for_a_new_export(self):
         self._package({"changes_in_game": True})
-        self.assertEqual(self._draw(_Object("stanton4 Clouds"))[1], ["stanton4: export it again to move its clouds"])
+        self.assertEqual(self._draw(_Object("stanton4 Clouds"))[1], ["stanton4 Clouds", "Export again to move them"])
 
     def test_no_clouds_no_rows(self):
         self._package(None)

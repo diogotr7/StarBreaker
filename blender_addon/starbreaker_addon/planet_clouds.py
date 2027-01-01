@@ -64,12 +64,10 @@ def info_lines(seconds: float, wind: dict | None) -> list[str]:
     return lines
 
 
-def missing_time_line(body: str, clouds: dict) -> str:
-    """Why the clouds of ``body`` have no cloud time. A package from before the cloud time has no ``wind``."""
+def missing_time_line(clouds: dict) -> str:
+    """Why the clouds have no cloud time, short enough for a sidebar of the normal width. A package from before the cloud time has no ``wind``."""
     moves = clouds["wind"] is not None if "wind" in clouds else clouds["changes_in_game"]
-    if moves:
-        return f"{body}: export it again to move its clouds"
-    return f"{body}: the clouds do not change in the game"
+    return "Export again to move them" if moves else "Do not change in the game"
 
 
 class STARBREAKER_OT_move_clouds(Operator):
@@ -108,7 +106,9 @@ def draw(layout, context) -> bool:
         if CLOUD_TIME in clouds:
             _draw_time(layout.box(), clouds, record.get("wind") if exported else None)
         elif exported:
-            layout.box().label(text=missing_time_line(planet["id"], record), icon="INFO")
+            box = layout.box()
+            box.label(text=clouds.name, icon="INFO")
+            box.label(text=missing_time_line(record))
         else:
             continue  # an object of the user with such a name
         drawn = True
