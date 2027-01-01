@@ -17,8 +17,9 @@ use crate::layout::arrange;
 use crate::library::Library;
 use crate::surface::TextureFile;
 
-/// The steps to the sun. Chosen, not game data (WOR-4976).
-const SUN_STEPS: usize = 8;
+/// The steps to the sun. Chosen, not game data. With a sun of 1 or 6 degrees 8 steps let 1.5 to 1.8 times the light of 192 steps through, and 24 steps 1.04 to
+/// 1.08 times (WOR-5077).
+const SUN_STEPS: usize = 24;
 /// The longest way to the sun that counts, in thicknesses of the layer. Chosen, not game data: with a low sun the clouds further
 /// away than that are between the sun and the point only in thin parts of the layer (WOR-4976).
 const LONGEST_WAY: f64 = 4.0;
@@ -298,6 +299,7 @@ impl Library {
         let mut depth = Operand::from(0.0);
         for index in 0..SUN_STEPS {
             let [from, to] = [index, index + 1].map(|edge| (edge as f64 / SUN_STEPS as f64).powi(2));
+            let jitter = builder.after(depth, jitter);
             let place = builder.number("MULTIPLY_ADD", &[jitter.into(), (to - from).into(), from.into()], "");
             let place = builder.number("MULTIPLY", &[place.into(), way.into()], "");
             let place = builder.scaled(to_sun.into(), place.into(), "");
@@ -313,6 +315,16 @@ impl Library {
 }
 
 impl Builder<'_> {
+    /// `number`, for a step that waits for the sum `before` of the steps before it. It adds nothing. Without it Cycles starts all steps at once and holds the numbers of each
+    /// (see [`Builder::start_after`]).
+    pub(crate) fn after(&mut self, before: Operand, number: SocketRef) -> SocketRef {
+        match before {
+            Operand::Socket(_) => self.number("MULTIPLY_ADD", &[before, 0.0.into(), number.into()], "Starts After"),
+            // The first step has none before it.
+            _ => number,
+        }
+    }
+
     /// A Math node whose result is held from 0 to 1.
     pub(crate) fn clamped(&mut self, operation: &str, operands: &[Operand], label: &str) -> SocketRef {
         let result = self.number(operation, operands, label);
