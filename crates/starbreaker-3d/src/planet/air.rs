@@ -31,9 +31,9 @@ use std::f64::consts::PI;
 
 use glam::DVec3;
 use rayon::prelude::*;
-use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside};
+use starbreaker_nodes::{AirInside, AirLayer, AirPart, LightInside, SunGlow};
 
-use super::{Atmosphere, VolumeClouds};
+use super::{Atmosphere, SunHalo, VolumeClouds};
 use clouded::CloudedLayer;
 use orders::Sent;
 
@@ -246,8 +246,22 @@ impl Air {
             }),
             fog: None,
             sun_disc: self.sun_disc,
+            glow: None,
             sun: (self.tint * sun).into(),
         }
+    }
+
+    /// The glow around the disc of the sun for a camera inside the air: the game scales its height as those of the air. `disc` is the angle
+    /// between the centre of the disc and its edge, `sun` the light of the lamp and `radius` that of [`Air::new`].
+    pub(super) fn sun_glow(&self, halo: &SunHalo, radius: f64, disc: f64, sun: DVec3) -> Result<Option<SunGlow>, String> {
+        let [amount, g, scale] = [halo.intensity, halo.g, halo.height_scale].map(f64::from);
+        if amount == 0.0 {
+            return Ok(None);
+        }
+        if !(amount.is_finite() && amount > 0.0 && scale.is_finite() && scale > 0.0 && g.abs() < 1.0) {
+            return Err(format!("SunDisc of the air is {halo:?}"));
+        }
+        Ok(Some(SunGlow { amount, scale: scale * 1000.0 / radius, g, disc, sun: sun.into(), tint: self.tint.into() }))
     }
 
     /// The light at a point of the air that each part of it scatters.

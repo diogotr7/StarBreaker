@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use starbreaker_chunks::{ChunkFile, known_types::crch};
 
-use super::{Absorption, CloudScattering, CloudShape, CloudsInAir, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading, SunByAltitude};
+use super::{Absorption, CloudScattering, CloudShape, CloudsInAir, GroundBounce, Mie, NightSky, PlanetTech, Rayleigh, Shading, SunByAltitude, SunHalo};
 
 /// One level of a colour table: rows of RGB and gloss.
 pub(super) type Level = Vec<Vec<[u8; 4]>>;
@@ -147,6 +147,8 @@ pub(super) struct Atmosphere {
     pub raymarching: Raymarching,
     #[serde(rename = "SunIntensityByAltitude")]
     pub sun_by_altitude: SunSwitch,
+    #[serde(rename = "SunDisc")]
+    pub sun_halo: SunHalo,
 }
 
 /// `Surface Intensity` is not here: the light of the game does not depend on it (WOR-5001).

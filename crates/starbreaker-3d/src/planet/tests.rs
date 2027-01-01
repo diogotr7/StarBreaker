@@ -115,6 +115,7 @@ pub(super) fn body_json() -> Value {
                 "Radiometry": { "UseSolarIrradiance": true },
                 "UnifiedRaymarching": { "UseNewMultiscatterLut": true },
                 "SunIntensityByAltitude": { "Enabled": true, "Intensity": 30.0, "Surface Intensity": 5000.0, "HighAltitude": 80.0, "LowAltitude": 3.0 },
+                "SunDisc": { "IntensityScale": 0.02, "G": 0.97, "HeightScale": 1.25 },
             },
             "cloudParams": {
                 "General": { "Enabled": false, "LayerHeight": 4.0, "Tint": [1.0, 0.5, 0.25] },
@@ -216,6 +217,7 @@ fn a_body_keeps_its_values_and_source_paths() {
     assert!(planet.atmosphere.solar_irradiance);
     assert!(planet.atmosphere.new_multiscatter);
     assert_eq!(planet.atmosphere.sun_by_altitude, Some(SunByAltitude { intensity: 30.0, high: 80.0, low: 3.0 }));
+    assert_eq!(planet.atmosphere.sun_halo, SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 });
     let mut off = body_json();
     off["data"]["atmoParams"]["SunIntensityByAltitude"]["Enabled"] = false.into();
     assert_eq!(read(&off).unwrap().atmosphere.sun_by_altitude, None);

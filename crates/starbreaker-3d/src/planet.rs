@@ -190,6 +190,20 @@ pub struct Atmosphere {
     pub new_multiscatter: bool,
     /// `None`: the sun near the ground is the light of the star.
     pub sun_by_altitude: Option<SunByAltitude>,
+    pub sun_halo: SunHalo,
+}
+
+/// `SunDisc`: the glow that the sky has around the sun, for a camera in the air. It is not the disc itself. `starbreaker_nodes::SunGlow`
+/// has the rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SunHalo {
+    #[serde(rename(deserialize = "IntensityScale"))]
+    pub intensity: f32,
+    #[serde(rename(deserialize = "G"))]
+    pub g: f32,
+    /// How fast it gets weaker with the height of the camera.
+    #[serde(rename(deserialize = "HeightScale"))]
+    pub height_scale: f32,
 }
 
 /// `SunIntensityByAltitude`: the sun of this body gets brighter on the way down. `sun` has the rule. Heights are in kilometres.
@@ -490,6 +504,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             solar_irradiance: atmosphere.radiometry.solar_irradiance,
             new_multiscatter: atmosphere.raymarching.new_multiscatter,
             sun_by_altitude: atmosphere.sun_by_altitude.enabled.then_some(atmosphere.sun_by_altitude.rule),
+            sun_halo: atmosphere.sun_halo,
         },
         ocean_offset,
         ocean,

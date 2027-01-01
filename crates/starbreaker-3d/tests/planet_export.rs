@@ -334,6 +334,10 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let fog = &scene["planet"]["air"]["ground_fog"];
         assert!(!file(fog["image"].as_str().unwrap()).is_empty() && fog["highest_top"].as_f64().unwrap() > fog["lowest_top"].as_f64().unwrap(), "{fog}");
         assert_eq!(fog["dims_sun"], id == "stanton4");
+        let glow = &scene["planet"]["air"]["sun_glow"];
+        let halo = &planet.atmosphere.sun_halo;
+        assert_eq!([&glow["intensity"], &glow["g"]].map(|value| value.as_f64().unwrap() as f32), [halo.intensity, halo.g]);
+        assert!((glow["height_scale"].as_f64().unwrap() / 1000.0 / f64::from(halo.height_scale) - 1.0).abs() < 1e-6, "{glow}");
         let height = record["height"].as_f64().unwrap();
         assert!((length(three(&record["origin"])) - radius - height).abs() < 1e-6);
         let sun = three(&record["sun_direction"]);

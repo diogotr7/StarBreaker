@@ -31,6 +31,7 @@ use crate::planet_air::{side_of, AirSeen};
 use crate::planet_air_fog::{GroundFog, Scatters};
 use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS, START_AFTER};
 use crate::planet_clouds_volume::SPREAD;
+use crate::planet_sun_glow::SunGlow;
 
 /// Chosen, not game data. With 12 steps the light is within about 1 % of the sum with 4000 steps, also from the ground up through all the
 /// air, and with 8 it is within 2.5 %.
@@ -79,6 +80,8 @@ pub struct AirInside<'a> {
     pub fog: Option<GroundFog<'a>>,
     /// How soft the edge of the day is on a surface, as a sine: see [`Builder::sun_over_edge`]. 0 is a hard edge.
     pub sun_disc: f64,
+    /// Around the disc of the sun. Only the sky has it.
+    pub glow: Option<SunGlow>,
     /// The light of the sun lamp times the tint of the air.
     pub sun: [f64; 3],
 }

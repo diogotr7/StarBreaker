@@ -126,9 +126,15 @@ fn export(
         let image = insert_binary_file(&mut files, replace_extension(&source, ".exr"), values_exr(p4k, &fog.textures.map)?);
         Ok::<_, Error>(Some((source, image, nodes)))
     }).transpose()?.flatten();
+    // Only the sky of an area has the glow.
+    let glow = area.as_ref().map(|_| {
+        let disc = sky.sun.angular_diameter / 2.0;
+        air.sun_glow(&planet.atmosphere.sun_halo, planet.air_radius(), disc, sunlight).map_err(|reason| planet_error(&planet.container, reason))
+    }).transpose()?.flatten();
     // Only the surfaces of an area read the second image.
     let inside = light_inside.as_deref().map(|light| AirInside {
         fog: fog.as_ref().map(|(_, map, fog)| GroundFog { map, ..*fog }),
+        glow,
         ..air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight)
     });
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
@@ -222,6 +228,9 @@ fn export(
         if let Some(image) = image {
             record["air"][name] = json!(image);
         }
+    }
+    if let Some(glow) = &glow {
+        record["air"]["sun_glow"] = json!({ "intensity": glow.amount, "g": glow.g, "height_scale": glow.scale * planet.air_radius() });
     }
     if let Some((source, image, fog)) = &fog {
         let [bottom, height] = [fog.bottom, fog.height].map(|length| length * planet.air_radius());
