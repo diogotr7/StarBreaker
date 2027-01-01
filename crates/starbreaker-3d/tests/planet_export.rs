@@ -14,6 +14,7 @@ use starbreaker_blend::dna::layout;
 use starbreaker_blend::mesh_file::StoredMesh;
 use starbreaker_blend::reader::{BlendFile, i32_at, ptr_at};
 use starbreaker_datacore::database::Database;
+use starbreaker_dds::DdsFile;
 use starbreaker_p4k::MappedP4k;
 
 /// The archive and its DataCore.
@@ -397,6 +398,18 @@ fn an_area_has_the_chosen_objects_and_their_models() {
     let models = record["models"].as_array().unwrap();
     let placed: u64 = models.iter().map(|model| model["objects"].as_u64().unwrap()).sum();
     assert!(placed > 0 && placed == all.count().objects, "{placed}");
+
+    // Each texture of the objects is as large as that of the game: the cut of the leaves is in them (WOR-5028).
+    let mut compared = 0;
+    for texture in &export.files {
+        let Some((stem, _)) = texture.relative_path.strip_suffix(".png").and_then(|path| path.rsplit_once("_TEX")) else { continue };
+        let Ok(source) = p4k.read_file(&format!("{}.dds", stem.replace('/', "\\"))) else { continue };
+        let png = image::ImageReader::with_format(std::io::Cursor::new(&texture.bytes), image::ImageFormat::Png);
+        let game = DdsFile::headers_only(&source).unwrap().dimensions(0);
+        assert_eq!(png.into_dimensions().unwrap(), game, "{}", texture.relative_path);
+        compared += 1;
+    }
+    assert!(compared > 0, "no texture of the objects was compared");
 
     // Each kind that is there is an object of the scene, with one point for each of its objects.
     let blend = BlendFile::parse(file(&format!("{folder}scene.blend"))).unwrap();
