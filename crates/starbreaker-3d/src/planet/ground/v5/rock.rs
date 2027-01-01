@@ -22,7 +22,7 @@ const TILE_SOIL: f64 = 2.0;
 const TAP: f64 = 0.02;
 const SHORTEST_TAP: f64 = 0.05;
 /// `BedrockTriplanarHeightScale` and `BedrockInwardProjectionPortion`.
-const SIDE_SCALE: f64 = 0.0125;
+pub(super) const SIDE_SCALE: f64 = 0.0125;
 const INWARD: f64 = 0.35;
 /// The metres of ground for which the images of the sides were made.
 const SIDE_METRES: f64 = 160.0;

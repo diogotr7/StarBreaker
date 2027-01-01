@@ -4042,8 +4042,8 @@ in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
   a child starts with the number of its model.
 - The viewport shows the box of each model, the render shows the model. To see the models in the viewport, mute the node
   `Is Viewport`.
-- Such a scene has 32 see-through surfaces on one ray in Cycles (`transparent_max_bounces`): with the 8 of a new scene thick
-  grass is black. A scene with no placed object keeps 1024.
+- Such a scene has the see-through limit of every package, 1024 (`transparent_max_bounces` of Cycles). With a low limit, such
+  as the 32 of older packages, thick grass has black patches when the camera is low (WOR-4971).
 
 #### Simpler models far away
 
@@ -4188,15 +4188,38 @@ The height images are not in the package: the game moves the ground by them, by 
 WOR-4946 has none of this and stays valid: its material shows the mean colours. One from before WOR-4947 has the colours and no `bumps`.
 
 A body of tech `V5` has no such tables: its colour comes from its global maps of the soil and of the rock, with the bands of the bare rock, snow and beaches, as the game
-has it from 512 m on. The images of the ground that the game adds nearer are not in it. So its three layers have the same colour.
+has it from 512 m on. So its three first layers have the same colour.
+
+**Ground textures of tech `V5`** (WOR-4955). The images of the ground that the game adds nearer: stones, sand, soil, rock and snow, with their bumps and gloss. The rule was measured in
+WOR-4949. It is not that of `V4`:
+
+- The ground has cells of about 2 m (`cells.width`: `radius * 2^-round(log2(radius / 2))`) on the six sides of the cube around the body. On the side with the axis `a`, a place is the two
+  other coordinates divided by `|a|`, times `radius / cells.width`. On the sides -x, +y and -z the first of the two counts the other way (`mirrored`). The middle of a cell gives
+  its image: snow, bare rock, loose rock or soil, by the same rule as the colour.
+- An image lies in the flat mapping of tech `V4`, with `repeats` for the whole. The number of the cell gives two random numbers: they move the image, and turn it by 0, 90, 180 or 270 degrees.
+  Images of the class `sand` are not turned. Where the ground of a cell looks to the side, its image lies on the side, one repeat for each `side_repeat` metres of height.
+- A point is a mix of the four cells around it. The material takes one of them for each sample of the render, with the parts of the mix.
+- An image has no colour of its own. Its blue is the part of rock, which mixes `Ground Colour Stone`, or for the class `rock` `Ground Colour Rock`, into `Ground Colour Bare`. Its green is an
+  overlay on the lightness, and its red changes the hue and the saturation (`hue_shift`, `saturation_shift`). Snow has one colour.
+- Where the alpha of `Ground Colour Rock` is over 0.5, the layer of bare rock shows. If none of the four cells has rock there, the point has the image of rough rock.
+- The images fade out where a pixel of the active camera is from 0.25 to 0.5 of a repeat (`fade`). Farther away, and outside the square of the area, the ground has `Ground Colour`, as in a package
+  from before WOR-4955, which has none of this and stays valid.
+
+`ground_textures.png` and `ground_bumps.png` have the form of those of tech `V4`, with the images that the cells of the area have, and no others. They are in the order of their classes: `sand`, `loose`
+(soil and loose rock), `rock`, `snow`. The images of the class `rock` have the blue 255, and those of `snow` are black. The blue of the bumps is the smoothness of the ground, with the
+roughness of the material in it. `ground_cells.png` has a texel for each cell. Red is the image, or `none` outside the area. Green is the side from which the game looks at the cell: 0 from above, 1
+along `v` of the flat mapping, 2 along `u`. Blue is the image that bare rock has for the four cells from this one on, or `none` when one of them has rock. Not in the package: the height of the images (about
+1 cm), the plants that the game paints on the ground far away, the fringe of the snow, and the bumps of the layer of bare rock.
 
 | Layer of the points | Content |
 | --- | --- |
 | `Ground Colour` | Byte colour, sRGB. Alpha is the share of the colours of the area over that of the body from space: 1 in the area, 0 at the end of the rings. |
 | `Ground Colour Close`, `Ground Colour Middle` | The same for ground closer to the camera. |
-| `Ground Colour Bare` | With ground textures only. The near table alone, under the texture. |
-| `Ground Gloss` | With ground textures only. Byte colour, sRGB, not a colour: red is the gloss of the near table, green the same with the middle table mixed in, which has none. |
-| `Ground Climate` | With ground textures only. Three numbers: the humidity and the temperature, 0 to 1, and how far the ground is over the edge of bedrock. It is bedrock from 0 on. |
+| `Ground Colour Bare` | With ground textures only. The near table alone, under the texture. Tech `V5`: the ground without the rock in its images, and without snow. |
+| `Ground Colour Stone` | Ground textures of tech `V5` only. The colour of loose rock. |
+| `Ground Colour Rock` | Ground textures of tech `V5` only. The colour of bare rock. Alpha is how much of the ground around the point is the layer of bare rock. |
+| `Ground Gloss` | With ground textures of tech `V4` only. Byte colour, sRGB, not a colour: red is the gloss of the near table, green the same with the middle table mixed in, which has none. |
+| `Ground Climate` | With ground textures of tech `V4` only. Three numbers: the humidity and the temperature, 0 to 1, and how far the ground is over the edge of bedrock. It is bedrock from 0 on. |
 | `Ground Height` | Bodies with a sea only. The height in the values of the height map, to compare with `surface.sea.level`. |
 
 **Light and camera.** The system file has the body at one hour of its day, and most places are then in the dark. The package turns the body around
@@ -4219,7 +4242,7 @@ area from the south, 25° down, or steeper where a hill is in the way. Both are 
 | `sun_direction` | To the sun, in the axes of the scene. |
 | `layers` | Names of the layers of the points. |
 | `colors` | Not in a package from before WOR-4847. `close`, `middle` and `far` are the names of the three colour layers. `close_to_middle` and `to_far` are the distances from the camera between which the material goes from `close` to `middle`, and from both to `far`. |
-| `textures` | Only with ground textures. `image` is the file with the colours of all of them, `bumps` that with their normals and gloss, `size` and `levels` are those of each. `types` has for each texture its `source` and `bumps` in the game data and `places`, the first texel of each level from the top left. `table` is the grey image with the number of the type for each climate (`size` entries on a side, humidity to the right, temperature down; `none` is a type that is not in the package), and `bedrock` the number of the one on bedrock, or null. `repeats`: see the mapping above. `fade` is the distance from the camera, in metres, between which they fade out. `layers` has the names of the layers of the colour (`under`) and of the gloss (`gloss`) under them, and of the climate. |
+| `textures` | Only with ground textures. `image` is the file with the colours of all of them, `bumps` that with their normals and gloss, `size` and `levels` are those of each. `types` has for each texture its `source` and `bumps` in the game data and `places`, the first texel of each level from the top left. `table` is the grey image with the number of the type for each climate (`size` entries on a side, humidity to the right, temperature down; `none` is a type that is not in the package), and `bedrock` the number of the one on bedrock, or null. `repeats`: see the mapping above. `fade` is the distance from the camera, in metres, between which they fade out. `layers` has the names of the layers of the colour (`under`) and of the gloss (`gloss`) under them, and of the climate. On a body of tech `V5` `table`, `bedrock` and `gloss` are not there. `cells` is the image with the cells: its `size`, the `width` of a cell in metres, `none`, and its `faces`, the sides of the cube that the area is on. Each has its `axis`, `negative` for its other end, `mirrored`, the number of its `first` cell, its `size` in cells and the `row` of the image where they start. Each of `types` also has its `class`. `side_repeat`, `hue_shift` and `saturation_shift`: see above. `fade` is in repeats, and `layers` also has `stone` and `rock`. |
 
 In this package `camera` has metres from the origin of the scene, in its axes. `position`, `rotation` and `sun.direction` are as in the system
 file, with no `day_turn`.
@@ -4279,8 +4302,11 @@ haze. A copy of a model that you place by hand has none either.
 - The light of the sky and the sunlight that the air has dimmed are not in these materials: the shell gives both, see [From inside the air](#air).
 - Each material with haze has the Cycles setting `emission_sampling` `NONE`, as the ground. So an object that gives light itself is no lamp for Cycles.
 - The light through a leaf is a shader beside that surface. It has a second copy for the camera too (`Light Behind Air`), dimmed by the same air.
-- Grass (a graph with the output `grass`) is lit by its normal alone, as in the game: its material has a Translucent BSDF of weight 0.001, without which
-  Cycles gives a blade no light from behind its flat face, and the Cycles setting `use_bump_map_correction` off. No other material has that setting.
+- Grass (a graph with the output `grass`) is lit by its normal alone, as in the game. Cycles gives a shader only the light from the side of the face to which its
+  normal leans. So the surface takes the light on the side of the viewer, and a Translucent BSDF (`Light On The Other Side`) the light on the other side (WOR-4993).
+  The one to which the normal does not lean has the normal along the blade and the share `1 - |cos|` of the colour (`cos`: between the normal and the face). Under an
+  even sky that is all the light of the game. From the sun a blade can differ, but the mean over all directions is right. The Cycles setting
+  `use_bump_map_correction` is off. Of the other materials, only the boxes with pictures of far trees have both.
 - A material that needs its distance from the camera, such as a leaf whose crevices get darker over the first 10 m, multiplies the distance in Blender by
   `blender_meters_per_unit` (node `Metres`, WOR-4914). So it is right in `scene.blend`, but not when you open the file of the models itself, which is in metres.
 - A glass pane only gets darker: the light from behind it has the haze already. A material that the exporter cannot translate has no haze.

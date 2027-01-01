@@ -51,10 +51,7 @@ impl BodyGround {
     pub(in crate::planet) fn point(&self, up: DVec3, step: f64) -> (f64, GroundColors) {
         match self {
             Self::V4(ground) => (ground.height(up.to_array(), step), ground.mean_color(up, step)),
-            Self::V5(ground) => {
-                let (height, color) = ground.point(up, step);
-                (height, GroundColors { close: color, middle: color, far: color, bare: color, ..GroundColors::default() })
-            }
+            Self::V5(ground) => ground.point(up, step),
         }
     }
 }
