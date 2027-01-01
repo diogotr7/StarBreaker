@@ -2404,7 +2404,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
     screen effect, the standard surface gives 1 % more light than the grass lobes at
     3 to 6 m and 10 % less at 100 to 250 m.
   - Near the camera the game also dims grass with a screen effect
-    (`DirectionalOccRT`): from 0.49 to 0.31 of the sun at 3 to 6 m. That is not a
+    (`DirectionalOccRT`): from 0.49 to 0.32 of the sun at 3 to 6 m. That is not a
     part of the material, so near grass is brighter here.
 
 - The game lights the clear coat only for the light of the environment
