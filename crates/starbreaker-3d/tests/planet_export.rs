@@ -32,7 +32,7 @@ fn game_data() -> Option<(MappedP4k, Vec<u8>)> {
 }
 
 /// The images and the objects that the clouds of a body add. The flat layer: itself, its colour, the three images of the air over it; the shell and
-/// three empties. The volume: the property map, the types, two noises, the light inside the air, the maps that the wind does not turn; three shells.
+/// three empties. The volume: the property map, the types, two noises, the light inside the air, the maps that the wind does not turn; five meshes.
 fn of_clouds(planet: &Planet) -> [usize; 2] {
     planet.volume_clouds.as_ref().map_or([0, 0], |clouds| {
         let is_still = clouds.stencil.is_some() || clouds.type_offset.is_some();
