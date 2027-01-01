@@ -44,12 +44,12 @@ use starbreaker_blend::{
     build_cycles_render_settings_system_properties, CYCLES_RENDER_SETTINGS, build_scene_with_motion_blur_curve_and_properties,
     build_tool_settings, write_world_with_sky_shader,
     build_view_layer,
-    floats2_data, floats3_data, ints_data, startup_ui_prefix_bytes, write_block, write_block_header, PtrAlloc,
+    floats2_data, floats3_data, ints_data, startup_ui_prefix_bytes, write_block, write_block_header, write_scene, PtrAlloc,
     ATTR_DOMAIN_CORNER, ATTR_DOMAIN_EDGE, ATTR_DOMAIN_FACE, ATTR_DOMAIN_POINT, ATTR_TYPE_BYTE_COLOR,
     ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT3, ATTR_TYPE_INT, BLEND_MAGIC, DNA1_BYTES,
     SDNA_IDX_ATTRIBUTE, SDNA_IDX_ATTRIBUTE_ARRAY, SDNA_IDX_BASE, SDNA_IDX_COLLECTION, SDNA_IDX_COLLECTION_CHILD,
     SDNA_IDX_COLLECTION_OBJECT, SDNA_IDX_DNA1, SDNA_IDX_FILE_GLOBAL, SDNA_IDX_LAYER_COLLECTION,
-    SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_SCENE, SDNA_IDX_TOOL_SETTINGS,
+    SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_TOOL_SETTINGS,
     SDNA_IDX_VIEW_LAYER, SDNA_IDX_LIBRARY, SDNA_IDX_ID,
     build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object, set_lamp_area_rectangle, set_lamp_hard_falloff,
     build_lamp_object_with_ray_visibility, build_empty_object, build_empty_object_with_properties,
@@ -2196,7 +2196,7 @@ fn mesh_to_blend_flat(
     // Minimal scene graph so Blender opens this as a normal scene, not library-only data.
     // CRITICAL: All DATA blocks for a given ID block must be consecutive immediately after it.
     // Blender's readfile.cc reads them all into fd->datamap, then clears it after each ID block.
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene_ptr, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene_ptr, scene_data);
     // SC DATA sequence (all consecutive, no non-DATA blocks until OB):
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
@@ -3808,7 +3808,7 @@ fn mesh_to_blend_hierarchy(
     let file_global = build_file_global(STARTUP_UI_SCREEN_PTR, scene_ptr, view_layer_ptr);
     write_block(&mut out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &file_global);
     out.extend_from_slice(&startup_ui_prefix_bytes());
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene_ptr, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene_ptr, scene_data);
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
     write_block(&mut out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings_ptr, 1, &tool_settings_data);
@@ -5509,7 +5509,7 @@ fn create_scene_blend_and_materials<S: starbreaker_blend::BlendSink>(
     // CRITICAL: All DATA blocks for Scene must be consecutive immediately after SC\0\0.
     // Blender reads them all into fd->datamap, then clears it after processing each ID block.
     // Any non-DATA block between SC and its data will truncate the datamap.
-    write_block(&mut out, b"SC\0\0", SDNA_IDX_SCENE, scene_ptr, 1, &scene_data);
+    write_scene(&mut out, &mut ptrs, scene_ptr, scene_data);
     // SC DATA sequence — ToolSettings, ViewLayer, all LayerCollections, master_collection, CollectionChildren, Base:
     write_block(&mut out, b"DATA", 0, motion_blur_curve_points_ptr, 3, &motion_blur_curve_points_data);
     write_cycles_scene_props(&mut out, &cycles_scene_props);
@@ -5827,6 +5827,8 @@ mod tests_damaged_blend;
 mod tests_mesh_steps;
 #[cfg(test)]
 mod tests_part_tree;
+#[cfg(test)]
+mod tests_render_views;
 #[cfg(test)]
 mod tests_rig;
 #[cfg(test)]
