@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use super::*;
 use crate::planet::tests::{Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{picture, sum, AIR_INSIDE, RADIUS};
-use crate::planet_clouds_density::tests::CLOUDS;
+use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
 
 /// The colour of the extinction is strong, so a mix-up of the channels shows.
 const EXTINCTION: [f64; 3] = [0.06, 0.04, 0.02];
@@ -19,7 +19,7 @@ const SCALE: f64 = 6360.0 / RADIUS;
 
 fn volume() -> CloudVolume<'static> {
     // The noise does not count: the cloud is as dense as the maps say.
-    let density = CloudDensity { erosion: 0.0, shape_control: 1e6, ..CLOUDS };
+    let density = CloudDensity { erosion: 0.0, shape_control: 1e6, detail: ByShape { scale: 1.0, bias: 0.0 }, ..CLOUDS };
     CloudVolume {
         density, air: AIR_INSIDE, tint: None, scatter: SCATTER, extinction: EXTINCTION,
         edge: CloudEdgeRule { amplitude: 0.0, density_ramp: 1.0, density_falloff: 12.0, depth_falloff: 0.05, occlusion: 0.5 },

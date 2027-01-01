@@ -164,7 +164,7 @@ impl PlanetScene<'_> {
             material.hide_from_light_samples(ptrs);
             material.write(blocks, &name, material_ptr)?;
             write_sphere(ptrs, blocks, mesh, &name, units(radius), material_ptr);
-            Ok(object)
+            Ok::<_, Error>(object)
         }).collect()
     }
 }

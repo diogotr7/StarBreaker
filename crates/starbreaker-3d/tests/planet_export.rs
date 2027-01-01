@@ -84,7 +84,7 @@ fn a_package_has_its_files_and_finds_its_images() {
     let (surface, air) = (&planet["surface"], &planet["air"]);
     // The air of this body is 5 km high, over a ground 366 m under the radius.
     assert_eq!(["ground_radius", "top_radius"].map(|key| air[key].as_f64().unwrap().round()), [294_634.0, 299_634.0]);
-    assert_eq!(air["inside"], serde_json::Value::Null, "only for an area");
+    assert_eq!(air["inside"], serde_json::Value::Null, "only for an area and for clouds");
     let images = [
         &scene["world"]["environment"], &surface["climate_map"]["image"], &surface["near_colors"][0], &surface["near_colors"][1], &air["rayleigh"], &air["mie"],
         &air["light"],
@@ -243,7 +243,7 @@ fn the_clouds_are_in_the_package() {
     let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
     let scene: serde_json::Value = serde_json::from_slice(file("Packages/stanton4/scene.json")).unwrap();
     let clouds = &scene["planet"]["clouds"];
-    for image in [&clouds["layer"], &clouds["air"]["rayleigh"], &clouds["air"]["mie"], &clouds["air"]["light"]] {
+    for image in [&scene["planet"]["air"]["inside"], &clouds["layer"], &clouds["air"]["rayleigh"], &clouds["air"]["mie"], &clouds["air"]["light"]] {
         assert!(!file(image.as_str().unwrap()).is_empty());
     }
     assert!(clouds["tint"].is_null() && clouds["changes_in_game"] == true && clouds["sources"]["stencil_map"].is_string(), "{clouds}");

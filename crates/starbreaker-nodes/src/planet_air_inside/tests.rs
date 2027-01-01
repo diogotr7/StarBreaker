@@ -130,7 +130,7 @@ fn a_few_steps_are_the_whole_sum() {
 #[test]
 fn what_comes_through_waits_for_the_light() {
     let (library, _) = shell();
-    let group = library.groups().find(|group| group.name() == "SB Air In Front").unwrap();
+    let group = library.groups().find(|group| group.name() == "SB Air On Way").unwrap();
     let end = group.tree.nodes().iter().position(|node| node.idname() == "NodeGroupOutput").unwrap();
     let [light, through] = [0, 1].map(|output| group.tree.source((end, output)).unwrap().0);
     let (mut open, mut needs) = (vec![through], std::collections::BTreeSet::new());

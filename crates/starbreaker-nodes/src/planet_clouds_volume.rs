@@ -14,16 +14,17 @@
 //! Only Cycles draws this, and only for rays from the camera: the object must be hidden from all others. The flat layer stays for
 //! these, and for EEVEE. The property [`CloudControls::volume`] of the clouds turns the volume off.
 
+use std::f64::consts::TAU;
+
 use starbreaker_blend::node_tree::{DriverVariable, NodeGroup, NodeTree, SocketRef, SocketValue};
 use starbreaker_blend::PtrAlloc;
 
-use std::f64::consts::TAU;
-
-use crate::builder::{Builder, Operand};
+use crate::builder::{Builder, Operand, Setting};
 use crate::emit::pixel_angle;
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet::LINEAR;
+use crate::planet_air::AirSeen;
 use crate::planet_air_inside::AirInside;
 use crate::planet_clouds::{extinction_to_sun, CloudPhases};
 use crate::planet_clouds_density::{group_inputs, CloudDensity, CloudView, VIEW_INPUTS};
@@ -208,7 +209,7 @@ impl Library {
     /// camera, or where the line comes into the sphere `air_top`.
     fn clouds_on_way(
         &mut self, builder: &mut Builder, clouds: &CloudVolume, line: &CloudSight, sun: SocketRef, [from, to]: [SocketRef; 2], air_top: Option<f64>,
-    ) -> crate::planet_air::AirSeen {
+    ) -> AirSeen {
         let seed = builder.scaled(line.sight.into(), SPREAD.into(), "Noise Seed");
         let [_, random] = builder.cloud_random(seed, FIRST_NOISE.into());
         let [edge_shift, random_level, jitter] = builder.split("ShaderNodeSeparateColor", random);
@@ -273,7 +274,7 @@ impl Library {
         }
 
         let scale = 1.0 / clouds.density.ground;
-        let enters = match air_top {
+        let enters: Operand = match air_top {
             Some(radius) => {
                 let enters = builder.crossings(line, radius).enter;
                 builder.number("MAXIMUM", &[enters.into(), 0.0.into()], "Way To Air").into()
@@ -292,7 +293,7 @@ impl Library {
         let light = builder.vector("MULTIPLY_ADD", &[light.into(), air.through.into(), in_front.into()], "Light Of Clouds And Air");
         // It adds nothing, and makes Cycles finish the steps before the second shader, as in `planet_air_inside.rs`.
         let through = builder.vector("MULTIPLY_ADD", &[light.into(), [0.0; 3].into(), through], "Seen Through Clouds");
-        crate::planet_air::AirSeen { through, light }
+        AirSeen { through, light }
     }
 
     /// The part of the sun that comes through the air to `place`, and the light that the air scatters many times there.
@@ -441,7 +442,7 @@ impl Builder<'_> {
     /// Random numbers for each render sample: one, and three of which the first is the same one.
     fn cloud_random(&mut self, seed: SocketRef, other: Operand) -> [SocketRef; 2] {
         let noise = self.labelled("ShaderNodeTexWhiteNoise", "Random For Each Sample");
-        self.set(noise, "noise_dimensions", crate::builder::Setting::Text("4D"));
+        self.set(noise, "noise_dimensions", Setting::Text("4D"));
         let [vector, w] = ["Vector", "W"].map(|name| self.input(noise, name));
         self.use_sockets(noise, &[vector.1, w.1], &[0, 1]);
         self.link(seed, vector);

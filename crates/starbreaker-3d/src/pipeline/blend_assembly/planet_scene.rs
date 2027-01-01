@@ -488,8 +488,7 @@ mod tests {
         };
         for volume in &objects[7..10] {
             assert_eq!(ptr_at(volume.data, layout("Object").offset("parent")), objects[3].old_ptr);
-            let flags = i16_at(volume.data, layout("Object").offset("visibility_flag"));
-            assert_eq!((flags & starbreaker_blend::OB_HIDE_CAMERA, flags & HIDE_SHADOW), (0, HIDE_SHADOW));
+            assert_eq!(hidden(volume.data) & (starbreaker_blend::OB_HIDE_CAMERA | HIDE_SHADOW), HIDE_SHADOW);
         }
         assert!((radius(7) - 295.0 * 6370.0 / 6360.0).abs() < 1e-2 && radius(8) > 295.0 * 6420.0 / 6360.0 && radius(9) > radius(3), "{:?}", [3, 7, 8, 9].map(radius));
         let shell = objects[3];
