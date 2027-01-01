@@ -6,11 +6,13 @@ System Sky choice) ran the meter at those settings, with a Rendered viewport sti
 device data between settle passes, pauses Rendered viewports, and puts it all back.
 """
 
+from contextlib import nullcontext
 import importlib
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest import mock
 
 ADDON = Path(__file__).resolve().parents[1] / "starbreaker_addon"
 PKG = "sb_view_exposure_meter_addon"
@@ -85,6 +87,19 @@ class MeterRenderTests(unittest.TestCase):
     def test_a_small_render_is_not_made_larger(self):
         self.assertEqual(VE.meter_percentage(96, 54), 100)
         self.assertEqual(VE.meter_percentage(3840, 2160), 6)
+
+
+class ExposureStateTests(unittest.TestCase):
+    def test_the_screens_get_the_mean_of_the_picture_not_the_metered_value(self):
+        # ExposureState.logLumAvg is the picture alone; logLumMetered is one stop above it (WOR-5008).
+        metering = SimpleNamespace(adapted_luminance=0.5, log_lum_avg=-8.0, log_lum_metered=-7.0)
+        with mock.patch.object(VE, "meter_render", lambda scene: nullcontext()), \
+                mock.patch.object(VE, "meter_scene", return_value=metering), \
+                mock.patch.object(VE, "set_scene_value") as written:
+            settled = VE.settle_exposure_state(None)
+        self.assertTrue(settled.settled)
+        self.assertEqual({call.args[1]: call.args[2] for call in written.call_args_list},
+                         {VE.SCENE_ADAPTED_LUMINANCE_PROP: 0.5, VE.SCENE_MEAN_LOG_LUMINANCE_PROP: -8.0})
 
 
 if __name__ == "__main__":

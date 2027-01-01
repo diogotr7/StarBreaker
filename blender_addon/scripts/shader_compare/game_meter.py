@@ -29,7 +29,7 @@ import numpy as np
 
 # bpy-free module, imported past the add-on package (whose __init__ needs bpy)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "starbreaker_addon" / "runtime"))
-from auto_exposure import MIDDLE_GREY, auto_exposure  # noqa: E402
+from auto_exposure import COMPARE_4_10_PARAMS, MIDDLE_GREY, auto_exposure  # noqa: E402
 
 SHOULDER_START = 0.5  # game_tonemap.SHOULDER_START (SDR: L = 1, ks = 0.5)
 
@@ -58,7 +58,7 @@ def display_linear(code: np.ndarray) -> np.ndarray:
 
 def implied_ev_compensation(code: np.ndarray, fov_deg: float) -> dict:
     """Meter an exposed screenshot; ``ev_compensation`` is what the game applied."""
-    m = auto_exposure(display_linear(code), fov_deg)
+    m = auto_exposure(display_linear(code), fov_deg, COMPARE_4_10_PARAMS)
     return {
         "log_lum_exposed": round(m.log_lum_metered, 4),
         "ev_compensation": round(m.log_lum_metered - math.log2(MIDDLE_GREY), 4),
