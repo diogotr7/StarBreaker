@@ -6,7 +6,7 @@ use starbreaker_nodes::AirInsideLayout;
 use super::*;
 use crate::planet::air_images::image_of_sky;
 use crate::planet::images::tests::read;
-use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading, ale, tests::volume_clouds};
+use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading, SunHalo, ale, tests::volume_clouds};
 
 fn atmosphere() -> Atmosphere {
     Atmosphere {
@@ -20,6 +20,7 @@ fn atmosphere() -> Atmosphere {
         solar_irradiance: false,
         new_multiscatter: true,
         sun_by_altitude: None,
+        sun_halo: SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 },
     }
 }
 
@@ -116,6 +117,7 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         solar_irradiance: false,
         new_multiscatter: true,
         sun_by_altitude: None,
+        sun_halo: SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 },
     };
     let (air, ground) = (Air::new(&atmosphere, 294_634.0).unwrap(), 295_000.0 / 294_634.0);
     assert_light(air.sun_through(ground, 1.0), [0.91957, 0.89296, 0.86125], "sun 1");
@@ -291,4 +293,18 @@ fn the_image_of_the_sky_has_the_light_of_each_height() {
     let [ground, high] = [63, 30].map(|line| light([110, line]));
     assert_eq!(ground.0, 1.0);
     assert!(high.0 > 1.01 && high.1.cmplt(ground.1).all(), "{ground:?} {high:?}");
+}
+
+/// The height is scaled with the body, and the tint is that of the air. A body can have no glow.
+#[test]
+fn the_glow_of_the_sun_is_that_of_the_data() {
+    let air = Air::new(&atmosphere(), RADIUS).unwrap();
+    let halo = SunHalo { intensity: 0.5, g: 0.75, height_scale: 2.0 };
+    let glow = |halo: &SunHalo| air.sun_glow(halo, RADIUS, 0.016, DVec3::splat(3.0));
+    let wanted = SunGlow { amount: 0.5, scale: 0.0025, g: 0.75, disc: 0.016, sun: [3.0; 3], tint: air.tint.into() };
+    assert_eq!(glow(&halo), Ok(Some(wanted)));
+    assert_eq!(glow(&SunHalo { intensity: 0.0, ..halo }), Ok(None));
+    for broken in [SunHalo { height_scale: 0.0, ..halo }, SunHalo { g: 1.0, ..halo }, SunHalo { intensity: -1.0, ..halo }] {
+        assert!(glow(&broken).unwrap_err().contains("SunDisc"));
+    }
 }

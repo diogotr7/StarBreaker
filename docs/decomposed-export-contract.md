@@ -3644,6 +3644,7 @@ rest. All lengths are in metres.
 | `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
 | `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air, see [Air](#air). |
 | `air.sky` | The package of an area only: the light of the sky at each height, see [Air](#air). |
+| `air.sun_glow` | The package of an area only: the glow around the sun, see [Air](#air), "The glow around the sun". `intensity` and `g` are of the game data, `height_scale` is in metres. |
 | `air.ground_fog` | The package of an area on a body with low fog only, see [Air](#air), "The low fog". `source` and `image` are its map, `lowest_top` and `highest_top` the heights of its top in metres over `air.ground_radius` where red is 0 and 1. `dims_sun`: the fog takes light from the sun, which is so on a body with clouds. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
@@ -3848,6 +3849,14 @@ real kilometres, and the coefficients are per kilometre of the planet of 6360 km
 4. On `nyx1` the sun takes a part of the fog away by day: `Dissipation.Scale` × 2^−(2^(−`Slope` × (*e* + `Bias`))) less green. *e* is the cosine between up and the sun after a turn of `PhaseShift` × 360° around the axis of the body.
 
 The fog follows the sun lamp, as the air does. A camera outside the air sees none of it. The materials of placed objects have it with the turn of the body that the package has: if you turn `<body>`, their fog does not follow.
+
+**The glow around the sun** (WOR-5078). In the package of an area the sky has the glow that the air pass of the game adds to each pixel with nothing but sky in it: `SunDisc` of `atmoParams`,
+`air.sun_glow` in the record. It is min(lamp × *through* × `intensity` × exp(−*h* / `height_scale`) × *phase*, 128) × the tint of the air. *phase* is that of Cornette and Shanks with the `g` of the glow,
+*through* what the air lets through on that line, and *h* the height of the camera over `air.ground_radius`. That is the rule in the GPU frames of `stanton4` (0.9 to 32 km), `stanton2b` and `nyx1`.
+At a height of some `height_scale` nothing is left of it, so the package of a whole body has none.
+
+- The inner side of `<body> Air` has it (node `Sky With Glow`), so it follows the lamp and the camera, the clouds dim it and the ground hides it. Only what the camera sees directly has it.
+- It ends at the edge of the disc, half of `sun.angular_diameter` from its centre: the star is an object for the game and not sky.
 
 **The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
@@ -4240,7 +4249,7 @@ of the ground textures, see "Ground textures".
 - `<body> Area` is the ground: the square, and rings around it. `<body>` is the smooth rest of the sphere, with its centre far under the origin. The
   two share the points of their border, so there is no gap. Both have the same rotation. The air, the clouds and the empties are children of `<body>`, as above.
   This package always has the three empties `<body> Sun X`, `Y` and `Z`: the haze over the ground finds the way to the sun with them.
-- `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages), with no glow of its own. The soft ring
+- `Sun Disc` is the sun in the sky: the sphere and the material of the [star package](#star-packages). The glow around it is in the [air](#air). The soft ring
   around it in the [display](#display) of the game is the local exposure: a dark pixel gets some of the light around it.
   Cycles does not show a lamp to the camera. The disc stands 3 radii of the body from the origin, behind the air and the clouds, and has the `angular_diameter` of the record there. So the
   materials of the air and the clouds dim and colour it, and the ground hides it. Only the camera sees it: the lamp is the one light of the sun. Its parent,
@@ -4593,9 +4602,9 @@ This light is what a camera sees on the disc. It is not the light that a planet 
 
 ### Known differences from the game
 
-- There is no glow around the disc. No pass of the game draws one: next to the disc its picture has only the sky. What
+- There is no glow around the disc for a camera in space. No pass of the game draws one there: next to the disc its picture has only the sky. What
   a player sees there is the bloom and the lens flare that the game's camera adds at the end. Use the Glare node of the
-  compositor for such a look.
+  compositor for such a look. In the air of a body there is a glow, see [Air](#air).
 - The containers of the stars also place `large_solar_haze` particles. The frames, taken 2.2e9 m and 1.2e10 m from
   Stanton and 1.16e9 m from Nyx, do not draw them, so they are not exported.
 - The game moves the image of Nyx slowly with time. The package has it as at the game time 0; `moves_in_game` is `true`.

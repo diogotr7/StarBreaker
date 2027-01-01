@@ -35,6 +35,7 @@ use crate::library::{ImageKind, Library};
 use crate::planet::LINEAR;
 use crate::planet_air_inside::AirInside;
 use crate::planet_air_shadow::CloudShade;
+use crate::planet_sun_glow::GlowInSight;
 use crate::surface::TextureFile;
 
 /// The size of the images: chosen, not game data. A read between the texels is then within 2 % of
@@ -190,6 +191,10 @@ impl Library {
         let place = builder.sight_place(&line, None, &layout);
         let seen = self.air_seen(&mut builder, shell, &place);
         let outer = builder.shows_air(&seen);
+        let glow = inside.and_then(|inside| {
+            let glow = inside.glow.as_ref()?;
+            Some(builder.sun_glow(glow, &line, shell.ground_radius, inside.ground_radius))
+        });
         let inner = match inside {
             Some(inside) => {
                 let coordinates = builder.add("ShaderNodeTexCoord");
@@ -201,7 +206,7 @@ impl Library {
                     sun = builder.way_to_sun(0, fog.sun_axes).into();
                 }
                 let seen = self.air_in_front(&mut builder, inside, way[0], way[1], sun, None);
-                builder.shows_air(&seen)
+                builder.shows_sky(seen, glow)
             }
             None => (builder.clear(""), 0),
         };
@@ -215,7 +220,7 @@ impl Library {
                     let position = builder.position_from(0);
                     let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
                     let seen = self.air_under_clouds(&mut builder, inside, clouds, [position, line.sight], axes);
-                    builder.shows_air(&seen)
+                    builder.shows_sky(seen, glow)
                 }
                 None => inner,
             };
@@ -328,6 +333,15 @@ impl Builder<'_> {
         self.link(emission, (sum, 0));
         self.link((transparent, 0), (sum, 1));
         (sum, 0)
+    }
+
+    /// The same for the sky of a camera in the air, with the glow around the sun where the body has one.
+    fn shows_sky(&mut self, seen: AirSeen, glow: Option<GlowInSight>) -> SocketRef {
+        let seen = match glow {
+            Some(glow) => self.with_glow(seen, glow),
+            None => seen,
+        };
+        self.shows_air(&seen)
     }
 
     /// A shader that gives this light.

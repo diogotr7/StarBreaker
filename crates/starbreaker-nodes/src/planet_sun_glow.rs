@@ -8,7 +8,7 @@
 
 use starbreaker_blend::node_tree::SocketRef;
 
-use crate::builder::{Builder, Operand};
+use crate::builder::Builder;
 use crate::planet_air::{AirSeen, SightLine};
 
 /// `SunDisc` of the game data, for a camera in the air.
@@ -25,6 +25,53 @@ pub struct SunGlow {
     pub sun: [f64; 3],
     /// The tint of the air.
     pub tint: [f64; 3],
+}
+
+/// The most light that the glow has, before the tint: a constant of the shader.
+const MOST_LIGHT: f64 = 128.0;
+
+/// The glow before the sun and the air: one number for a line of sight.
+#[derive(Clone, Copy)]
+pub(crate) struct GlowInSight<'a> {
+    glow: &'a SunGlow,
+    part: SocketRef,
+}
+
+impl Builder<'_> {
+    /// The glow in a line of sight of a shell with the sun at +Z. `radius` is the length that `line` is measured in, and `ground_radius`
+    /// that of the ground of the air, both in units of the mesh.
+    pub(crate) fn sun_glow<'a>(&mut self, glow: &'a SunGlow, line: &SightLine, radius: f64, ground_radius: f64) -> GlowInSight<'a> {
+        let node = self.add("ShaderNodeCameraData");
+        let distance = self.output(node, "View Distance");
+        let back = self.number("MULTIPLY", &[distance.into(), (1.0 / radius).into()], "");
+        let back = self.scaled(line.sight.into(), back.into(), "");
+        let camera = self.vector("SUBTRACT", &[line.position.into(), back.into()], "Camera Of Glow");
+        let height = self.measure("LENGTH", &[camera.into()], "");
+        let height = self.number("MULTIPLY_ADD", &[height.into(), (radius / ground_radius).into(), (-1.0).into()], "");
+        // As for the air itself, it is not stronger than at the ground of the air. No frame shows a camera under it.
+        let height = self.number("MAXIMUM", &[height.into(), 0.0.into()], "Camera Height");
+        let amount = self.number("MULTIPLY", &[height.into(), (-1.0 / glow.scale).into()], "");
+        let amount = self.number("EXPONENT", &[amount.into()], "");
+        let amount = self.number("MULTIPLY", &[amount.into(), glow.amount.into()], "Glow At Height");
+
+        let to_sun = self.split("ShaderNodeSeparateXYZ", line.sight)[2];
+        let [_, phase] = self.phases(to_sun, glow.g);
+        let beside_disc = self.number("LESS_THAN", &[to_sun.into(), glow.disc.cos().into()], "Beside Disc");
+        let node = self.add("ShaderNodeLightPath");
+        let is_camera_ray = self.output(node, "Is Camera Ray");
+        let shows = self.number("MULTIPLY", &[beside_disc.into(), is_camera_ray.into()], "");
+        let part = self.number("MULTIPLY", &[phase.into(), amount.into()], "");
+        GlowInSight { glow, part: self.number("MULTIPLY", &[part.into(), shows.into()], "Glow In Sight") }
+    }
+
+    /// The air with the glow behind it.
+    pub(crate) fn with_glow(&mut self, seen: AirSeen, GlowInSight { glow, part }: GlowInSight) -> AirSeen {
+        let light = self.scaled(glow.sun.into(), part.into(), "");
+        let light = self.vector("MULTIPLY", &[light.into(), seen.through.into()], "");
+        let light = self.vector("MINIMUM", &[light.into(), [MOST_LIGHT; 3].into()], "Sun Glow");
+        let light = self.vector("MULTIPLY_ADD", &[light.into(), glow.tint.into(), seen.light.into()], "Sky With Glow");
+        AirSeen { light, through: seen.through }
+    }
 }
 
 #[cfg(test)]

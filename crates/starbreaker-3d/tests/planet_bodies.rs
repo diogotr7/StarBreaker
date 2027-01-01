@@ -55,6 +55,20 @@ fn every_body_reads() {
         let planet = planets.iter().find(|planet| planet.id == id).unwrap();
         assert!((6360e6 / planet.air_radius() - view_scale).abs() < 1e-3, "{id}");
     }
+    // The glow around the sun: the first number of `SunDiscPhaseConstants` in GPU frames, with the height of the camera in the game's
+    // planet of 6360 km (WOR-4743, WOR-4761, WOR-4968, WOR-4973, WOR-5036).
+    for (id, height, constant) in [
+        ("stanton4", 0.876, 4.301_029_91e-5), ("stanton4", 3.171, 3.229_619_69e-5), ("stanton4", 11.127, 1.196_801_26e-5), ("stanton4", 31.809, 9.059_652_94e-7),
+        ("stanton2b", 41.007, 2.828_296_6e-6), ("nyx1", 11.080, 3.341_102_91e-6),
+    ] {
+        let planet = planets.iter().find(|planet| planet.id == id).unwrap();
+        let halo = &planet.atmosphere.sun_halo;
+        let [amount, g, scale] = [halo.intensity, halo.g, halo.height_scale].map(f64::from);
+        let phase = 3.0 / (8.0 * std::f64::consts::PI) * (1.0 - g * g) / (2.0 + g * g);
+        let found = amount * (-height / (scale * 6360e3 / planet.air_radius())).exp() * phase;
+        assert!((found / constant - 1.0).abs() < 1e-3, "{id} at {height}: {found}, in the game {constant}, {halo:?}");
+    }
+    assert!(planets.iter().all(|planet| planet.atmosphere.sun_halo.intensity > 0.0));
     assert_eq!(
         ids(&planets, |planet| planet.ocean.as_ref().is_some_and(|ocean| ocean.frozen)),
         ["pyro6", "stanton2c", "stanton4", "stanton4c"],
