@@ -12,7 +12,7 @@ use starbreaker_nodes::{AirInside, AirPart, ModelLevels, StarSurface};
 use super::package_files::PackageFiles;
 use super::placed_objects::PlacedScene;
 use super::tests_scene_state::number;
-use super::tests_scene_materials::{instance, package_files, record, slot, write_scene_of, GRAPH};
+use super::tests_scene_materials::{finished, instance, package_files, record, slot, write_scene_of, GRAPH};
 use super::*;
 use crate::pipeline::{export_models, ExportKind, ModelLibrary, ObjectAir};
 use crate::planet::{Area, CoverLook, Detail, DetailRule, Ground, MeasuredTo, ObjectKind, ObjectModel, ObjectRules, ObjectValues, PlacedObject, PlacedObjects, Season, SoilLook, find_planet};
@@ -141,8 +141,8 @@ fn the_models_of_a_planet_are_behind_its_air() {
     let write = |air: Option<&ObjectAir>| write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot("bark", 1), slot("leaf", 2)])]);
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
-    let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })));
-    assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })), "the file is the same each time");
+    let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0, shadow_texel: 3.0 })));
+    assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0, shadow_texel: 3.0 })), "the file is the same each time");
 
     let [plain, hazy] = [&plain, &hazy].map(|bytes| BlendFile::parse(bytes).unwrap());
     let names = |file: &BlendFile, code: &[u8; 2]| file.ids(code).map(|block| block.id_name().to_owned()).collect::<Vec<_>>();
@@ -173,7 +173,7 @@ fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
     files.iter_mut().filter(|file| file.relative_path.ends_with(".png")).for_each(|file| file.bytes = png.get_ref().clone());
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
-    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1000.0 };
+    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1000.0, shadow_texel: 3.0 };
     let groups = |air: Option<&ObjectAir>, name: &str, id: u32| {
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot(name, id)])]);
         let file = BlendFile::parse(&bytes).unwrap();
@@ -187,7 +187,7 @@ fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
 fn grass_is_not_dimmed_by_the_angle_of_its_face() {
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
-    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 };
+    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0, shadow_texel: 3.0 };
     let mut grass: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
     grass["outputs"]["grass"] = serde_json::json!(1.0);
     for (graph, correction) in [(GRAPH, None), (&*grass.to_string(), Some(0))] {
@@ -208,7 +208,7 @@ fn the_models_of_a_planet_know_the_unit_of_its_scene() {
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
     let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let conversions = |meters_per_unit: f64| {
-        let scene = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit };
+        let scene = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit, shadow_texel: 3.0 };
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(Some(&scene)), &[instance(vec![slot("leaf", 1)])]);
         let (file, label) = (BlendFile::parse(&bytes).unwrap(), layout("bNode").offset("label"));
         file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_BNODE && block.data[label..].starts_with(b"Metres\0")).count()
@@ -423,4 +423,30 @@ fn write_the_objects_of_captured_places() {
         let on = PlacedScene { placed: &placed, library: &library, levels: &detail.levels, origin, place: Place::default() };
         put(&folder, &format!("Packages/{name}/scene.blend"), &scene(name, f64::from(planet.radius), Some(on)).write().unwrap());
     }
+}
+
+/// Only the cards of a far tree have the shadow gap of the game: not its leaves, not a small plant, not grass, and nothing in a scene with no
+/// planet (WOR-5060).
+#[test]
+fn the_cards_of_a_far_tree_have_the_shadow_gap_of_the_game() {
+    let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1000.0, shadow_texel: 3.0 };
+    let cards = || BlendMaterialSlot { is_cards: true, ..slot("leaf", 1) };
+    let mut grass: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
+    grass["outputs"]["grass"] = serde_json::json!(1.0);
+    let gaps_in = |folder: &str, graph: &str, air: Option<&ObjectAir>, slots: Vec<BlendMaterialSlot>| {
+        let files = package_files(graph, vec![record("leaf", 1)]);
+        let object = |slot| LinkedMeshInstance { mesh_asset: format!("Data/Objects/planets/flora/{folder}/x_lod4.blend"), ..instance(vec![slot]) };
+        let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &slots.into_iter().map(object).collect::<Vec<_>>());
+        let (file, label) = (BlendFile::parse(&bytes).unwrap(), layout("bNode").offset("label"));
+        let gaps = file.blocks().filter(|block| block.sdna == starbreaker_blend::SDNA_IDX_BNODE && block.data[label..].starts_with(b"Shadow Gap\0")).count();
+        (finished(&bytes).len(), gaps)
+    };
+    let gaps = |graph: &str, air: Option<&ObjectAir>, slots: Vec<BlendMaterialSlot>| gaps_in("tree", graph, air, slots);
+    assert_eq!(gaps(GRAPH, Some(&air), vec![slot("leaf", 1)]), (1, 0));
+    assert_eq!(gaps(GRAPH, Some(&air), vec![slot("leaf", 1), cards()]), (2, 1), "the leaves keep their own material");
+    assert_eq!(gaps(GRAPH, None, vec![slot("leaf", 1), cards()]), (1, 0));
+    assert_eq!(gaps_in("flower", GRAPH, Some(&air), vec![slot("leaf", 1), cards()]), (1, 0));
+    assert_eq!(gaps(&grass.to_string(), Some(&air), vec![cards()]), (1, 0));
 }

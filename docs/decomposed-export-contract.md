@@ -4085,6 +4085,12 @@ moves, turns its lens or has an animation. The points have no distance in them. 
 - **Pictures.** The last level of some trees is one face that turns to the camera, with a picture of the tree for each direction (shader flag
   `%OCTAHEDRAL_HEMI`). In the package it is the box of the tree, and its material finds the picture for each ray, see
   [Box of pictures](#box-of-pictures-shader-graph-contract-version-18). A shadow shows the picture that the light sees.
+- **Cards.** The last levels of other trees are some flat cards that stand across each other, each with a picture of the tree. In the game a card
+  nearer to a point than the bias of the shadow map gives no shadow there. The material of such a card lets a shadow ray through that is shorter than
+  `texel × (tan 18° + 1.5 × tan(angle between the normal of the card and the sun))` (WOR-5057, WOR-5060; node `Shadow Gap`). A texel is
+  `e_ShadowTexelWidthInPixels` (`[default]` of `sys_spec_ShadowMaps.cfg`: 3) pixels of the picture at that distance, so the gap grows with the
+  distance and is 0 with no camera. 1.5 and 18° are start values in the program. The mesh says what a card is (`starbreaker-3d/src/picture_cards.rs`),
+  and the placeholder material of its slot in the mesh file has the property `starbreaker_picture_cards`. Leaves, grass and small plants have exact shadows.
 - A scene with no camera, an orthographic camera or a panorama shows the full models: the rule needs an angle of view.
 - `starbreaker_model` is the number of the full model. The simpler models follow after all full ones in the collection `<body> Models`, each one time. They
   have their own materials. The same model under two rules (another ratio or distance) has two numbers and one mesh.

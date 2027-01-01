@@ -32,6 +32,7 @@ pub mod inward_normals;
 mod material_semantics;
 pub mod nmc;
 mod picture_box;
+mod picture_cards;
 pub(crate) mod paint_art;
 pub(crate) mod paint_drawn;
 pub(crate) mod pipeline;

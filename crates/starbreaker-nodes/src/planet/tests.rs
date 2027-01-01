@@ -179,7 +179,7 @@ impl<'a> Reader<'a> {
                 match &*data.outputs().nth(output).unwrap().name {
                     "Incoming" => self.incoming,
                     "Position" => self.point,
-                    "Normal" => MESH_AXES[2],
+                    "Normal" | "True Normal" => MESH_AXES[2],
                     "Backfacing" => [f64::from(self.is_back); 3],
                     name => panic!("{name}"),
                 }

@@ -251,6 +251,8 @@ pub struct ObjectAir {
     pub air: starbreaker_nodes::AirInside<'static>,
     /// Metres in one Blender unit of the scene that places the objects. Their own file is in metres.
     pub meters_per_unit: f64,
+    /// The width of a texel of the game's shadow map, in pixels of the picture (`starbreaker_nodes::Library::add_shadow_gap`).
+    pub shadow_texel: f64,
 }
 
 impl Default for ExportOptions {
