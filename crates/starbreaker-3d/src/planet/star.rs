@@ -166,6 +166,24 @@ impl Star {
     fn color(&self) -> [f64; 3] {
         std::array::from_fn(|channel| f64::from(self.diffuse[channel]) * self.surface_color[channel])
     }
+
+    /// The light of the disc without the image.
+    pub(super) fn light(&self) -> [f64; 3] {
+        self.color().map(|channel| channel * self.strength())
+    }
+
+    /// Writes the image below `Data/` and gives its path. `None` for a star with no image.
+    pub(super) fn export_image(&self, p4k: &MappedP4k, files: &mut OutputFiles) -> Result<Option<String>, Error> {
+        let Some(image) = &self.image else { return Ok(None) };
+        let path = replace_extension(&normalize_source_path(p4k, &image.path), ".exr");
+        Ok(Some(insert_binary_file(files, path, color_exr(p4k, &image.path)?)))
+    }
+
+    /// The surface with its exported image.
+    pub(super) fn nodes<'a>(&self, exported: Option<&'a str>) -> StarSurface<'a> {
+        let image = self.image.as_ref().zip(exported).map(|(image, path)| NodeImage { path, matrix: image.matrix.map(|row| row.map(f64::from)) });
+        StarSurface { color: self.color(), strength: self.strength(), image }
+    }
 }
 
 /// Export-root-relative path of the `scene.json` of a star.
@@ -176,24 +194,20 @@ pub fn star_scene_path(star: &Star) -> String {
 /// The files of the package of a star. It fails for a star whose system folder has no sky.
 pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Error> {
     let mut files = OutputFiles::new();
-    let image = star.image.as_ref().map(|image| {
-        let path = replace_extension(&normalize_source_path(p4k, &image.path), ".exr");
-        Ok::<_, Error>((insert_binary_file(&mut files, path, color_exr(p4k, &image.path)?), image.matrix))
-    }).transpose()?;
+    let image = star.export_image(p4k, &mut files)?;
     let sky = system_sky(p4k, &star.container).map_err(|error| planet_error(&star.container, error))?;
     let world = export_world(p4k, &sky, &mut files)?;
     let (sky_image, sky_strength) = world_sky(&star.container, &world)?;
 
     let shot = Shot::of_star(star.radius);
     let (z, y, x) = star.rotation.to_euler(EulerRot::ZYX);
-    let node_image = image.as_ref().map(|(path, matrix)| NodeImage { path, matrix: matrix.map(|row| row.map(f64::from)) });
     let scene = PlanetScene {
         package: &star.id,
         body: &star.id,
         radius: star.radius,
         body_rotation: [x, y, z],
         area: None,
-        surface: BodySurface::Star(StarSurface { color: star.color(), strength: star.strength(), image: node_image }),
+        surface: BodySurface::Star(star.nodes(image.as_deref())),
         camera: Place { position: shot.position.to_array(), rotation: facing(shot.position.normalize()) },
         lens_mm: LENS_MM,
         sensor_width_mm: SENSOR_WIDTH_MM,
@@ -206,7 +220,7 @@ pub fn export_star(p4k: &MappedP4k, star: &Star) -> Result<DecomposedExport, Err
         placed: None,
     };
     let blend = scene.write()?;
-    let record = record(p4k, star, &shot, image.as_ref().map(|(path, _)| path.as_str()));
+    let record = record(p4k, star, &shot, image.as_deref());
     insert_package(&mut files, &star.id, &star.id, "star", blend, world, record);
     Ok(files.into_export())
 }
@@ -236,7 +250,7 @@ fn record(p4k: &MappedP4k, star: &Star, shot: &Shot, exported: Option<&str>) -> 
             "surface_color": star.surface_color,
             "surface_intensity": star.surface_intensity,
             "glow_factor": star.glow_factor,
-            "light": star.color().map(|channel| channel * star.strength()),
+            "light": star.light(),
             "image": image,
         },
         "camera": camera_record(shot),

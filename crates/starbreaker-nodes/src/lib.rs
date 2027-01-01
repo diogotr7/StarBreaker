@@ -124,7 +124,7 @@ pub use planet_sea::{Ice, Sea, SeaLook, SeaPart};
 pub use planet_water::Water;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
 pub use mesh_data::{MeshData, VertexLayer};
-pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_VIEWPORT};
+pub use mesh_object::{new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RENDER, HIDE_SHADOW, HIDE_TRANSMISSION, HIDE_VIEWPORT, HIDE_VOLUME};
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use scene_value::SceneValue;
 pub use projector::{DecalMaterial, DecalTexture, Projector, TakesProjectors, PROP_DECAL_PROJECTOR};

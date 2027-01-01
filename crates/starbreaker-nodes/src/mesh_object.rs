@@ -40,6 +40,8 @@ pub const HIDE_VIEWPORT: i16 = 1 << 0;
 pub const HIDE_RENDER: i16 = 1 << 2;
 pub const HIDE_DIFFUSE: i16 = 1 << 4;
 pub const HIDE_GLOSSY: i16 = 1 << 5;
+pub const HIDE_TRANSMISSION: i16 = 1 << 6;
+pub const HIDE_VOLUME: i16 = 1 << 7;
 pub const HIDE_SHADOW: i16 = 1 << 8;
 
 /// A mesh that is the same each time.
