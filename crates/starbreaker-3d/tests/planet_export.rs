@@ -333,7 +333,7 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         // Both bodies have low fog. Only microTech has clouds, and so a shadow of the fog.
         let fog = &scene["planet"]["air"]["ground_fog"];
         assert!(!file(fog["image"].as_str().unwrap()).is_empty() && fog["highest_top"].as_f64().unwrap() > fog["lowest_top"].as_f64().unwrap(), "{fog}");
-        assert_eq!(fog["dims_sun"], id == "stanton4");
+        assert_eq!((&fog["dims_sun"], &fog["dims_sky"]), (&(id == "stanton4").into(), &false.into()));
         let glow = &scene["planet"]["air"]["sun_glow"];
         let halo = &planet.atmosphere.sun_halo;
         assert_eq!([&glow["intensity"], &glow["g"]].map(|value| value.as_f64().unwrap() as f32), [halo.intensity, halo.g]);
@@ -427,6 +427,8 @@ fn an_area_of_a_tech_v5_body_has_the_images_of_its_cells() {
     let file = |path: &str| &export.files.iter().find(|file| file.relative_path == path).unwrap_or_else(|| panic!("no {path}")).bytes;
     let path = area_scene_path(&planet, &area);
     let scene: serde_json::Value = serde_json::from_slice(file(&path)).unwrap();
+    // The only body where the game has its extended light pass.
+    assert_eq!(scene["planet"]["air"]["ground_fog"]["dims_sky"], true);
     let textures = &scene["planet"]["area"]["textures"];
     let image = |path: &serde_json::Value| image::load_from_memory(file(path.as_str().unwrap())).unwrap().into_rgb8();
     let [picture, bumps, cells] = [&textures["image"], &textures["bumps"], &textures["cells"]["image"]].map(image);

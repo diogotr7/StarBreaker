@@ -3645,7 +3645,7 @@ rest. All lengths are in metres.
 | `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air, see [Air](#air). |
 | `air.sky` | The package of an area only: the light of the sky at each height, see [Air](#air). |
 | `air.sun_glow` | The package of an area only: the glow around the sun, see [Air](#air), "The glow around the sun". `intensity` and `g` are of the game data, `height_scale` is in metres. |
-| `air.ground_fog` | The package of an area on a body with low fog only, see [Air](#air), "The low fog". `source` and `image` are its map, `lowest_top` and `highest_top` the heights of its top in metres over `air.ground_radius` where red is 0 and 1. `dims_sun`: the fog takes light from the sun, which is so on a body with clouds. |
+| `air.ground_fog` | The package of an area on a body with low fog only, see [Air](#air), "The low fog". `source` and `image` are its map, `lowest_top` and `highest_top` the heights of its top in metres over `air.ground_radius` where red is 0 and 1. `dims_sun`: the fog takes light from the sun, which is so on a body with clouds. `dims_sky`: the fog changes the light of the sky on all that is under it, which is so where `atmoParams.ExtendedLightPass` is on. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
@@ -3848,7 +3848,19 @@ real kilometres, and the coefficients are per kilometre of the planet of 6360 km
    the sun, which counts as at least 0.05. So the sunlight on the ground and on all that stands there is dimmed too. On a body with no clouds (`pyro5a` to `pyro6` and `stanton2b` in the list) the fog takes nothing from the sun.
 4. On `nyx1` the sun takes a part of the fog away by day: `Dissipation.Scale` × 2^−(2^(−`Slope` × (*e* + `Bias`))) less green. *e* is the cosine between up and the sun after a turn of `PhaseShift` × 360° around the axis of the body.
 
+5. Where `atmoParams.ExtendedLightPass` is on (only `nyx1`), the fog changes the light of the sky on all that is under it (WOR-5092). For each colour, *s* is what the fog straight over the place scatters, *d* the same with × (1 − `G`) for the Mie part, and *a*
+   what it absorbs. With *K* = √(3*a*(*a* + *d*)) and *x* = exp(−*K*) the sky gets through by *t* = 2*x* / (1 + *x*² + (0.75 *d* + 1.75 *a*) × (1 − *x*²) / *K*). On a body with clouds the sun that the fog scatters down comes on top:
+   sun × *m* × clamp((*T* − *b*) × *t* × (1 + 0.75 *d*), 0, 1) × `InscatterTint`, with the sun over the fog, *m* the sine of its height (0 to 1), *b* = exp(−*s* / max(*m*, 0.05)) and *T* = (2 + 3*m* + (2 − 3*m*) × *b*) / (4 + 3 *d*).
+   It is in the light of the sky wherever the package reads `air.sky`: with `clouds_3d` 0, in EEVEE, on water and in what a surface reflects. With the clouds on, the ray for the light from all around goes through the fog itself.
+
+**The steps in the fog** (WOR-5092). On a body with low fog each of the 12 steps also has a most length. Step *j* (from 0) ends where the air and the fog in it have an optical depth of 0.15 × 1.4^*j*, and the last one goes to
+the end of the way. Without that a step in thick fog is many optical depths long, and the light comes from its start and not from its middle, where the nodes look. At the start of the step *e* is the extinction there and *g* how much it
+grows for each length of the way, and the most length is 2*c* / (*e* + √(*e*² + 2*gc*)) for the depth *c*, all in green. A step that starts over the fog goes at least to its top, and no step is longer than *c* by the air alone.
+A step that leaves the fog ends at the top over its start, but it keeps at least a fifth of its length without a limit (1/(12 − *j*) where that is more), and the last one all of it: the top in the map can get higher along the way, and without that part all steps end
+in the first kilometres. Where the limit is not reached, the steps are those of a body with no fog, whose nodes did not change. Here each step starts where the one before it ends (`Start After`), so **the chain must stay, with and without clouds**.
+
 The fog follows the sun lamp, as the air does. A camera outside the air sees none of it. The materials of placed objects have it with the turn of the body that the package has: if you turn `<body>`, their fog does not follow.
+If you turn `<body> Clouds`, the fog in the sky, in front of the ground and in front of the clouds turns with it, because that air has the axes of the clouds. The sun on the ground keeps the fog of the body.
 
 **The glow around the sun** (WOR-5078). In the package of an area the sky has the glow that the air pass of the game adds to each pixel with nothing but sky in it: `SunDisc` of `atmoParams`,
 `air.sun_glow` in the record. It is min(lamp × *through* × `intensity` × exp(−*h* / `height_scale`) × *phase*, 128) × the tint of the air. *phase* is that of Cornette and Shanks with the `g` of the glow,
@@ -4530,13 +4542,26 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 
 The low fog, by the shaders and buffers of the game (WOR-5027, WOR-5030):
 
-- The 12 steps against a fine sum, calculated for all 15 bodies with flat fog at its full amount, over 50 views each from the ground to 300 m over the fog. On 13 bodies the light is 0.3 to 1.6 % off in the mean
-  and at most 16 % in one view. On `stanton1` it is 3.6 % in the mean, and up to 56 % in a view a few degrees down from inside the fog. On `nyx1`, where the fog is up to 30 times as thick, it is 23 % in the
-  mean: a camera in the fog sees up to 2.5 times the light above, and too little a few degrees under the horizon. With less fog the error is smaller.
+- The 12 steps against a fine sum (WOR-5092), calculated by the same rule outside Blender, in red, green and blue, with the sun 30° high. Each cell is the mean, the worst view, and the share of the views that are more than 5 % off:
+
+  | Fog | Body | Before the steps had a limit | Now |
+  |---|---|---|---|
+  | Flat, full amount | `stanton1` | 7.2 %, 78 %, 17 % | 0.5 %, 3.1 %, 0 % |
+  | Flat, full amount | the other 13 without `nyx1` | 0.3 to 4.1 %, 39 %, 0 to 25 % | 0.1 to 0.8 %, 8.9 %, 0 to 3.2 % |
+  | Flat, the most that the sun leaves by day | `nyx1` | 18 %, 89 %, 48 % | 0.2 %, 5.2 %, 0.4 % |
+  | Map, full amount | `stanton1`, `stanton1b`, `stanton3`, `stanton4`, `pyro1`, `pyro4` | 0.5 to 2.6 %, 120 %, 0.9 to 12 % | 0.4 to 1.4 %, 12 %, 0.1 to 2.6 % |
+  | Map, by day | `nyx1` | 1.3 %, 140 %, 3.6 % | 0.4 %, 7.4 %, 0.1 % |
+  | Map, full amount (only at night) | `nyx1` | 8.1 %, 191 %, 29 % | 0.4 %, 36 %, 0.4 % |
+
+  Flat: 83 views from the ground to 300 m over the fog, 33 of them near the horizon of the body. Map: about 1300 views (300 on `nyx1` by day) from random places, 10° down to straight up, from the ground to 300 m over the fog. Most views that are still
+  more than 5 % off look steeply up. Just under the top, 0.3 to 20° up, where the slope of the top counts most, at most 0.3 % of the views are more than 5 % off on any body. With its full fog as flat fog, three views in red along the ground of `nyx1` are up to
+  83 % too bright. Their light is less than 1/5000 of the brightest. The nodes themselves were compared with the sum for `nyx1` and `stanton1` in 40 views each, and in 18 views each
+  with a top that slopes up all along the way, as steep as the steepest place in the map: 0.46 for `nyx1`, 0.21 for `stanton4` and 0.16 for `stanton1`. All are within 5 %. With 0.2, which its map does not have, `stanton1` is up to 10 % off.
 - Against a frame of microTech 500 m over its ground air, on the ground 10 km away and more: the fog changes the light × 0.910 / 0.894 / 0.906 (red, green, blue), and in the game × 0.917 / 0.900 / 0.919.
   That ground is 4 to 8 % too bright with the fog, and 17 to 19 % without it. The sky 1 to 4° over the horizon is 1 to 5 % too bright, and 4 to 13 % without it.
 - `stanton3` can have no package of an area yet, because its ground has the hemisphere mapping. So no package has its fog.
-- On `nyx1` the game has another rule for the light of the sky on the ground, with the clouds and the fog in it (`ExtendedLightPass`). The package has the light of a clear sky there.
+- On `nyx1` the game has another rule for the light of the sky on the ground (`ExtendedLightPass`). The package has its part for the fog. A frame of the game gives the same light for a clear place: 0.995 to 0.997 of it. No frame has a place under fog, so that part is
+  the shader of the game and not proven by a picture. The parts for the clouds and the rain are not in the package: with the clouds on, the rays see them.
 - `planet.display.light_on_ground` does not have the fog, nor the shadow of the clouds.
 
 The sea of ice, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:

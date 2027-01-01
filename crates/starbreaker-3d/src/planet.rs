@@ -188,6 +188,8 @@ pub struct Atmosphere {
     /// The light that this air scatters many times is made by the newer rule of the game, with the clouds of the body in it where it has
     /// some. Else the older rule adds it order by order.
     pub new_multiscatter: bool,
+    /// `ExtendedLightPass`: the low fog changes the light of the sky on the ground. `starbreaker-nodes`, `planet_air_fog_sky.rs`, has the rule.
+    pub extended_light_pass: bool,
     /// `None`: the sun near the ground is the light of the star.
     pub sun_by_altitude: Option<SunByAltitude>,
     pub sun_halo: SunHalo,
@@ -204,6 +206,13 @@ pub struct SunHalo {
     /// How fast it gets weaker with the height of the camera.
     #[serde(rename(deserialize = "HeightScale"))]
     pub height_scale: f32,
+}
+
+impl Atmosphere {
+    /// The tint of the light that the low fog scatters down, or `None` where the fog leaves the light of the sky as it is.
+    pub(crate) fn sky_tint_under_fog(&self) -> Option<[f64; 3]> {
+        self.extended_light_pass.then(|| self.shading.inscatter_tint.map(f64::from))
+    }
 }
 
 /// `SunIntensityByAltitude`: the sun of this body gets brighter on the way down. `sun` has the rule. Heights are in kilometres.
@@ -504,6 +513,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             night_sky: atmosphere.night_sky,
             solar_irradiance: atmosphere.radiometry.solar_irradiance,
             new_multiscatter: atmosphere.raymarching.new_multiscatter,
+            extended_light_pass: atmosphere.extended_light_pass.is_some_and(|pass| pass.enabled),
             sun_by_altitude: atmosphere.sun_by_altitude.enabled.then_some(atmosphere.sun_by_altitude.rule),
             sun_halo: atmosphere.sun_halo,
         },

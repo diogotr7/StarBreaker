@@ -118,9 +118,9 @@ impl GroundFog {
         serde_json::from_value(part).map(Some)
     }
 
-    /// The fog for the nodes, which still need the path of the map and the empties. `radius` is that of the ground of the air in metres, `dims_sun` and `body_axes` are those
+    /// The fog for the nodes, which still need the path of the map and the empties. `radius` is that of the ground of the air in metres, `dims_sun`, `sky_tint` and `body_axes` are those
     /// of [`nodes::GroundFog`]. `None` for a fog that nobody sees. The error says which value has no meaning.
-    pub(super) fn nodes(&self, radius: f64, dims_sun: bool, body_axes: [[f64; 3]; 3]) -> Result<Option<nodes::GroundFog<'static>>, String> {
+    pub(super) fn nodes(&self, radius: f64, dims_sun: bool, sky_tint: Option<[f64; 3]>, body_axes: [[f64; 3]; 3]) -> Result<Option<nodes::GroundFog<'static>>, String> {
         let length = |kilometres: f32| f64::from(kilometres) * 1000.0 / radius;
         let coefficient = |beta: [f32; 3], gradient: FogGradient| beta.map(|channel| f64::from(channel) * f64::from(gradient.intensity) * GAME_RADIUS);
         let part = |name: &str, gradient: FogGradient, scatter: [f64; 3], extinction: [f64; 3]| {
@@ -157,6 +157,7 @@ impl GroundFog {
             mie_g: self.mie.g.into(),
             loss: (scale != 0.0).then(|| nodes::FogLoss { scale: scale.into(), slope: slope.into(), bias: bias.into(), turn: phase_shift.into() }),
             dims_sun,
+            sky_tint,
             sun_axes: [0; 3],
             body_axes,
         }))
@@ -183,7 +184,7 @@ pub(super) mod tests {
     const AXES: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
     fn nodes_of(part: Json) -> Result<Option<nodes::GroundFog<'static>>, String> {
-        GroundFog::parse(part).unwrap().unwrap().nodes(1e6, true, AXES)
+        GroundFog::parse(part).unwrap().unwrap().nodes(1e6, true, None, AXES)
     }
 
     fn near(got: f64, wanted: f64) {

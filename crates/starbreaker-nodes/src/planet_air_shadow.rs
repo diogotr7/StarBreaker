@@ -96,7 +96,7 @@ const PICKED_VECTORS: [&str; 2] = ["Picked Sunlight", "Picked Even Sunlight"];
 /// The inputs of a step of the air that only the shadow needs, before [`PICKED`].
 pub(crate) const PICK_INPUTS: [&str; 2] = ["Noise Seed", "Step"];
 
-/// The output of a step of the air after [`PICKED`]: where the next step starts.
+/// The last output of a step of the air on a body with clouds or low fog: where the next step starts.
 pub(crate) const START_AFTER: &str = "Start After";
 
 /// The inputs or outputs of a group with these names of [`PICKED`] and [`PICK_INPUTS`].
@@ -263,14 +263,16 @@ impl Builder<'_> {
         [sum, way, direct, even]
     }
 
-    /// In the group of a step of the air: the `start` of the next step, which waits for all that this step gives on. It adds nothing. Without it
+    /// In the group of a step of the air: the `start` of the next step, which waits for all that this step gives on: the light, what comes through and, with clouds, what it picks. It adds nothing. Without it
     /// Cycles leaves the picks of all steps to the end and holds the numbers of each: more than the 255 that it has room for, for the ground of an area of microTech and for its clouds. Then
     /// it draws the material as nothing, and only the log says so. With it the peak is 113 (WOR-5100, `--log cycles --log-level trace`).
-    pub(crate) fn start_after(&mut self, [light, through]: [SocketRef; 2], [sum, way, direct, even]: [SocketRef; PICKED.len()], start: SocketRef) -> SocketRef {
-        let seen = self.measure("DOT_PRODUCT", &[light.into(), through.into()], "");
-        let picked = self.measure("DOT_PRODUCT", &[direct.into(), even.into()], "");
-        let picked = self.number("MULTIPLY_ADD", &[sum.into(), way.into(), picked.into()], "");
-        let all = self.number("ADD", &[seen.into(), picked.into()], "");
+    pub(crate) fn start_after(&mut self, [light, through]: [SocketRef; 2], picked: Option<[SocketRef; PICKED.len()]>, start: SocketRef) -> SocketRef {
+        let mut all = self.measure("DOT_PRODUCT", &[light.into(), through.into()], "");
+        if let Some([sum, way, direct, even]) = picked {
+            let picked = self.measure("DOT_PRODUCT", &[direct.into(), even.into()], "");
+            let picked = self.number("MULTIPLY_ADD", &[sum.into(), way.into(), picked.into()], "");
+            all = self.number("ADD", &[all.into(), picked.into()], "");
+        }
         self.number("MULTIPLY_ADD", &[all.into(), 0.0.into(), start.into()], START_AFTER)
     }
 

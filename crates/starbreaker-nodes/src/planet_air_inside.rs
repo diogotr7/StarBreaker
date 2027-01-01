@@ -19,7 +19,7 @@
 //! of the step.
 //!
 //! On a body with clouds the three groups are there a second time, with the shadow of the clouds in the air ([`crate::planet_air_shadow`]).
-//! On a body with low fog each step has that too ([`crate::planet_air_fog`]). All directions are then in the axes of the body.
+//! On a body with low fog each step has that too ([`crate::planet_air_fog`]), and its length has a limit ([`crate::planet_air_steps`]). All directions are then in the axes of the body.
 
 use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue};
 use starbreaker_blend::PtrAlloc;
@@ -29,13 +29,15 @@ use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet_air::{side_of, AirSeen};
 use crate::planet_air_fog::{GroundFog, Scatters};
+use crate::planet_air_fog_sky::LightOverFog;
 use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS, START_AFTER};
+use crate::planet_air_steps::{limits, LimitedStep, LIMITED_INPUTS};
 use crate::planet_clouds_volume::SPREAD;
 use crate::planet_sun_glow::SunGlow;
 
 /// Chosen, not game data. With 12 steps the light is within about 1 % of the sum with 4000 steps, also from the ground up through all the
 /// air, and with 8 it is within 2.5 %.
-const STEPS: usize = 12;
+pub(crate) const STEPS: usize = 12;
 /// The size of a band of the image: heights of the sun, and heights over the ground.
 const SUN_HEIGHTS: usize = 128;
 const HEIGHTS: usize = 64;
@@ -140,7 +142,7 @@ impl AirInsideLayout {
     }
 }
 
-/// The inputs of the group of one step, in the order of its sockets.
+/// The inputs of the group of one step, in the order of its sockets. With low fog the first are [`LIMITED_INPUTS`].
 const STEP_INPUTS: [&str; 14] = [
     "From", "To", "Start", "Rate", "Lowest", "Radius Squared", "Along", "Sun Height", "To Sun", "Rayleigh Phase", "Mie Phase", "Mie Ramp", "Light", "Through",
 ];
@@ -152,7 +154,8 @@ const FOG_INPUTS: [&str; 4] = ["Camera", "Sight", "Loss Sun", "Fog Phase"];
 /// The inputs of the group of one step, before those of [`PICK_INPUTS`].
 fn step_inputs(air: &AirInside) -> Vec<(&'static str, SocketValue)> {
     let socket = |name, is_vector| (name, if is_vector { SocketValue::Vector([0.0; 3]) } else { SocketValue::Float(0.0) });
-    let own = STEP_INPUTS.into_iter().enumerate().map(|(index, name)| socket(name, index >= LIGHT_BEFORE));
+    let edges = if air.fog.is_some() { &LIMITED_INPUTS[..] } else { &STEP_INPUTS[..LIMITED_INPUTS.len()] };
+    let own = edges.iter().copied().chain(STEP_INPUTS.into_iter().skip(edges.len())).enumerate().map(|(index, name)| socket(name, index >= LIGHT_BEFORE));
     let of_fog = FOG_INPUTS.into_iter().enumerate().map(|(index, name)| socket(name, index < 3)).filter(|_| air.fog.is_some());
     own.chain(of_fog).collect()
 }
@@ -261,8 +264,10 @@ impl Library {
         let lowest = builder.number("MINIMUM", &[lowest.into(), way.into()], "Way To Lowest");
         let rest = builder.number("SUBTRACT", &[way.into(), lowest.into()], "");
         let [before, after] = [lowest, rest].map(|part| builder.number("SQRT", &[part.into()], ""));
-        let start = builder.number("MULTIPLY", &[before.into(), (-1.0).into()], "Start");
-        let rate = builder.number("ADD", &[before.into(), after.into()], "Rate");
+        let (mut start, rate): (Operand, _) = match air.fog {
+            Some(_) => (0.0.into(), after),
+            None => (builder.number("MULTIPLY", &[before.into(), (-1.0).into()], "Start").into(), builder.number("ADD", &[before.into(), after.into()], "Rate")),
+        };
 
         let seed = shade.map(|_| builder.scaled(sight.into(), SPREAD.into(), "Noise Seed"));
         let mut seen = [Operand::from([0.0; 3]), Operand::from([1.0; 3])];
@@ -270,14 +275,15 @@ impl Library {
             SocketValue::Vector(_) => [0.0; 3].into(),
             _ => 0.0.into(),
         }).collect::<Vec<_>>().try_into().expect("one for each");
-        let mut start = start;
+        let start_after = 2 + if shade.is_some() { PICKED.len() } else { 0 };
         for index in 0..STEPS {
             let node = builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[step], [0.0; 2]);
             builder.tree.node_mut(node).label = format!("Step {}", index + 1);
-            let [from, to] = [index, index + 1].map(|edge| Operand::from(edge as f64 / STEPS as f64));
+            let edges = if air.fog.is_some() { limits(index) } else { [index, index + 1].map(|edge| edge as f64 / STEPS as f64) };
+            let [from, to] = edges.map(Operand::from);
             let [light, through] = seen;
             let values: [Operand; STEP_INPUTS.len()] = [
-                from, to, start.into(), rate.into(), lowest.into(), radius_squared.into(), along.into(), sun_height.into(), to_sun.into(), rayleigh_phase.into(),
+                from, to, start, rate.into(), lowest.into(), radius_squared.into(), along.into(), sun_height.into(), to_sun.into(), rayleigh_phase.into(),
                 mie_phase.into(), ramp, light, through,
             ];
             values.into_iter().chain(of_fog.iter().copied()).enumerate().for_each(|(input, value)| builder.connect(value, (node, input)));
@@ -286,7 +292,9 @@ impl Library {
                 let more = [seed.into(), (index as f64).into()].into_iter().chain(picked);
                 more.enumerate().for_each(|(input, value)| builder.connect(value, (node, STEP_INPUTS.len() + of_fog.len() + input)));
                 picked = std::array::from_fn(|output| (node, 2 + output).into());
-                start = (node, 2 + PICKED.len());
+            }
+            if shade.is_some() || air.fog.is_some() {
+                start = (node, start_after).into();
             }
         }
         if let Some(shade) = &shade {
@@ -314,6 +322,9 @@ impl Library {
         if picks {
             inputs.extend([&PICK_INPUTS[..], &PICKED].into_iter().flat_map(picked_sockets));
             outputs.extend(picked_sockets(&PICKED));
+        }
+        let start_after = outputs.len();
+        if picks || air.fog.is_some() {
             outputs.push((START_AFTER, float));
         }
         let mut group = NodeGroup::new(ptrs, if picks { "SB Air Step With Shadow" } else { "SB Air Step" }, &inputs, &outputs);
@@ -323,21 +334,24 @@ impl Library {
         let [from, to, start, rate, lowest, radius_squared, along, sun_height, to_sun, rayleigh_phase, mie_phase, ramp, light, through] =
             std::array::from_fn(|index| (input, index));
 
-        let [from, to] = [from, to].map(|edge| {
-            let side = builder.number("MULTIPLY_ADD", &[edge.into(), rate.into(), start.into()], "");
-            let size = builder.number("ABSOLUTE", &[side.into()], "");
-            builder.number("MULTIPLY_ADD", &[side.into(), size.into(), lowest.into()], "Edge")
-        });
+        let fog_inputs = |index: usize| (input, STEP_INPUTS.len() + index);
+        let [from, to] = match &air.fog {
+            Some(fog) => {
+                let own = [from, to, start, rate, lowest];
+                let step = LimitedStep { own, radius_squared, along, camera: fog_inputs(0), sight: fog_inputs(1), loss_sun: fog_inputs(2) };
+                [start, self.end_of_step(&mut builder, air, fog, &step)]
+            }
+            None => [from, to].map(|edge| {
+                let side = builder.number("MULTIPLY_ADD", &[edge.into(), rate.into(), start.into()], "");
+                let size = builder.number("ABSOLUTE", &[side.into()], "");
+                builder.number("MULTIPLY_ADD", &[side.into(), size.into(), lowest.into()], "Edge")
+            }),
+        };
         let length = builder.number("SUBTRACT", &[to.into(), from.into()], "Length");
         let sum = builder.number("ADD", &[from.into(), to.into()], "");
         let way = builder.number("MULTIPLY", &[sum.into(), 0.5.into()], "Way To Middle");
 
-        let square = builder.number("MULTIPLY_ADD", &[along.into(), 2.0.into(), way.into()], "");
-        let square = builder.number("MULTIPLY_ADD", &[square.into(), way.into(), radius_squared.into()], "");
-        let radius = builder.number("SQRT", &[square.into()], "Radius");
-        let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
-        // As in the game, the air is not denser than at its ground.
-        let height = builder.number("MAXIMUM", &[height.into(), 0.0.into()], "Height");
+        let [square, radius, height] = builder.height_on_way(way, radius_squared, along);
         let sun_height = builder.number("MULTIPLY_ADD", &[to_sun.into(), way.into(), sun_height.into()], "");
         let sun_height = builder.number("DIVIDE", &[sun_height.into(), radius.into()], "Sun Height");
         let [rayleigh_light, mie_light, many] = self.light_inside(&mut builder, air, square, radius, sun_height);
@@ -354,7 +368,7 @@ impl Library {
         }
         let own = [(rayleigh[0], rayleigh_phase.into(), 1.0.into()), (mie[0], mie_phase.into(), ramp.into())].map(|(scatter, phase, even)| Scatters { scatter, phase, even });
         let in_fog = air.fog.map(|fog| {
-            let [camera, sight, loss_sun, phase] = std::array::from_fn(|index| (input, STEP_INPUTS.len() + index));
+            let [camera, sight, loss_sun, phase] = std::array::from_fn(fog_inputs);
             let place = builder.scaled(sight.into(), way.into(), "");
             let place = builder.vector("ADD", &[camera.into(), place.into()], "Place");
             let here = self.fog_at(&mut builder, &fog, place, height, loss_sun.into());
@@ -390,6 +404,7 @@ impl Library {
         let through = builder.vector("MULTIPLY", &[through.into(), lets.into()], "Through After");
         builder.link(light, (output, 0));
         builder.link(through, (output, 1));
+        let mut all_picked = None;
         if picks {
             // The light of the night is not that of the sun, so this is the band of the Mie part for both.
             let sun = builder.vector("MULTIPLY", &[weight.into(), mie_light.into()], "");
@@ -399,8 +414,11 @@ impl Library {
             let before = std::array::from_fn(|index| (input, first_pick + PICK_INPUTS.len() + index));
             let picked = builder.pick_step([seed, step], before, &SunlitStep { way, direct, even });
             picked.into_iter().enumerate().for_each(|(index, value)| builder.link(value, (output, 2 + index)));
-            let start = builder.start_after([light, through], picked, start);
-            builder.link(start, (output, 2 + PICKED.len()));
+            all_picked = Some(picked);
+        }
+        if picks || air.fog.is_some() {
+            let next = builder.start_after([light, through], all_picked, if air.fog.is_some() { to } else { start });
+            builder.link(next, (output, start_after));
         }
         arrange(&mut group.tree);
         self.insert(group, None)
@@ -434,10 +452,10 @@ impl Library {
                 builder.scaled(sun.into(), part.into(), "Sun With Soft Edge")
             }
         };
-        let Some(fog) = air.fog.filter(|fog| fog.dims_sun) else { return [sun, sky] };
+        let Some(fog) = air.fog else { return [sun, sky] };
         let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
         let height = builder.number("MAXIMUM", &[height.into(), 0.0.into()], "Height");
-        [self.sun_under_fog(builder, &fog, [position, height, sun_height, sun], shell), sky]
+        self.light_under_fog(builder, &fog, [position, height], LightOverFog { sun, sky, sun_height }, shell)
     }
 }
 
@@ -493,13 +511,28 @@ impl Builder<'_> {
         self.number("MINIMUM", &[ramp.into(), 1.0.into()], "Mie Ramp").into()
     }
 
+    /// The square of the radius, the radius and the height over the ground at this length of the way.
+    pub(crate) fn height_on_way(&mut self, way: SocketRef, radius_squared: SocketRef, along: SocketRef) -> [SocketRef; 3] {
+        let square = self.number("MULTIPLY_ADD", &[along.into(), 2.0.into(), way.into()], "");
+        let square = self.number("MULTIPLY_ADD", &[square.into(), way.into(), radius_squared.into()], "");
+        let radius = self.number("SQRT", &[square.into()], "Radius");
+        let height = self.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
+        // As in the game, the air is not denser than at its ground.
+        [square, radius, self.number("MAXIMUM", &[height.into(), 0.0.into()], "Height")]
+    }
+
     fn absorbs(&mut self, height: SocketRef, layer: &AirLayer) -> SocketRef {
+        let density = self.absorption(height, layer);
+        self.scaled(layer.extinction.into(), density.into(), "")
+    }
+
+    /// The density of the layer at this height.
+    pub(crate) fn absorption(&mut self, height: SocketRef, layer: &AirLayer) -> SocketRef {
         let place = self.number("MULTIPLY_ADD", &[height.into(), (1.0 / layer.half_thickness).into(), (-layer.height / layer.half_thickness).into()], "");
         let place = self.number("ABSOLUTE", &[place.into()], "");
         let place = self.number("POWER", &[place.into(), 2.5.into()], "");
         let place = self.number("MULTIPLY", &[place.into(), (-6.0).into()], "");
-        let density = self.number("EXPONENT", &[place.into()], "Absorption");
-        self.scaled(layer.extinction.into(), density.into(), "")
+        self.number("EXPONENT", &[place.into()], "Absorption")
     }
 }
 

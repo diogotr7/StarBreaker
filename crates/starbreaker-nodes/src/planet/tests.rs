@@ -30,7 +30,7 @@ impl Picture {
     }
 
     /// Linear filtering between the centres of the texels, with `v` up.
-    fn sample(&self, [u, v]: [f64; 2], repeats: bool) -> [f64; 3] {
+    pub(crate) fn sample(&self, [u, v]: [f64; 2], repeats: bool) -> [f64; 3] {
         let [(left, right, across), (bottom, top, up)] = [0, 1].map(|axis| {
             let size = self.size[axis] as i64;
             let place = [u, v][axis] * size as f64 - 0.5;

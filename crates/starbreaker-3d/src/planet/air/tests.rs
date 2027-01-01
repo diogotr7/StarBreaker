@@ -19,6 +19,7 @@ fn atmosphere() -> Atmosphere {
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
         solar_irradiance: false,
         new_multiscatter: true,
+        extended_light_pass: false,
         sun_by_altitude: None,
         sun_halo: SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 },
     }
@@ -116,6 +117,7 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
         solar_irradiance: false,
         new_multiscatter: true,
+        extended_light_pass: false,
         sun_by_altitude: None,
         sun_halo: SunHalo { intensity: 0.02, g: 0.97, height_scale: 1.25 },
     };
