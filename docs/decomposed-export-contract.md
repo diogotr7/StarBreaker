@@ -3866,7 +3866,8 @@ The two lower bands of `air.light` are for the package of a whole body: no mater
 To water, and to what a surface reflects, comes the even light of the sky, `air.sky`, also on a body with clouds. That was not compared with the game.
 
 The game does the same with a picture of all directions around the camera (a light probe), which takes the place of its sky light on the ground. It makes that picture from time to time, so
-it can be older than the frame: in one frame of microTech it was from before the shadow of the clouds was there, and was 1.2 to 1.4 times as bright from above as in a frame 7.5 minutes later. The package has no such delay.
+it can be older than the frame. In one frame of microTech the numbers fit a picture from before the shadow of the clouds was there (nobody saw the game make it): from above it was 1.35 (red), 1.23 (green)
+and 1.08 (blue) times as bright as in a frame 7.5 minutes later. The package has no such delay.
 The table for many times scattered light in `air.inside` has the clouds in the air, and that of `air.sky` has not. So also at a clear place of a body with clouds the light from all around is a little less blue than `air.sky`:
 on flat ground 0.060, 0.097, 0.122 and not 0.061, 0.111, 0.179 on microTech.
 
