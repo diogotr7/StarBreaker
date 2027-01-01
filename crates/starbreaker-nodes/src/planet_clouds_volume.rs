@@ -35,7 +35,7 @@ use crate::surface::TextureFile;
 /// The steps along the line of sight. Chosen, not game data (WOR-4976).
 const STEPS: usize = 32;
 /// Cycles has room for 255 numbers of the nodes. If there are more, it draws the material as nothing, and only the log says so. A step that
-/// waits for the one before it takes no more room with more steps: the peak is 80 with four octaves of light (WOR-4999, `--log cycles --log-level trace`). The
+/// waits for the one before it takes no more room with more steps: the peak is 88 with four octaves of light and the shadow in the air (WOR-5019, `--log cycles --log-level trace`). The
 /// limit stays as the guard for the time of a render.
 const MOST_STEPS: usize = 32;
 const _: () = assert!(STEPS <= MOST_STEPS);
