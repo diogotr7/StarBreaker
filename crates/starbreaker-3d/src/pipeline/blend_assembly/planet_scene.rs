@@ -497,6 +497,22 @@ mod tests {
         assert!(cloudy.list(shell.data, layout("Object").offset("constraints")).is_empty(), "its own rotation moves the clouds");
         assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
 
+        // A camera in the air and one outside it have their own switch. The data of a material follows it in the file.
+        let mut material = String::new();
+        let mut switches = Vec::new();
+        for block in cloudy.blocks() {
+            if block.code == *b"MA\0\0" {
+                material = block.id_name().to_string();
+            }
+            let path = ["[\"clouds_3d\"]\0", "[\"clouds_3d_space\"]\0"].into_iter().find(|path| block.data.starts_with(path.as_bytes()));
+            switches.extend(path.map(|path| (material.clone(), path.trim_end_matches('\0'))));
+        }
+        switches.sort();
+        assert_eq!(switches.iter().map(|(material, path)| (material.as_str(), *path)).collect::<Vec<_>>(), [
+            ("moon1 Clouds", "[\"clouds_3d_space\"]"), ("moon1 Clouds Ceiling", "[\"clouds_3d\"]"), ("moon1 Clouds Floor", "[\"clouds_3d\"]"),
+            ("moon1 Clouds Space", "[\"clouds_3d_space\"]"),
+        ]);
+
         // Only clouds that move have a time.
         let times = |file: &BlendFile| {
             let field = |name: &str| layout("IDProperty").offset(name);
@@ -506,11 +522,11 @@ mod tests {
             // A double takes the place of the two whole numbers.
             properties.iter().map(|property| (cstr(property.data, field("name"), 64).to_owned(), property.data[field("data.val")..][..8].to_vec())).collect::<Vec<_>>()
         };
-        let on = ("clouds_3d".to_owned(), 1.0_f64.to_le_bytes().to_vec());
-        assert_eq!(times(&cloudy), [on.clone(), ("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
+        let [in_air, in_space] = [("clouds_3d", 1.0_f64), ("clouds_3d_space", 0.0)].map(|(name, value)| (name.to_owned(), value.to_le_bytes().to_vec()));
+        assert_eq!(times(&cloudy), [in_air.clone(), in_space.clone(), ("cloud_time".to_owned(), 0.0_f64.to_le_bytes().to_vec())]);
         let calm = BodySurface::Planet(PlanetBody { clouds: Some(PlanetClouds { turns_per_second: None, ..clouds }), ..planet });
         let calm = BlendFile::parse(&PlanetScene { surface: calm, ..scene.clone() }.write().unwrap()).unwrap();
-        assert_eq!(times(&calm), [on]);
+        assert_eq!(times(&calm), [in_air, in_space]);
 
         let of = |data: &[u8]| -> Vec<u64> {
             let entries = cloudy.list(data, layout("Collection").offset("gobject"));

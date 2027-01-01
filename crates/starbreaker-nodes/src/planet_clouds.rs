@@ -26,7 +26,7 @@
 //! The object can turn, and the clouds drift. For that reason the way to the sun comes from three empties, as in
 //! [`crate::planet_water`].
 //!
-//! In Cycles the camera sees the volume ([`crate::planet_clouds_volume`]) in place of this layer, if the user has not turned that off. The cloud time turns
+//! In Cycles the camera sees the volume ([`crate::planet_clouds_volume`]) in place of this layer if [`CloudControls::volume`] is on. The cloud time turns
 //! the whole layer. The stencil and the type offset do not turn in the game, so the layer is only about right at other times than 0.
 
 use std::f64::consts::{E, PI};

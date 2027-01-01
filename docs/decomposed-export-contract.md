@@ -3871,7 +3871,12 @@ A fixed wind also leans both noises. It does not depend on the time, see [Clouds
 In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Drivers in the materials of the clouds read it: give it keyframes, and the clouds move.
 The volume follows the two steps above. The flat layer, and so the shadow, turns as a whole, which is only close.
 
-**Fast setting.** The custom property `clouds_3d` of `<body> Clouds` is 1. **Set it to 0 and the camera sees the flat layer again**, which renders much faster but shows nothing to a camera inside the air.
+**Flat or 3D.** Two custom properties of `<body> Clouds` say what a camera in Cycles sees:
+
+| Property | For a camera | Start | 1 | 0 |
+|---|---|---|---|---|
+| `clouds_3d` | in the air | 1 | the volume | no clouds: the flat layer shows nothing from inside. Much faster |
+| `clouds_3d_space` | outside the air | 0 | the volume, which still shows a regular pattern | the flat layer |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
 
@@ -3970,7 +3975,7 @@ in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
 |---|---|---|
 | `<body> Clouds Floor` | in the air | the clouds in front of a sphere at the bottom of the layer |
 | `<body> Clouds Ceiling` | in the air | the clouds in front of a sphere at the top of the layer that the floor does not have |
-| `<body> Clouds Space` | outside the air | all clouds of the line |
+| `<body> Clouds Space` | outside the air | all clouds of the line, if `clouds_3d_space` is 1 |
 
 - There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. **Cycles has no room for more steps**: the render then ends at once, and only the log says so.
 - Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.

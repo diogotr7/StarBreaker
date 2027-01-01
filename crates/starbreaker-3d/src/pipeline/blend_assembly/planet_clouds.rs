@@ -6,7 +6,8 @@
 //! the property [`CLOUD_TIME`].
 //!
 //! The shell is the clouds as a flat layer, for shadows, for EEVEE and as the fast setting. It has three children that show a camera in Cycles the
-//! clouds as a volume (`starbreaker_nodes`, `planet_clouds_volume.rs`). [`CLOUD_VOLUME`] on the shell is the switch between the two.
+//! clouds as a volume (`starbreaker_nodes`, `planet_clouds_volume.rs`). Two properties of the shell are the switches between the two: [`CLOUD_VOLUME`] for a
+//! camera in the air and [`CLOUD_VOLUME_SPACE`] for one outside it.
 
 use starbreaker_blend::{
     IdPropValue, PtrAlloc, OB_HIDE_DIFFUSE, OB_HIDE_GLOSSY, OB_HIDE_SHADOW, OB_HIDE_TRANSMISSION, OB_HIDE_VOLUME_SCATTER,
@@ -26,8 +27,11 @@ const NO_COLOR: i8 = -1;
 
 /// The cloud time in seconds, a custom property of the shell. The add-on and the materials of the clouds read this name.
 pub(super) const CLOUD_TIME: &str = "cloud_time";
-/// 1 if the camera sees the clouds as a volume, 0 for the flat layer: a custom property of the shell.
+/// 1 if a camera in the air sees the clouds as a volume, 0 if it sees none: a custom property of the shell.
 pub(super) const CLOUD_VOLUME: &str = "clouds_3d";
+/// 1 if a camera outside the air sees the clouds as a volume, 0 for the flat layer: a custom property of the shell. It starts at 0, because the
+/// volume shows a regular pattern from there (WOR-5011).
+pub(super) const CLOUD_VOLUME_SPACE: &str = "clouds_3d_space";
 /// Only the camera sees the volume: all other rays have the flat layer.
 const ONLY_CAMERA: i16 = OB_HIDE_DIFFUSE | OB_HIDE_GLOSSY | OB_HIDE_TRANSMISSION | OB_HIDE_VOLUME_SCATTER | OB_HIDE_SHADOW;
 
@@ -90,7 +94,7 @@ impl PlanetScene<'_> {
     ) -> Result<Vec<u64>, Error> {
         let [mesh, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
         let name = format!("{} Clouds", self.body);
-        let mut properties = vec![(CLOUD_VOLUME.to_owned(), IdPropValue::Double(1.0))];
+        let mut properties = vec![(CLOUD_VOLUME.to_owned(), IdPropValue::Double(1.0)), (CLOUD_VOLUME_SPACE.to_owned(), IdPropValue::Double(0.0))];
         properties.extend(clouds.turns_per_second.map(|_| (CLOUD_TIME.to_owned(), IdPropValue::Double(0.0))));
         let shell = SceneObject { parent: sun.body, properties, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
         let sun_axes = self.write_sun_axes(&name, shell, sun.lamp, ptrs, blocks);
@@ -115,7 +119,8 @@ impl PlanetScene<'_> {
             phases: clouds.phases,
             sun_shell: sun.air_shell,
             sun_axes,
-            controls,
+            // Only a camera outside the air sees the outer side of this shell.
+            controls: CloudControls { volume: CLOUD_VOLUME_SPACE, ..controls },
         });
         let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
         material.hide_from_light_samples(ptrs);
@@ -151,11 +156,12 @@ impl PlanetScene<'_> {
         let meters = volume.air.ground_radius * METERS_PER_UNIT / density.ground;
         let [bottom, top] = density.layer.map(|radius| radius * meters);
         CloudSide::ALL.into_iter().map(|side| {
-            let (part, radius) = match side {
-                CloudSide::Floor => ("Floor", bottom),
-                CloudSide::Ceiling => ("Ceiling", radius_around(top)),
-                CloudSide::Space => ("Space", outer),
+            let (part, radius, switch) = match side {
+                CloudSide::Floor => ("Floor", bottom, CLOUD_VOLUME),
+                CloudSide::Ceiling => ("Ceiling", radius_around(top), CLOUD_VOLUME),
+                CloudSide::Space => ("Space", outer, CLOUD_VOLUME_SPACE),
             };
+            let volume = CloudVolume { controls: CloudControls { volume: switch, ..volume.controls }, ..volume };
             let name = format!("{} Clouds {part}", self.body);
             let [mesh, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
             let object = SceneObject { parent: layer, hidden_from: ONLY_CAMERA, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
