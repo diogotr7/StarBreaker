@@ -7,7 +7,7 @@
 //! expression simple (no Python calls), so it also runs with scripts turned off.
 //!
 //! Blender's `driver_add` gives the curve of a driver two keys that map each value to
-//! itself. These curves have them too.
+//! itself. These curves have them too, except those of [`ObjectDrivers::through_curves`].
 
 use super::write::{neighbours, write_text};
 use super::{check_text, NodeTree, NodeTreeError, SocketRef};
@@ -30,6 +30,10 @@ const IDENTITY_KEYS: [f32; 2] = [0.0, 1.0];
 /// `BEZT_IPO_BEZ`; `HD_AUTO_ANIM`; `SELECT`; the easing numbers of a new key.
 const KEY_BEZIER: i8 = 2;
 const HANDLE_AUTO_CLAMPED: i8 = 4;
+/// `BEZT_IPO_LIN`; `HD_VECT`; `FCURVE_EXTRAPOLATE_CONSTANT`.
+const KEY_LINEAR: i8 = 1;
+const HANDLE_VECTOR: i8 = 2;
+const EXTRAPOLATE_CONSTANT: i16 = 0;
 const KEY_SELECTED: i8 = 1;
 const KEY_BACK: f32 = 1.70158;
 const KEY_AMPLITUDE: f32 = 0.8;
@@ -65,6 +69,8 @@ pub struct Driver {
     driven: Driven,
     expression: String,
     variables: Vec<(DriverVariable, [u64; 2])>,
+    /// The curve that the value goes through: straight lines between these points. Empty: the value stays as it is.
+    points: Vec<[f32; 2]>,
     /// `AnimData` (only the first driver's is used), `FCurve`, its path, `ChannelDriver`, its keys.
     ptrs: [u64; 5],
 }
@@ -74,6 +80,7 @@ impl Driver {
         Self {
             driven,
             expression: expression.to_string(),
+            points: Vec::new(),
             ptrs: std::array::from_fn(|_| ptrs.alloc()),
             variables: variables.into_iter().map(|v| (v, std::array::from_fn(|_| ptrs.alloc()))).collect(),
         }
@@ -157,6 +164,15 @@ impl ObjectDrivers {
         Self(paths.iter().map(|path| Driver::new(ptrs, Driven::Property(path), expression, vec![variable.clone()])).collect())
     }
 
+    /// Drive each property by a variable that goes through a curve: straight lines between its points, and level after its ends.
+    pub fn through_curves(ptrs: &mut PtrAlloc, curves: Vec<(&'static str, DriverVariable, Vec<[f32; 2]>)>) -> Self {
+        let driver = |(path, variable, points): (_, DriverVariable, _)| {
+            let expression = variable.name.clone();
+            Driver { points, ..Driver::new(ptrs, Driven::Property(path), &expression, vec![variable]) }
+        };
+        Self(curves.into_iter().map(driver).collect())
+    }
+
     /// The address of the `AnimData`, for `Object.adt`.
     pub fn anim_data_ptr(&self) -> u64 {
         self.0.first().map_or(0, Driver::anim_data_ptr)
@@ -178,22 +194,27 @@ fn write_anim_data(out: &mut dyn crate::BlendSink, drivers: &[Driver], tree: Opt
     for (i, driver) in drivers.iter().enumerate() {
         let [_, curve_ptr, path_ptr, driver_ptr, keys_ptr] = driver.ptrs;
         let (prev, next) = neighbours(&curves, i);
+        let (keys, extend): (Vec<Record>, _) = match driver.points.as_slice() {
+            [] => (IDENTITY_KEYS.map(identity_key).into(), EXTRAPOLATE_LINEAR),
+            points => (points.iter().map(|point| linear_key(*point)).collect(), EXTRAPOLATE_CONSTANT),
+        };
+        let count = keys.len();
         let mut curve = Record::new("FCurve");
         curve
             .ptr("next", next)
             .ptr("prev", prev)
             .ptr("driver", driver_ptr)
             .ptr("bezt", keys_ptr)
-            .i32("totvert", IDENTITY_KEYS.len() as i32)
-            .i32("active_keyframe_index", IDENTITY_KEYS.len() as i32 - 1)
+            .i32("totvert", count as i32)
+            .i32("active_keyframe_index", count as i32 - 1)
             .i16("flag", CURVE_FLAG)
-            .i16("extend", EXTRAPOLATE_LINEAR)
+            .i16("extend", extend)
             .i8("auto_smoothing", SMOOTH_CONTINUOUS)
             .ptr("rna_path", path_ptr);
         curve.write(out, b"DATA", curve_ptr);
         write_text(out, path_ptr, &driver.rna_path(tree));
-        let keys: Vec<u8> = IDENTITY_KEYS.iter().flat_map(|value| identity_key(*value).into_bytes()).collect();
-        write_block(out, b"DATA", layout("BezTriple").sdna_index, keys_ptr, IDENTITY_KEYS.len() as u32, &keys);
+        let keys: Vec<u8> = keys.into_iter().flat_map(Record::into_bytes).collect();
+        write_block(out, b"DATA", layout("BezTriple").sdna_index, keys_ptr, count as u32, &keys);
 
         let variables: Vec<u64> = driver.variables.iter().map(|(_, ptrs)| ptrs[0]).collect();
         let mut channel = Record::new("ChannelDriver");
@@ -220,6 +241,13 @@ fn identity_key(value: f32) -> Record {
         .f32("back", KEY_BACK)
         .f32("amplitude", KEY_AMPLITUDE)
         .f32("period", KEY_PERIOD);
+    key
+}
+
+/// A key with a straight line to the next one, which does not use the handles.
+fn linear_key([x, y]: [f32; 2]) -> Record {
+    let mut key = identity_key(0.0);
+    key.floats("vec", &[x, y, 0.0].repeat(3)).i8("ipo", KEY_LINEAR).i8("h1", HANDLE_VECTOR).i8("h2", HANDLE_VECTOR);
     key
 }
 

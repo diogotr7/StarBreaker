@@ -3673,7 +3673,7 @@ rest. All lengths are in metres.
 | `display` | How the scene is shown, see [Display](#display). |
 | `display.default` | The display that the file opens with: `"game"`. |
 | `display.chart` | `source`, the game file, and `image`, the exported one. `entity`, `container`, `priority` and `radius` say where the chart comes from; `entity` is `null` for the chart of the engine. |
-| `display.light_on_ground` | Luminance of the light at the place, in the unit of the game: one half of the light meter. |
+| `display.light_on_ground` | Luminance of the light at the place for the camera and the sun of the package, in the unit of the game: one half of the light meter. |
 | `area` | The package of an area only, see [Area of the ground](#area-of-the-ground). |
 | `camera` | `position`, `target` and `up` from the centre of the body in the axes of the star system; `lens_mm`, `sensor_width_mm`, `resolution` in pixels, `clip_start`, `clip_end`. |
 
@@ -4198,8 +4198,12 @@ renders and for the 3D views in the rendered mode.
 - **One switch.** The compositor tree `Display` has a Switch node `Game Display or AgX`. On, the default, is the display of the game. Off is the AgX view of a new Blender
   file, equal to it within 0.01 of 255. No other setting changes: with the switch off the scene keeps the view transform `Standard`, because the tree takes its effect back.
 - **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
-  `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). It is a number for
-  the camera and the sun of the package: it does **not** follow when you turn the sun, change its strength or move the camera.
+  `display.light_on_ground`, the input `Light On Ground` of the node `Game Display`. In the scene it follows the lamp `Sun` when you turn it or change its
+  strength (WOR-5079). It does **not** follow the colour of the lamp, and it stays the number for the camera of the package when you move or turn the camera.
+- **How it follows the lamp.** A driver gives `(a + b * x + c * y + d * (x * x - y * y) + e * 2 * x * y) * strength`, where `(x, y, z)` is the way to the sun. `a` to `e` are the
+  custom properties `meter_light`, `meter_light_x`, `meter_light_y`, `meter_light_xx_yy` and `meter_light_xy` of `Sun`; each has a driver with a curve over `z`, the sine of the
+  height of the sun. It has no Python call, so it needs no add-on and works with scripts turned off. At the sun of the package it gives `display.light_on_ground`; at another sun it is within 1 % of the rule below.
+  `Sun` must keep the scale 1. A package from before WOR-5079 has the fixed number. To type in a number of your own, delete the driver of the input first.
 - **Light on the ground** (WOR-5032, `crates/starbreaker-3d/src/planet/light_meter.rs`). The game measures a small ball in the scene, and the side to the camera counts more.
   Of a light from the direction `l` it takes the part `1/4 + c·l / 6`, where `c` is the way from the scene to the camera: 1/12 to 5/12. For an area the lights are the sun
   through the air at the height of the camera, and the ground and the sky on all sides of the camera. The ground has its hills and its far colours, in the

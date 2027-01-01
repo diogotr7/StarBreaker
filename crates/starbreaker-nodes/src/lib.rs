@@ -108,7 +108,7 @@ pub use builder::is_set_to as has_setting;
 pub use card::{Canvas, PROP_HOLO_VOLUME_ID};
 pub use controls::{FaceControls, MaterialControls};
 pub use data::{FIXED_GROUPS_JSON, NODE_CATALOGUE_JSON};
-pub use display::{Display, DISPLAY_SWITCH, DISPLAY_TREE, GAME_DISPLAY};
+pub use display::{lamp_followers, Display, SunStep, DISPLAY_SWITCH, DISPLAY_TREE, GAME_DISPLAY};
 pub use emit::{object_value_attribute, BOX_AXIS_ATTRIBUTES, BOX_POINT_ATTRIBUTE, BOX_SIZE_ATTRIBUTE, UNPACKED_COLOR_ALPHA_ATTRIBUTE, UNPACKED_COLOR_ATTRIBUTE};
 pub use face_modifiers::{glass_panes_group, nodraw_faces_group, zones_group, GLASS_PANES_MODIFIER, NODRAW_FACES_MODIFIER, ZONES_MODIFIER};
 pub use far_texture::UV_DENSITY_ATTRIBUTE;
@@ -139,7 +139,7 @@ pub use planet_water::Water;
 pub use probe::{probe_tree, AmbientLight, BoxProbe, FogLight, FogProbe, ProbeFrame};
 pub use mesh_data::{MeshData, VertexLayer};
 pub use mesh_object::{
-    new_mesh, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_RENDER, HIDE_SHADOW, HIDE_TRANSMISSION, HIDE_VIEWPORT, HIDE_VOLUME,
+    new_mesh, Follower, MeshObject, SceneObject, Shape, Shows, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_RENDER, HIDE_SHADOW, HIDE_TRANSMISSION, HIDE_VIEWPORT, HIDE_VOLUME,
 };
 pub use names::{region_key, PROP_EMITTER_VERSION, PROP_VARIANT_KEY};
 pub use scene_value::SceneValue;

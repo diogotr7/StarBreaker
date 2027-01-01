@@ -186,6 +186,7 @@ mod tests {
             SceneObject {
                 name, shows, parent, location: [0.0; 3], rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false,
                 properties: Vec::new(),
+                followers: Vec::new(),
             }
             .write(&mut ptrs, &mut out)
         };

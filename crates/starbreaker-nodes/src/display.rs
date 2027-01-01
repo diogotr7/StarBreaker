@@ -10,12 +10,13 @@
 //!
 //! Lengths are in pixels of the picture. The compositor of Blender 5.1 has no node for the brightest pixel ([`Builder::brightest_part`]).
 
-use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue, TreeKind};
+use starbreaker_blend::node_tree::{DriverVariable, NodeGroup, SocketRef, SocketValue, TreeKind};
 use starbreaker_blend::PtrAlloc;
 
 use crate::builder::{default_name, Builder, Constant, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::{ImageKind, Library};
+use crate::mesh_object::Follower;
 use crate::planet::LINEAR;
 
 /// The group with the display of the game, the tree of the scene and its switch.
@@ -53,11 +54,36 @@ pub struct Display<'a> {
     pub chart: &'a str,
     /// The mean luminance of the light at the place, in the unit of the picture: the other half of the meter.
     pub light_on_ground: f64,
+    /// The same for each place of the sun lamp, from the lowest sun to the highest.
+    pub by_sun: &'a [SunStep],
+}
+
+/// The light on the ground for a sun lamp of the strength 1 at one height. With `(x, y, height)` as the way to the sun, of the length 1, it is the sum of
+/// the `parts` times 1, `x`, `y`, `x * x - y * y` and `2 * x * y`. Between two steps each part goes along a straight line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SunStep {
+    pub height: f64,
+    pub parts: [f64; 5],
+}
+
+/// The custom properties of the sun lamp with the parts of its [`SunStep`], and their paths.
+const LAMP_PARTS: [(&str, &str); 5] = [
+    ("meter_light", "[\"meter_light\"]"), ("meter_light_x", "[\"meter_light_x\"]"), ("meter_light_y", "[\"meter_light_y\"]"),
+    ("meter_light_xx_yy", "[\"meter_light_xx_yy\"]"), ("meter_light_xy", "[\"meter_light_xy\"]"),
+];
+/// The way to the sun in the matrix of the lamp: a lamp shines along its -Z.
+const LAMP_WAY: [&str; 3] = ["matrix_world[2][0]", "matrix_world[2][1]", "matrix_world[2][2]"];
+
+/// What the sun lamp of the scene needs, so that the light on the ground of [`Library::display_tree`] follows it.
+pub fn lamp_followers(by_sun: &[SunStep]) -> Vec<Follower> {
+    let curve = |part: usize| by_sun.iter().map(|step| [step.height, step.parts[part]].map(|value| value as f32)).collect();
+    LAMP_PARTS.iter().enumerate().map(|(part, (name, path))| Follower { name, path, follows: LAMP_WAY[2], curve: curve(part) }).collect()
 }
 
 impl Library {
-    /// The compositor tree of the scene at the address `scene`, with the display of the game on. Gives its address.
-    pub fn display_tree(&mut self, ptrs: &mut PtrAlloc, scene: u64, display: &Display) -> u64 {
+    /// The compositor tree of the scene at the address `scene`, with the display of the game on. `lamp` is the sun lamp, an object with the
+    /// [`lamp_followers`]; without one the light on the ground stays as it is. Gives the address of the tree.
+    pub fn display_tree(&mut self, ptrs: &mut PtrAlloc, scene: u64, lamp: Option<u64>, display: &Display) -> u64 {
         let game = self.game_display(ptrs, display.chart);
         let color = SocketValue::Color([0.0, 0.0, 0.0, 1.0]);
         let mut group = NodeGroup::new(ptrs, DISPLAY_TREE, &[], &[("Image", color)]);
@@ -72,6 +98,13 @@ impl Library {
         builder.tree.node_mut(shown).label = GAME_DISPLAY.into();
         builder.link(image, (shown, 0));
         builder.set_input((shown, 1), Constant::Float(display.light_on_ground));
+        if let Some(lamp) = lamp {
+            // No function in the expression, so it also runs with scripts off.
+            let [a, b, c, d, e] = LAMP_PARTS.map(|(_, path)| path);
+            let variables = [("a", a), ("b", b), ("c", c), ("d", d), ("e", e), ("x", LAMP_WAY[0]), ("y", LAMP_WAY[1]), ("strength", "data.energy")]
+                .map(|(name, path)| DriverVariable { name: name.into(), object: Some(lamp), data_path: path.into(), fallback: None });
+            builder.tree.drive_input(builder.ptrs, (shown, 1), "(a + b * x + c * y + d * (x * x - y * y) + e * 2 * x * y) * strength", variables.into());
+        }
 
         let agx = builder.view_transform(image, "AgX", false);
         let agx = builder.view_transform(agx, "Standard", true);
@@ -353,7 +386,7 @@ mod tests {
 
     fn library() -> Library {
         let mut library = Library::default();
-        library.display_tree(&mut PtrAlloc::new(0x1000), 0x77, &Display { chart: CHART, light_on_ground: 9.0 });
+        library.display_tree(&mut PtrAlloc::new(0x1000), 0x77, Some(0x88), &Display { chart: CHART, light_on_ground: 9.0, by_sun: &[] });
         library
     }
 
