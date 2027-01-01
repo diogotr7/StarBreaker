@@ -183,7 +183,7 @@ Game 5.0 changed one thing, the compensation curve. All the other constants are 
 
 `auto_exposure.ExposureParams()` has the whole rule of 5.0 (`metered_log_lum`). The light on the surfaces comes
 from the scene: a planet package has it as a number, the input `Light On Ground` of the display in its compositor
-(WOR-5018). Any other scene does not have it. There the metered value is the upper limit of mode 3,
+(WOR-5018), and the number follows the sun lamp of the scene (WOR-5079). Any other scene does not have it. There the metered value is the upper limit of mode 3,
 `logLumAvg + 1`. Checked with the stored states of 44 game frames:
 
 - `logLumAvg` from the game's own histogram: error under 2e-6 on all 44.

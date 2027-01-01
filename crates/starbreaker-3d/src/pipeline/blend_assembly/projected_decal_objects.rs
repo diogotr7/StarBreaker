@@ -248,6 +248,7 @@ impl Maker<'_> {
             index: 0,
             wire: false,
             properties,
+            followers: Vec::new(),
         };
         let ptr = object.write(self.ptrs, &mut self.made.blocks);
         self.made.objects.push((ptr, instance.is_interior));
@@ -374,6 +375,7 @@ fn write_empty(paints: &[FoundDecals], index: usize, ptrs: &mut PtrAlloc, out: &
         index: 0,
         wire: false,
         properties,
+        followers: Vec::new(),
     };
     empty.write(ptrs, out)
 }

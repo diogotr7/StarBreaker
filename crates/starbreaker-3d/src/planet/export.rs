@@ -21,7 +21,7 @@ use super::area_export::{AreaGround, area_package, euler};
 use super::chart::chart_at;
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
-use super::light_meter::share;
+use super::light_meter::{by_sun, share};
 use super::object_export::ObjectFiles;
 use super::sea::{Sea, SeaLook, SeaPart};
 use super::shot::{LENS_MM, PICTURE, SENSOR_WIDTH_MM, Shot, facing};
@@ -143,11 +143,22 @@ fn export(
     }).transpose()?;
     let sun_color = air.sun_color.to_array();
     // The camera looks at the origin of the scene. From space there is no air in front of the sun, and the body is less than 1 % of the light.
+    let in_space = |sun: DVec3| DVec3::splat(share(shot.position.normalize(), sun));
     let on_ball = match &area {
         Some((_, area)) => area.meter_light(&air, planet.air_radius()),
-        None => DVec3::splat(share(shot.position.normalize(), sun_direction)),
+        None => in_space(sun_direction),
     };
     let light_on_ground = METER.dot(sky.sun.light() * on_ball);
+    // For a lamp of the strength 1: see `Sun::lamp_strength`.
+    let in_meter = METER * DVec3::from_array(sky.sun.color) / std::f64::consts::PI;
+    let own = (sun_direction, light_on_ground / sky.sun.lamp_strength());
+    let sun_steps = match &area {
+        Some((_, area)) => {
+            let lights = area.meter_lights(&air, planet.air_radius());
+            by_sun(|sun| in_meter.dot(lights(sun)), own)
+        }
+        None => by_sun(|sun| in_meter.dot(in_space(sun)), own),
+    };
     let air = PlanetAir { rayleigh: &rayleigh, mie: &mie, light: &light, top: air.top / ground, mie_g: air.mie_g };
     let world = export_world(p4k, &sky.container, &mut files)?;
 
@@ -191,7 +202,7 @@ fn export(
         picture: PICTURE,
         sky: sky_image,
         sky_strength,
-        display: Some(Display { chart: &chart.image, light_on_ground }),
+        display: Some(Display { chart: &chart.image, light_on_ground, by_sun: &sun_steps }),
         placed: objects.as_ref().and_then(|(objects, origin)| objects.scene(*origin, Place { rotation: body.rotation, ..Place::default() })),
     };
     let blend = scene.write()?;
