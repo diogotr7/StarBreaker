@@ -3892,6 +3892,7 @@ A fixed wind also leans both noises. It does not depend on the time, see [Clouds
 
 In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Drivers in the materials of the clouds read it: give it keyframes, and the clouds move.
 The volume follows the two steps above. The flat layer, and so the shadow, turns as a whole, which is only close.
+The add-on shows it in its panel, with buttons that move it and a button for a keyframe. It writes only this property.
 
 **Flat or 3D.** Two custom properties of `<body> Clouds` say what a camera in Cycles sees:
 
