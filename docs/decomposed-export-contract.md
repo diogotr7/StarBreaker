@@ -4048,6 +4048,8 @@ the slope of its small bumps, so each far pixel was a mix of snow and rock: grey
 and the curve of the game, and the view transform `Standard` for the sRGB scale of the screen. `docs/game-tone-map-and-exposure.md` has the rules. The compositor is on for
 renders and for the 3D views in the rendered mode.
 
+- **The scene around it.** Renders go through the compositor (`use_compositing` is on). The scene has the render views `left` and `right` of a new Blender file: without them
+  Blender 5.3 crashes when a 3D view reads the image of the chart.
 - **One switch.** The compositor tree `Display` has a Switch node `Game Display or AgX`. On, the default, is the display of the game. Off is the AgX view of a new Blender
   file, equal to it within 0.01 of 255. No other setting changes: with the switch off the scene keeps the view transform `Standard`, because the tree takes its effect back.
 - **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
@@ -4064,7 +4066,8 @@ renders and for the 3D views in the rendered mode.
 Not as in the game, or not known:
 
 - The meter of the game also drops the darkest and the brightest 1 % of its samples. The tree does not.
-- The game measures the light on the ground at 128 places in view, with the shadows, the clouds and the light from the ground. For the frame of `nyx1` it has 1.05 (log2 of 0.18 × light), and the package 0.76.
+- The game measures the light on the ground at 128 places in view (shader `ExposureIncident`): the sun at the height of the camera, with its shadows, the sky, and the light probes of
+  the scene. The package has no probes, so it has less light and its picture is a little too bright. Light for the sun of the frame, game and package: `nyx1` 11.53 and 9.46, `stanton4` 0.405 and 0.294.
 - The exposure of the game moves slowly to a new value. The tree has the end value at once.
 - Bloom, lens flares and grain are not there.
 - `stanton1b` has two charts of one priority. The package takes the one with the smaller radius there; what the game does is not known.
