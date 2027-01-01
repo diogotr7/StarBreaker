@@ -4016,6 +4016,8 @@ the slope of its small bumps, so each far pixel was a mix of snow and rock: grey
   its `size`, the level follows that value of each object. A texture whose repeats change with the object in another way stays full, and the export says so.
 - The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
   the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
+- **Order of the nodes in `SB Mip <image>`.** The smallest size first, and each image just before its mix, which is one of colours. Cycles runs the nodes in this
+  order and has 255 places for the results that wait. With all images first, a rock with full images needs more, and Cycles draws it black (WOR-5028).
 - **Distance.** That of each point. The game takes one distance for the object.
 - `planet export` writes the full image (`_TEX0`), so the sizes start with that of the game. In a package from before WOR-5028 (`_TEX2`) they start at a quarter of it.
 - A scene with no camera, and a panorama, read the full images.
