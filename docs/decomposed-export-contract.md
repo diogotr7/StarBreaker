@@ -3837,7 +3837,9 @@ shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, wher
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
 the shell gets them for the place where it starts, with its height in the air (WOR-4995): a mountain has more sun and a darker sky than the land under it.
 
-- A ray for the light from all around finds the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- A ray for the light from all around finds, on a body with no clouds, the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- On a body with clouds, and while `clouds_3d` is 1, that ray finds **the sky as a camera sees it** (WOR-5073): the air of `air.inside` with the shadow of the clouds in it, and the clouds as a volume in front.
+  So snow under clouds gets their white light and not the blue of a clear sky. With `clouds_3d` 0 it finds `air.sky`, as on a body with no clouds.
 - A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`. So this shell casts a shadow; that of a whole body does not.
 - A ray that starts outside the air gets no light on its way out and loses nothing there.
 
@@ -3845,7 +3847,12 @@ Turn the lamp, and both follow. No other material needs a change: do not add the
 Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, from the same two images, and the objects have neither.
 The two lower bands of `air.light` are for the package of a whole body: no material of an area reads them.
 
-The even light of the sky also comes to water, and to what a surface reflects. That was not compared with the game.
+To water, and to what a surface reflects, comes the even light of the sky, `air.sky`, also on a body with clouds. That was not compared with the game.
+
+The game does the same with a picture of all directions around the camera (a light probe), which takes the place of its sky light on the ground. It makes that picture from time to time, so
+it can be older than the frame: in one frame of microTech it was from before the shadow of the clouds was there, and was 1.2 to 1.4 times as bright from above as in a frame 7.5 minutes later. The package has no such delay.
+The table for many times scattered light in `air.inside` has the clouds in the air, and that of `air.sky` has not. So also at a clear place of a body with clouds the light from all around is a little less blue than `air.sky`:
+on flat ground 0.060, 0.097, 0.122 and not 0.061, 0.111, 0.179 on microTech.
 
 `air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
 and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
@@ -3912,7 +3919,7 @@ The add-on shows it in its panel, with buttons that move it and a button for a k
 
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
-| `clouds_3d` | in the air | 1 | the volume | no clouds, and no shadow of them in the air: the flat layer shows nothing from inside. Much faster |
+| `clouds_3d` | in the air | 1 | the volume | no clouds, no shadow of them in the air, and no light from them on the ground: the flat layer shows nothing from inside. Much faster |
 | `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
@@ -4007,7 +4014,7 @@ On microTech it moves nothing: its part is over 0 only for a shape value under 0
 
 **In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
 The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
-Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship.
+Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship, and for the rays that bring the light from all around to a surface in the air.
 Reflections, shadows and EEVEE have the flat layer.
 
 | Object | What it is | Pass index | Material | It draws for a camera |
@@ -4019,7 +4026,7 @@ Reflections, shadows and EEVEE have the flat layer.
 | `<body> Clouds Space` | a sphere around the air | 4 | `<body> Clouds First` | outside the air, with its front faces, if `clouds_3d_space` is 1 |
 
 - The materials tell the meshes apart by the **pass index** of the object: do not change it.
-- All five are off for shadow, diffuse and glossy rays and **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
+- All five are off for shadow and glossy rays, `Clouds Dome` and `Clouds Space` also for diffuse rays, and all five **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
   Ground, plants, rocks and ships stay on.
   Blender 5.2.6 and 5.3.1 have that switch and 5.1.2 does not, so these clouds need Blender 5.2 or newer.
 - **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
