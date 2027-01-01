@@ -3829,8 +3829,8 @@ shows. Only what the camera sees directly has this air: a reflection of the sky 
 1. The sunlight that the air scatters one time, Rayleigh and Mie, is multiplied by *T*. The light of the night is not.
 2. The light that is scattered many times gets sun × *m* × clamp(*F* − *T*, 0, 1) / 2π on top, with *F* = (2 + 3*m* + (2 − 3*m*) × exp(−0.75 *d*)) / (4 + 3 *d* *m*).
 
-For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from there in 8 steps. Its change stands for that of all steps, so this
-part has noise. What the air lets through does not change. A way to the sun in each step has no room in Cycles.
+For each render sample the nodes pick one of the 12 steps at random, by the sunlight that it scatters, and go to the sun from there in 32 steps, with the noise at the level of 1 km of the game. Its change stands for that of all steps, so this
+part has noise. Fewer steps jump over clouds at a low sun, and the air in their shadow is then too bright: 8 steps gave twice the light of the game at 6 degrees (WOR-5077). What the air lets through does not change. A way to the sun in each step has no room in Cycles.
 Each step of the air waits for the one before it (`Start After`). **Keep that if you change the nodes**: without it the materials need up to 219
 of the 255 numbers that Cycles has room for, and with it 95. With more than 255 Cycles draws nothing, and only the log says so ("out of SVM stack space").
 The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
@@ -4050,7 +4050,7 @@ Reflections, shadows and EEVEE have the flat layer.
 - A camera within the gap between a flat face and the exact sphere has the dome, so no height is without clouds.
 - There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. Each step waits for all
   that the one before it keeps (`Edge After Step`). **Keep that if you change the nodes**: without it Cycles has no room for the numbers of 32 steps, draws no clouds, and only the log says so ("out of SVM stack space").
-- Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.
+- Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 24 steps to the sun. Each of these steps waits for the one before it too (`Starts After`).
 - The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
   The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.
 - A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
