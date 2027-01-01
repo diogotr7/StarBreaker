@@ -96,14 +96,64 @@ centre counts more than its corners. The exposure rule (spelled out in
 
 ```
 logTarget = lerp(logMetered, clamp(manualLogLumTarget, -14, 16), manualBlendAmt)
-            # only when a manual target is set; else logMetered
+            # only when a manual target is set; else `metered`, below
 EV        = logTarget + 3 + log2(1000)
 evComp    = piecewise linear in EV: slopes/intercepts .x (EV<4), .y (<8), .z (<12), .w (>=12)
             # blended with manualEVComp by manualBlendAmt when set
 exposure  = clamp(0.18 / 2^(logTarget - evComp), minExposure, maxExposure)
 ```
 
-So the game exposes the metered scene to middle grey 0.18, shifted by an
+### The whole rule (WOR-4992, WOR-5003)
+
+The compute pass `ExposureAdaptationCS`, read in GPU frames of 4.10 and 5.0, makes `logTarget` from two meters. It repeats
+the values of 37 ship frames of 4.10 within 3e-7, and the exposure of the planet frames of 5.0 to 4 digits:
+
+```
+avg    = mean log2 luminance after the discard, only buckets within 10 stops of the brightest   # logLumReflected
+inc    = log2(0.18 * mean light at 128 places of the scene)                                      # logLumIncident
+metered = mix(avg, inc, b)                       # r_exposureIncidentBlendAmt, b = 0.5
+metered = clamp(metered, avg - 3b, avg + 2b)     # mode 3 (the default): avg - 1.5 .. avg + 1
+exposure = clamp(0.18 / 2^(metered - evComp(metered + 3 + log2(1000))), 1e-4, 20)
+```
+
+The clamp of mode 3 is in this shader. Sections below that call it CPU code are from before it was read.
+
+The curve `evComp` depends on the **version of the game**:
+
+| Version | EV 0 | EV 4 | EV 8 | EV 12 | EV 16 | Slopes | Intercepts |
+|---|---|---|---|---|---|---|---|
+| 4.10 | -4.5 | -3.7 | -1 | 0.5 | 2 | 0.2, 0.675, 0.375, 0.375 | -4.5, -6.4, -4, -4 |
+| 5.0 | -4 | -3 | -1 | -0.5 | 0.5 | 0.25, 0.5, 0.125, 0.25 | -4, -5, -2, -3.5 |
+
+All other exposure CVars are the same in both. Two consequences:
+
+- The planet scenes have the 5.0 rule (`crates/starbreaker-nodes/src/display.rs`, WOR-5002), as the frames that they were compared with.
+- The add-on (`auto_exposure.py`) and the sections below have the 4.10 curve, and no incident meter. The kept ship references are 4.10 frames:
+  a compare against them must keep the 4.10 curve.
+
+### Exposure of a place (WOR-4992)
+
+Before the chart, the game changes the exposure of each pixel by the light around it. `s` is the luminance of the pixel and `b` that of the picture with a blur of
+24 pixels (for 1080 lines), both before the exposure `E`:
+
+```
+lc    = (b - s) / max(b + s, 1e-4);  w = saturate(lc)
+c     = lerp(c, blurred, 0.1 * w)
+c    *= max(1 + saturate(-lc) * (s - b) / max(s, 1e-4), 0)
+over  = max(log2(max(b * E, 1e-4) / 0.18), 0)
+c    *= E * 2^(-0.3 * over * (1 - w))
+```
+
+### Colour chart (WOR-4992)
+
+With `r_ColorGrading` = 2 the picture then goes through a table of 32 x 32 x 32, and after that through the tone curve with no toe. The table is over
+`1 + log2(saturate(c / 25) + 2^-13.5) / 13.5`. `docs/decomposed-export-contract.md`, "Display", says which chart a place has and how its file is laid out.
+The model in numpy and the nodes give the picture of the frame of `nyx1` within 1.6 of 255 from the light of the game, and that of microTech within 2.8 away from the
+edges of the picture.
+
+### What it does
+
+The game exposes the metered scene to middle grey 0.18, shifted by an
 EV-dependent compensation. Over time it adapts with two exponential decays
 (`PigmentAdaptation`: separate dark/bright half-lives; `PupilAdaptation`:
 range-limited), stored in `FrameState`.
@@ -293,7 +343,7 @@ only in how dark the Clipper interior is, and that gap is now open in two places
   punctual lights with their projector textures, diffuse probes, Ambient lights and sky
   irradiance; `ndotl` culling, no specular; WOR-1728 corrected an earlier "probes and
   Ambient lights" reading). How `logLumMetered` is made from the scene and incident
-  meters is CPU code and is not in the cache. A pure incident meter does not fit:
+  meters was not known then; now see "The whole rule". A pure incident meter does not fit:
   `log2(game exposure) + metered` has a spread (sample standard deviation) of 3.1 EV
   over the 8 shots when the meter reads the render's diffuse light passes
   (`Diffuse Direct + Diffuse Indirect`, the surface normal as the meter normal),
@@ -339,7 +389,7 @@ executable. Run it after a game update. The table has the values of 4.10 and wha
 
 | CVar | Default | Help text (paraphrased) | Used |
 |---|---|---|---|
-| `r_ExposureCompensationEV0/4/8/12/16` | -4.5, -3.7, -1, 0.5, 2 | compensation at EV 0 (moonlit night), 4 (dark interior), 8 (bright interior), 12 (overcast), 16 (snow in sun) | yes |
+| `r_ExposureCompensationEV0/4/8/12/16` | -4.5, -3.7, -1, 0.5, 2 | 5.0 has -4, -3, -1, -0.5, 0.5; compensation at EV 0 (moonlit night), 4 (dark interior), 8 (bright interior), 12 (overcast), 16 (snow in sun) | yes |
 | `r_ExposureDiscardRatioDark` / `Bright` | 0.01 / 0.01 | fraction of the darkest / brightest pixels to discard | yes |
 | `r_ExposureThresholdRange` | 10 | dynamic range (from the max luminance) kept after the bright discard | no |
 | `r_ExposureMultiplierMin` / `Max` | 1e-4 / 20 | min / max multiplier for exposure | no |
@@ -438,8 +488,8 @@ metered log luminance: -0.325 below EV 8, -0.625 above. So a 3.0 EV darker expos
 7.60 needs the metered value to rise by about 5.0 EV. Mode 2 blends the two meters at 0.5 (in
 log2, most likely), so the incident meter would have to read about 10 EV above the reflected
 one: a mean albedo near 0.001. The render's interior walls are pale, not black. An incident-only
-meter would still need about 5 EV (albedo near 0.03). The mode-3 clamp is CPU code (not in
-the cache), so it is not counted here.
+meter would still need about 5 EV (albedo near 0.03). The mode-3 clamp (not known then, see
+"The whole rule") moves the metered value by at most +1 EV, so it cannot close the gap either.
 
 Where the brightness comes from: with the ship's own lamps off, the frame's mean log luminance
 drops 3.55 EV. The interior lamps carry all of it (exterior lamps off: no change). Every ship lamp
@@ -505,15 +555,12 @@ the blend is in log2, the mode 3 clamp is in the shader, and the clamp of 1e-4 t
   something else, or the render's units differ from the engine's at that end. Unknown.
 - `r_ExposureThresholdRange`: `ParallelReduce_Range` gives two values. `logLumScene` is the
   mean after the discard. `logLumReflected` keeps only the buckets within 10 stops of the
-  brightest. Which one the meter uses as "reflected" is in the CPU or the compute pass (not in
-  the cache). On a dark interior with a bright door the two differ a lot.
+  brightest. The meter uses `logLumReflected` (WOR-5003). On a dark interior with a bright door the two differ a lot.
 - Meter mode 3. The incident meter is in the cache (`ExposureIncident`):
   `IncidentMeter_SceneCS` places a light meter 0.15 m in front of the depth at each of 128
   screen positions (`IncidentPositions`, CPU-made). It sums the diffuse light luminance
   (diffuse probes, sky irradiance, Ambient lights, the sun with its shadow; reflectance 0,
   `ndotl` culling) over 64 weighted directions (`IncidentVectors`, CPU-made, turned by the
-  camera matrix). Which of these is not in the cache: the positions, the vectors, how the
-  128 sums become `logLumIncident` (log of mean or mean of logs), whether the blend with the
-  reflected meter is in log2 (most likely: `FrameState` keeps both as log2), and the mode-3
-  clamp. A Blender equivalent needs an irradiance probe render at those points. That waits for
+  camera matrix). Not in the cache: the positions and the vectors. `logLumIncident` is the log of the mean, the blend is in log2, and the mode-3
+  clamp is in the shader (WOR-5003). A Blender equivalent needs an irradiance probe render at those points. That waits for
   a rebuilt rig.

@@ -10,7 +10,7 @@ shows another colour than the rule of the game, which is worked out here a secon
 the images and ``scene.json`` for each pixel of the disc. The colour of a planet is that of its ground
 with the air and the clouds hidden (of water without the part that depends on the view), the colour of a star is its light.
 It fails too when the shell of the air has another size, or when the shell or an empty of the water does not
-turn with the sun, when the check box of the collection of the clouds does not take them away, and when EEVEE would draw the air over them.
+turn with the sun, when the display of the game is not on for a planet, when the check box of the collection of the clouds does not take them away, and when EEVEE would draw the air over them.
 """
 
 from __future__ import annotations
@@ -85,6 +85,15 @@ def _directions(planet: dict, width: int, height: int) -> tuple[np.ndarray, np.n
     points = position + rays[hit] * (-along[hit] - np.sqrt(below[hit]))[:, None]
     turn = np.array(Quaternion(planet["rotation"]).to_matrix())  # body axes to system axes
     return hit, points @ turn / planet["radius"]
+
+
+def _check_display(scene: bpy.types.Scene, planet: dict) -> None:
+    """A planet is shown through the display of the game, a star through the view transform of a new file."""
+    tree = scene.compositing_node_group
+    found = (scene.render.use_compositing, scene.view_settings.view_transform, tree.name if tree else None)
+    wanted = (True, "Standard", "Display") if "display" in planet else (False, "AgX", None)
+    assert found == wanted, f"compositing, view transform and compositor tree are {found}, not {wanted}"
+    print(f"CHECK display: compositing {found[0]}, view transform {found[1]}, compositor tree {found[2]}")
 
 
 def _check_air(planet: dict) -> None:
@@ -196,8 +205,10 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
     tree.links.new(coordinates.outputs["Object"], place.inputs[0])
     tree.links.new(emission.outputs[0], output.inputs["Surface"])
     cycles, render = scene.cycles, scene.render
-    kept = (cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage)
+    kept = (cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage, render.use_compositing)
     cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width = 1, False, "GAUSSIAN", 0.01
+    # The numbers as Cycles has them, not as the display shows them.
+    render.use_compositing = False
     render.resolution_percentage = CHECK_PERCENT
     render.image_settings.file_format, render.image_settings.color_depth = "OPEN_EXR", "32"
     tree.links.new(place.outputs[0], emission.inputs["Color"])
@@ -244,7 +255,7 @@ def _check_colors(scene: bpy.types.Scene, root: Path, planet: dict, folder: Path
     tree.links.new(surface, output.inputs["Surface"])
     for node in added:
         tree.nodes.remove(node)
-    cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage = kept
+    cycles.samples, cycles.use_denoising, cycles.pixel_filter_type, cycles.filter_width, render.resolution_percentage, render.use_compositing = kept
 
 
 def main(picture: Path) -> None:
@@ -270,6 +281,8 @@ def main(picture: Path) -> None:
         assert np.allclose(toward, planet["sun"]["direction"], atol=1e-5), f"the sun is at {toward}"
         assert abs(sun.data.energy / planet["sun"]["lamp_strength"] - 1) < 1e-6 and sun.data.type == "SUN", "sun"
     print(f"CHECK scene: {len(bpy.data.images)} images, camera {scene.camera.name}, world {scene.world.name}, engine {scene.render.engine}")
+
+    _check_display(scene, planet)
 
     devices = bpy.context.preferences.addons["cycles"].preferences
     devices.compute_device_type = "OPTIX"

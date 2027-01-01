@@ -188,12 +188,6 @@ impl Builder<'_> {
         self.number("LESS_THAN", &[value.into(), (f64::from(limit) - 0.5).into()], label)
     }
 
-    /// The number `from` where `part` is 0, and `to` where it is 1.
-    fn between(&mut self, from: SocketRef, to: SocketRef, part: SocketRef, label: &str) -> SocketRef {
-        let over = self.number("SUBTRACT", &[to.into(), from.into()], "");
-        self.number("MULTIPLY_ADD", &[over.into(), part.into(), from.into()], label)
-    }
-
     /// The cell that a render sample takes of the four around its point. `random` has two numbers from 0 to 1.
     fn sample_cell(&mut self, cells: &GroundCells, random: SocketRef) -> SampleCell {
         let point = self.position_from(0);

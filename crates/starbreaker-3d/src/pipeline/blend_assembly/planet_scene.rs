@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundCells, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, AreaColors, Camera, Display, Ground, GroundAir, GroundCells, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
 };
 
 use super::placed_objects::PlacedScene;
@@ -28,6 +28,10 @@ use super::*;
 pub(crate) const METERS_PER_UNIT: f64 = 1000.0;
 /// `USER_UNIT` index of the kilometre in Blender's list of metric lengths.
 const LENGTH_IN_KILOMETRES: f64 = 0.0;
+/// `R_DOCOMP` of `r.scemode`: a render goes through the compositor.
+const RENDER_COMPOSITED: i64 = 1 << 6;
+/// The names and the suffixes of the render views of a new Blender scene. Without them the 3D view crashes when the compositor reads an image.
+const VIEWS: [[&str; 2]; 2] = [["left", "_L"], ["right", "_R"]];
 
 /// Where an object is: metres from the centre of the body, and XYZ Euler angles in radians.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -111,6 +115,8 @@ pub(crate) struct PlanetScene<'a> {
     pub picture: [u32; 2],
     pub sky: &'a str,
     pub sky_strength: f64,
+    /// The display of the game. `None`: the scene is shown as a new Blender file, through AgX. The path of its chart is relative to the export root.
+    pub display: Option<Display<'a>>,
     pub placed: Option<PlacedScene<'a>>,
 }
 
@@ -163,8 +169,11 @@ impl PlanetScene<'_> {
         let material = SceneMaterial::plain(&mut ptrs, tree);
         let sky = Skybox::new(&mut ptrs, self.package, self.sky.to_owned(), self.sky_strength, self.area.map_or([0.0; 3], |area| area.sky_turn));
 
+        let scene = ptrs.alloc();
+        let compositor = self.display.map(|display| library.display_tree(&mut ptrs, scene, &Display { chart: &self.from_package(display.chart), ..display }));
+
         let mut out = BLEND_MAGIC.to_vec();
-        self.write_scene(&mut out, &mut ptrs, &objects, &groups, camera, &sky)?;
+        self.write_scene(&mut out, &mut ptrs, scene, compositor, &objects, &groups, camera, &sky)?;
         out.extend(blocks);
         material.write(&mut out, self.body, material_ptr)?;
         match self.area {
@@ -299,9 +308,12 @@ impl PlanetScene<'_> {
 
     /// The file head, the window with its 3D views, the scene and the world. The DATA blocks of the
     /// scene come directly after it: Blender forgets them at the next datablock. The body is the first of the `objects`.
-    /// Each of the `groups` gets a collection.
-    fn write_scene(&self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, objects: &[u64], groups: &[Group], camera: u64, sky: &Skybox) -> Result<(), Error> {
-        let [scene, view_layer, tool_settings, curve_points, world, world_tree, base, collection, layer_collection] = std::array::from_fn(|_| ptrs.alloc());
+    /// Each of the `groups` gets a collection. With the tree `compositor` the scene has the view transform that this tree needs.
+    #[allow(clippy::too_many_arguments)]
+    fn write_scene(
+        &self, out: &mut Vec<u8>, ptrs: &mut PtrAlloc, scene: u64, compositor: Option<u64>, objects: &[u64], groups: &[Group], camera: u64, sky: &Skybox,
+    ) -> Result<(), Error> {
+        let [view_layer, tool_settings, curve_points, world, world_tree, base, collection, layer_collection] = std::array::from_fn(|_| ptrs.alloc());
         // For each group its collection, the entry in the scene collection and the one in the view layer.
         let [collections, children, layers]: [Vec<u64>; 3] = std::array::from_fn(|_| groups.iter().map(|_| ptrs.alloc()).collect());
         let entries_of = |entries: &[u64]| -> Vec<(u64, u64)> { entries.iter().copied().zip(collections.iter().copied()).collect() };
@@ -309,19 +321,35 @@ impl PlanetScene<'_> {
         let cycles = allocate_cycles_scene_props(ptrs, &[TRANSPARENT_DEPTH]);
         let entries: Vec<(u64, u64)> = objects.iter().map(|object| (ptrs.alloc(), *object)).collect();
         write_block(out, b"GLOB", SDNA_IDX_FILE_GLOBAL, 0x10, 1, &build_file_global(STARTUP_UI_SCREEN_PTR, scene, view_layer));
-        out.extend(startup_ui_through_camera(camera, units(self.clip_start), units(self.clip_end)));
+        out.extend(startup_ui_through_camera(camera, units(self.clip_start), units(self.clip_end), compositor.is_some()));
 
         let data = build_scene_with_motion_blur_curve_and_properties(
             self.body, view_layer, collection, tool_settings, curve_points, cycles.root_ptr, world, "CYCLES",
         );
         let [width, height] = self.picture;
-        Record::from_bytes("Scene", data)
+        let mut record = Record::from_bytes("Scene", data);
+        if let Some(tree) = compositor {
+            let switches = record.whole_number("r.scemode") | RENDER_COMPOSITED;
+            record.ptr("compositing_node_group", tree).text("view_settings.view_transform", "Standard").number("r.scemode", switches as f64);
+        }
+        let views = [ptrs.alloc(), ptrs.alloc()];
+        record
             .ptr("camera", camera)
+            .list("r.views", &views)
             .number("r.xsch", width.into())
             .number("r.ysch", height.into())
             .f32("unit.scale_length", METERS_PER_UNIT as f32)
             .number("unit.length_unit", LENGTH_IN_KILOMETRES)
             .write(out, b"SC\0\0", scene);
+        for (index, [name, suffix]) in VIEWS.into_iter().enumerate() {
+            let beside = |index: usize| views.get(index).copied().unwrap_or(0);
+            Record::new("SceneRenderView")
+                .ptr("next", beside(index + 1))
+                .ptr("prev", beside(index.wrapping_sub(1)))
+                .text("name", name)
+                .text("suffix", suffix)
+                .write(out, b"DATA", views[index]);
+        }
         write_block(out, b"DATA", 0, curve_points, 3, &build_motion_blur_shutter_curve_points());
         write_cycles_scene_props(out, &cycles);
         write_block(out, b"DATA", SDNA_IDX_TOOL_SETTINGS, tool_settings, 1, &build_tool_settings());
@@ -359,7 +387,7 @@ mod tests {
     use glam::{DVec3, Quat};
     use starbreaker_blend::dna::layout;
     use starbreaker_nodes::{AirPart, CubeFace, GroundFades, ModelLevels, SeaPart, TextureAtlas, Water};
-    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile};
+    use starbreaker_blend::reader::{cstr, f32_at, i16_at, i32_at, ptr_at, BlendFile, Block};
 
     /// How many materials say if Cycles takes their faces for lamps. The air is one of them.
     fn samplings(file: &BlendFile) -> usize {
@@ -384,7 +412,7 @@ mod tests {
             package: "moon1", body: "moon1", radius: 295_000.0, body_rotation: [0.0, 0.0, 1.5], area: None,
             surface: BodySurface::Planet(planet),
             camera: Place { position: [0.0, -1_800_000.0, 0.0], rotation: [1.5, 0.0, 0.0] }, lens_mm: 50.0, sensor_width_mm: 36.0,
-            clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0, placed: None,
+            clip_start: 15_000.0, clip_end: 4_000_000.0, picture: [1920, 1080], sky: "Data/x/sky.world.exr", sky_strength: 1.0, display: None, placed: None,
         };
         let file = BlendFile::parse(&scene.write().unwrap()).unwrap();
         let number = |name: &str, data: &[u8], field: &str| f32_at(data, layout(name).offset(field));
@@ -571,6 +599,32 @@ mod tests {
             file.blocks().any(|block| block.code == *b"DATA" && block.data.len() == size && ptr_at(block.data, 0) == shell)
         };
         assert_eq!([Some(area), None].map(reads_shell), [true, false]);
+
+        // The display of the game: a tree of the compositor, on in the 3D views too, and the view transform that it needs.
+        let view = |file: &BlendFile| {
+            let scene = file.ids(b"SC").next().unwrap();
+            let shading = layout("View3D").offset("shading.use_compositor");
+            let views: Vec<u8> = file.blocks().filter(|block| block.sdna == layout("View3D").sdna_index).map(|block| block.data[shading]).collect();
+            assert!(!views.is_empty() && views.iter().all(|view| *view == views[0]));
+            // `R_DOCOMP`: a render goes through the tree.
+            let in_render = Record::from_bytes("Scene", scene.data.to_vec()).whole_number("r.scemode") & 0x40 != 0;
+            (cstr(scene.data, at("view_settings.view_transform"), 64).to_owned(), ptr_at(scene.data, at("compositing_node_group")), views[0], in_render)
+        };
+        assert_eq!(view(&file), ("AgX".to_owned(), 0, 0, false));
+        let display = Some(Display { chart: "Data/x/c.chart.exr", light_on_ground: 2.0 });
+        let shown = BlendFile::parse(&PlanetScene { display, ..scene.clone() }.write().unwrap()).unwrap();
+        has_images(&shown, &["c.chart.exr", "climate.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        let (transform, tree, in_views, in_render) = view(&shown);
+        assert_eq!((transform.as_str(), in_views, in_render), ("Standard", 2, true));
+        // Blender reads the name of a view of the scene for each image of the tree, and the 3D view crashes without one.
+        let views: Vec<_> = shown.blocks().filter(|block| block.sdna == layout("SceneRenderView").sdna_index).collect();
+        let texts = |block: &Block| ["name", "suffix"].map(|field| cstr(block.data, layout("SceneRenderView").offset(field), 64).to_owned());
+        assert_eq!(views.iter().map(texts).collect::<Vec<_>>(), [["left", "_L"], ["right", "_R"]]);
+        let scene_data = shown.ids(b"SC").next().unwrap().data;
+        assert_eq!([0, 8].map(|end| ptr_at(scene_data, at("r.views") + end)), [views[0].old_ptr, views[1].old_ptr]);
+        assert_eq!([ptr_at(views[0].data, 0), ptr_at(views[1].data, 8)], [views[1].old_ptr, views[0].old_ptr]);
+        let tree = shown.ids(b"NT").find(|group| group.old_ptr == tree).unwrap();
+        assert_eq!((tree.id_name(), cstr(tree.data, layout("bNodeTree").offset("idname"), 64)), (starbreaker_nodes::DISPLAY_TREE, "CompositorNodeTree"));
 
         // A star gives light itself: it has no lamp and no air.
         let image = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };
