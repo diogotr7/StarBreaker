@@ -5,17 +5,17 @@
 //! of the collection they are gone from the view and from the render. Where the wind moves the clouds, the shell has
 //! the property [`CLOUD_TIME`].
 //!
-//! The shell is the clouds as a flat layer, for shadows, for EEVEE and as the fast setting. It has three children that show a camera in Cycles the
-//! clouds as a volume (`starbreaker_nodes`, `planet_clouds_volume.rs`). Two properties of the shell are the switches between the two: [`CLOUD_VOLUME`] for a
+//! The shell is the clouds as a flat layer, for shadows, for EEVEE and as the fast setting. It has five children that show a camera in Cycles the
+//! clouds as a volume (`starbreaker_nodes`, `planet_clouds_way.rs`): a mesh for each place of the camera, and one for what is behind a leaf or a window. Two
+//! of them follow the active camera with a modifier. Two properties of the shell are the switches between the two: [`CLOUD_VOLUME`] for a
 //! camera in the air and [`CLOUD_VOLUME_SPACE`] for one outside it.
 
-use starbreaker_blend::{
-    IdPropValue, PtrAlloc, OB_HIDE_DIFFUSE, OB_HIDE_GLOSSY, OB_HIDE_SHADOW, OB_HIDE_TRANSMISSION, OB_HIDE_VOLUME_SCATTER,
-};
+use starbreaker_blend::{IdPropValue, NodesModifier, PtrAlloc};
 use starbreaker_blend::dna::Record;
+use starbreaker_blend::node_tree::NodeGroup;
 use starbreaker_nodes::{
-    AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudNoiseImage, CloudPhases, CloudShell, CloudSide, CloudVolume, Library, SceneObject, Shows, radius_around,
-    write_sphere,
+    cloud_camera_group, cloud_dome_group, AirInside, AirShell, CloudControls, CloudDensity, CloudEdgeRule, CloudMesh, CloudNoiseImage, CloudPart, CloudPhases, CloudShell, CloudVolume,
+    Library, MeshData, SceneObject, Shows, radius_around, write_sphere, CLOUD_CAMERA_MODIFIER, CLOUD_DOME_MODIFIER, HIDE_DIFFUSE, HIDE_GLOSSY, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
 use super::planet_scene::{Place, PlanetAir, PlanetScene, object, units};
@@ -32,8 +32,11 @@ pub(super) const CLOUD_VOLUME: &str = "clouds_3d";
 /// 1 if a camera outside the air sees the clouds as a volume, 0 for the flat layer: a custom property of the shell. It starts at 0, because the
 /// volume shows a regular pattern from there (WOR-5011).
 pub(super) const CLOUD_VOLUME_SPACE: &str = "clouds_3d_space";
-/// Only the camera sees the volume: all other rays have the flat layer.
-const ONLY_CAMERA: i16 = OB_HIDE_DIFFUSE | OB_HIDE_GLOSSY | OB_HIDE_TRANSMISSION | OB_HIDE_VOLUME_SCATTER | OB_HIDE_SHADOW;
+/// The volume is for what the camera sees, also through glass. Light and reflections have the flat layer. The material ends the clouds at the first object that
+/// a Raycast node finds, which must not be one of these meshes.
+const HIDDEN_FROM: i16 = HIDE_DIFFUSE | HIDE_GLOSSY | HIDE_SHADOW | HIDE_RAYCAST;
+/// The shell of the rest is this much further out than the top shell, in metres, so that no ray meets both at the same place.
+const REST_GAP: f64 = 3.0;
 
 /// The clouds of a planet. Lengths are in radii of the body, image paths are relative to the export root.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,7 +76,7 @@ impl<'a> PlanetClouds<'a> {
         let PlanetCloudVolume { density, air, edge, local_length } = self.volume;
         CloudVolume {
             density, air, edge, local_length, tint: None, scatter: self.scatter, extinction: self.extinction, phases: self.phases,
-            light_tint: self.light_tint, sun_color: self.sun_color, sun: [0.0; 3], sun_shell: 0, sun_axes: [0; 3], controls: CloudControls { object: 0, volume: CLOUD_VOLUME, time: None },
+            light_tint: self.light_tint, sun_color: self.sun_color, sun: [0.0; 3], sun_shell: 0, sun_axes: [0; 3], controls: CloudControls { object: 0, volume: CLOUD_VOLUME, space: CLOUD_VOLUME_SPACE, time: None },
         }
     }
 }
@@ -96,13 +99,13 @@ impl PlanetScene<'_> {
         let name = format!("{} Clouds", self.body);
         let mut properties = vec![(CLOUD_VOLUME.to_owned(), IdPropValue::Double(1.0)), (CLOUD_VOLUME_SPACE.to_owned(), IdPropValue::Double(0.0))];
         properties.extend(clouds.turns_per_second.map(|_| (CLOUD_TIME.to_owned(), IdPropValue::Double(0.0))));
-        let shell = SceneObject { parent: sun.body, properties, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
+        let shell = SceneObject { parent: sun.body, properties, hidden_from: HIDE_RAYCAST, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
         let sun_axes = self.write_sun_axes(&name, shell, sun.lamp, ptrs, blocks);
 
         let [layer, rayleigh, mie, light] = [clouds.layer, clouds.air.rayleigh, clouds.air.mie, clouds.air.light].map(|path| self.from_package(path));
         let tint = clouds.tint.map(|path| self.from_package(path));
         let radius = self.radius / METERS_PER_UNIT;
-        let controls = CloudControls { object: shell, volume: CLOUD_VOLUME, time: clouds.turns_per_second.map(|turns| (CLOUD_TIME, turns)) };
+        let controls = CloudControls { object: shell, volume: CLOUD_VOLUME, space: CLOUD_VOLUME_SPACE, time: clouds.turns_per_second.map(|turns| (CLOUD_TIME, turns)) };
         let tree = library.cloud_tree(ptrs, &CloudShell {
             layer: &layer,
             tint: tint.as_deref(),
@@ -119,8 +122,7 @@ impl PlanetScene<'_> {
             phases: clouds.phases,
             sun_shell: sun.air_shell,
             sun_axes,
-            // Only a camera outside the air sees the outer side of this shell.
-            controls: CloudControls { volume: CLOUD_VOLUME_SPACE, ..controls },
+            controls,
         });
         let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
         material.hide_from_light_samples(ptrs);
@@ -132,11 +134,11 @@ impl PlanetScene<'_> {
         let volume = CloudVolume {
             sun: sun.light, sun_shell: sun.air_shell, sun_axes, controls, tint: tint.as_deref(), ..clouds.as_volume()
         };
-        let shells = self.write_cloud_volume(&volume, shell, self.radius * radius_around(around), ptrs, library, blocks)?;
-        Ok([shell].into_iter().chain(sun_axes).chain(shells).collect())
+        let meshes = self.write_cloud_volume(&volume, shell, self.radius * radius_around(around), ptrs, library, blocks)?;
+        Ok([shell].into_iter().chain(sun_axes).chain(meshes).collect())
     }
 
-    /// The three shells of the volume, which are children of the `layer`. `outer` is the radius of the largest one in metres: that one must be
+    /// The five meshes of the volume, which are children of the `layer`. `outer` is the radius of the largest one in metres: that one must be
     /// outside the layer, so that no ray meets two surfaces at the same place.
     fn write_cloud_volume(
         &self, volume: &CloudVolume, layer: u64, outer: f64, ptrs: &mut PtrAlloc, library: &mut Library, blocks: &mut Vec<u8>,
@@ -155,23 +157,40 @@ impl PlanetScene<'_> {
         };
         let meters = volume.air.ground_radius * METERS_PER_UNIT / density.ground;
         let [bottom, top] = density.layer.map(|radius| radius * meters);
-        CloudSide::ALL.into_iter().map(|side| {
-            let (part, radius, switch) = match side {
-                CloudSide::Floor => ("Floor", bottom, CLOUD_VOLUME),
-                CloudSide::Ceiling => ("Ceiling", radius_around(top), CLOUD_VOLUME),
-                CloudSide::Space => ("Space", outer, CLOUD_VOLUME_SPACE),
-            };
-            let volume = CloudVolume { controls: CloudControls { volume: switch, ..volume.controls }, ..volume };
-            let name = format!("{} Clouds {part}", self.body);
-            let [mesh, material_ptr] = std::array::from_fn(|_| ptrs.alloc());
-            let object = SceneObject { parent: layer, hidden_from: ONLY_CAMERA, ..object(&name, Shows::Mesh { ptr: mesh, slots: &[0] }, Place::default()) }.write(ptrs, blocks);
-            let tree = library.cloud_volume_tree(ptrs, &volume, side);
+        let top = radius_around(top);
+        let [first, rest] = std::array::from_fn(|_| ptrs.alloc());
+        for (part, name, ptr) in [(CloudPart::First, "First", first), (CloudPart::Rest, "Rest", rest)] {
+            let tree = library.cloud_volume_tree(ptrs, &volume, part);
             let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
             material.hide_from_light_samples(ptrs);
-            material.write(blocks, &name, material_ptr)?;
-            write_sphere(ptrs, blocks, mesh, &name, units(radius), material_ptr);
-            Ok::<_, Error>(object)
-        }).collect()
+            material.write(blocks, &format!("{} Clouds {name}", self.body), ptr)?;
+        }
+        let [dome_group, camera_group] = [cloud_dome_group(ptrs, first), cloud_camera_group(ptrs)];
+        for group in [&dome_group, &camera_group] {
+            group.write(blocks).map_err(|error| Error::Other(format!("a node group of the clouds: {error}")))?;
+        }
+        let by_modifier = |ptrs: &mut PtrAlloc, name, group: &NodeGroup| Some((name, NodesModifier::new(ptrs, group.ptr())));
+        let meshes = [
+            ("Inner", CloudMesh::Inner, Some(bottom), first, None),
+            ("Dome", CloudMesh::Dome, None, first, by_modifier(ptrs, CLOUD_DOME_MODIFIER, &dome_group)),
+            ("Top", CloudMesh::Top, Some(top), first, None),
+            ("Rest", CloudMesh::Top, Some(top + REST_GAP), rest, by_modifier(ptrs, CLOUD_CAMERA_MODIFIER, &camera_group)),
+            ("Space", CloudMesh::Space, Some(outer), first, None),
+        ];
+        Ok(meshes.into_iter().map(|(part, kind, radius, material, modifier)| {
+            let (name, mesh) = (format!("{} Clouds {part}", self.body), ptrs.alloc());
+            let shows = match modifier {
+                Some((name, modifier)) => Shows::Modified { ptr: mesh, name, modifier },
+                None => Shows::Mesh { ptr: mesh, slots: &[0] },
+            };
+            let object = SceneObject { parent: layer, hidden_from: HIDDEN_FROM, index: kind.index(), ..object(&name, shows, Place::default()) }.write(ptrs, blocks);
+            match radius {
+                Some(radius) => write_sphere(ptrs, blocks, mesh, &name, units(radius), material),
+                // The modifier makes the mesh.
+                None => MeshData { vertices: Vec::new(), corners: Vec::new(), offsets: vec![0], layers: Vec::new() }.write(ptrs, blocks, mesh, &name, material),
+            }
+            object
+        }).collect())
     }
 }
 

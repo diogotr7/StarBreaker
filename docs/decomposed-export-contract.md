@@ -3658,7 +3658,7 @@ rest. All lengths are in metres.
 | `clouds.forward_through` | The part of the forward light that the cloud around a point lets through, red, green and blue. |
 | `clouds.light_tint` | The tint of the light of the clouds: `InscatterTint` of the air. |
 | `clouds.air` | The three images of the air over the clouds. |
-| `clouds.volume` | The images and values to draw the clouds as a volume, see [Clouds as a volume](#clouds-as-a-volume). Nothing in `scene.blend` reads it yet. |
+| `clouds.volume` | The images and values to draw the clouds as a volume, see [Clouds as a volume](#clouds-as-a-volume). The materials of `<body> Clouds First` and `Clouds Rest` in `scene.blend` have the same. |
 | `sun.entity`, `sun.container` | The star and the container that has it, as in the [System skybox index](#system-skybox-index-dataskyboxesjson). |
 | `sun.direction`, `sun.distance` | From the centre of the body to the centre of the star, in the axes of the star system. |
 | `sun.angular_diameter` | Of the star as seen from the body, in radians. |
@@ -3984,22 +3984,34 @@ The level of a noise for a length *l* between two pixels, in kilometres of the g
 It was not seen for a wind under 0, which only ArcCorp has.
 On microTech it moves nothing: its part is over 0 only for a shape value under 0.2, and each cloud of its type map has more. Pyro I and Pyro IV have the `MaxOffset` 0.
 
-**In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_volume.rs` and `planet_clouds_density.rs`). `<body> Clouds` has three children. Each is a sphere whose material goes through a piece of the line of sight, and only camera rays
-in Cycles see it. Reflections, shadows and EEVEE have the flat layer.
+**In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
+The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
+Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship.
+Reflections, shadows and EEVEE have the flat layer.
 
-| Object | For a camera | It shows |
-|---|---|---|
-| `<body> Clouds Floor` | in the air | the clouds in front of a sphere at the bottom of the layer |
-| `<body> Clouds Ceiling` | in the air | the clouds in front of a sphere at the top of the layer that the floor does not have |
-| `<body> Clouds Space` | outside the air | all clouds of the line, if `clouds_3d_space` is 1 |
+| Object | What it is | Pass index | Material | It draws for a camera |
+|---|---|---|---|---|
+| `<body> Clouds Inner` | a sphere at the bottom of the layer | 1 | `<body> Clouds First` | under the layer, with its back faces |
+| `<body> Clouds Dome` | a ball of 20 m around the active camera | 2 | `<body> Clouds First` | in the layer, with its back faces |
+| `<body> Clouds Top` | a sphere around the layer | 3 | `<body> Clouds First` | over the layer and in the air, with its front faces |
+| `<body> Clouds Rest` | the same, 3 m further out | 3 | `<body> Clouds Rest` | at any place, with its back faces: the clouds behind the last object |
+| `<body> Clouds Space` | a sphere around the air | 4 | `<body> Clouds First` | outside the air, with its front faces, if `clouds_3d_space` is 1 |
 
+- The materials tell the meshes apart by the **pass index** of the object: do not change it.
+- All five are off for shadow, diffuse and glossy rays and **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
+  Ground, plants, rocks and ships stay on.
+  Blender 5.3.1 has that switch and 5.1.2 does not, so these clouds need the newer one.
+- **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
+  `Clouds Rest` as the instance attribute `starbreaker_cloud_camera`. A ray that starts in the layer at another place has no dome, and `Clouds Rest` draws all of its clouds.
+- A camera within the gap between a flat face and the exact sphere has the dome, so no height is without clouds.
 - There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. **Cycles has no room for more steps**: the render then ends at once, and only the log says so.
 - Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.
 - The light is the rule of "The light" above with sums over the points in place of mean(*x*), and *N* for each point. What comes through has three values, so clouds with a coloured extinction need nothing else.
   The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.
 - A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
   in Blender's settings: it reads the sharpest level, which needs more samples.
-- Clouds do not cover a mountain or a ship that is inside the layer: a line that ends in the layer meets none of the three spheres in front of that end.
+- Limits: an object nearer than 20 m has no cloud in front of it. Far glass or a far leaf in the layer: the ground behind it has only the cloud up to the glass. In a view that is not through the camera, from in the layer,
+  objects and ground have no cloud in front of them; the sky is right. The shadow of the clouds is that of the flat layer.
 
 ### Placed objects
 

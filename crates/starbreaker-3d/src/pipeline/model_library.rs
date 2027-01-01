@@ -184,7 +184,7 @@ mod tests {
         let (mut ptrs, mut out) = (PtrAlloc::new(0x1000), BLEND_MAGIC.to_vec());
         let mut object = |name: &str, shows: Shows, parent: u64| {
             SceneObject {
-                name, shows, parent, location: [0.0; 3], rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false,
+                name, shows, parent, location: [0.0; 3], rotation: [0.0; 3], scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false,
                 properties: Vec::new(),
             }
             .write(&mut ptrs, &mut out)

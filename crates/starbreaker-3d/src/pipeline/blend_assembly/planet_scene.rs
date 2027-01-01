@@ -14,7 +14,7 @@ use starbreaker_blend::dna::Record;
 use starbreaker_blend::node_tree::NodeTree;
 use starbreaker_blend::{startup_ui_through_camera, PtrAlloc};
 use starbreaker_nodes::{
-    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_SHADOW,
+    write_sphere, AirInside, AirShell, AreaColors, Camera, Ground, GroundAir, GroundTextures, Ice, Library, MeshData, PlanetSurface, SceneObject, Sea, SeaLook, Shows, StarImage, StarSurface, Sun, HIDE_RAYCAST, HIDE_SHADOW,
 };
 
 use super::placed_objects::{PlacedScene, LEAF_DEPTH};
@@ -126,7 +126,7 @@ pub(crate) fn units(metres: f64) -> f32 {
 pub(super) fn object<'a>(name: &'a str, shows: Shows<'a>, place: Place) -> SceneObject<'a> {
     SceneObject {
         name, shows, parent: 0, location: place.position.map(units), rotation: place.rotation.map(|angle| angle as f32),
-        scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false, properties: Vec::new(),
+        scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false, properties: Vec::new(),
     }
 }
 
@@ -196,9 +196,10 @@ impl PlanetScene<'_> {
         let air_name = format!("{} Air", self.body);
         let lamp = object("Sun", Shows::Light(light), sun.place).write(ptrs, blocks);
         // In the package of a whole body the sun on the ground has the loss in the air already: the shell must not take it again. In
-        // that of an area the shell takes it, for the ground and all that stands on it.
+        // that of an area the shell takes it, for the ground and all that stands on it. The clouds end at the first object that a Raycast node finds,
+        // which must not be the air.
         let shell = SceneObject {
-            parent: objects[0], turns_with: lamp, hidden_from: if self.area.is_some() { 0 } else { HIDE_SHADOW },
+            parent: objects[0], turns_with: lamp, hidden_from: HIDE_RAYCAST | if self.area.is_some() { 0 } else { HIDE_SHADOW },
             ..object(&air_name, Shows::Mesh { ptr: air_mesh, slots: &[0] }, Place::default())
         }
         .write(ptrs, blocks);
@@ -397,7 +398,7 @@ mod tests {
         let air = objects[2].data;
         assert_eq!(ptr_at(air, layout("Object").offset("parent")), objects[0].old_ptr);
         let hidden = |data: &[u8]| i16_at(data, layout("Object").offset("restrictflag"));
-        assert_eq!(hidden(air) & !hidden(objects[0].data), HIDE_SHADOW);
+        assert_eq!(hidden(air) & !hidden(objects[0].data), HIDE_SHADOW | HIDE_RAYCAST);
         let constraints = file.list(air, layout("Object").offset("constraints"));
         assert_eq!(constraints.len(), 1);
         let copy = file.block(ptr_at(constraints[0].data, layout("bConstraint").offset("data"))).unwrap();
@@ -480,24 +481,40 @@ mod tests {
         ]);
         let objects: Vec<_> = cloudy.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
-        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "moon1 Clouds Floor", "moon1 Clouds Ceiling", "moon1 Clouds Space", "Camera"]);
-        // The volume belongs to the layer, and only the camera sees it. The floor is at the bottom of the clouds, and the others are around what they have to hold.
+        assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Clouds", "moon1 Clouds Sun X", "moon1 Clouds Sun Y", "moon1 Clouds Sun Z", "moon1 Clouds Inner", "moon1 Clouds Dome", "moon1 Clouds Top", "moon1 Clouds Rest", "moon1 Clouds Space", "Camera"]);
+        // The table of WOR-5000: the radius, the number and the material of each mesh. All belong to the layer, and no Raycast node finds one.
         let radius = |object: usize| {
             let mesh = file_mesh(&cloudy, ptr_at(objects[object].data, layout("Object").offset("data")));
             mesh.mesh.arrays.positions.iter().map(|point| point.iter().map(|axis| axis * axis).sum::<f32>().sqrt()).fold(0.0, f32::max)
         };
-        for volume in &objects[7..10] {
-            assert_eq!(ptr_at(volume.data, layout("Object").offset("parent")), objects[3].old_ptr);
-            assert_eq!(hidden(volume.data) & (starbreaker_blend::OB_HIDE_CAMERA | HIDE_SHADOW), HIDE_SHADOW);
+        let usual = hidden(objects[0].data);
+        let names_of = |code: &[u8; 2]| cloudy.ids(code).map(|block| (block.old_ptr, block.id_name().to_string())).collect::<std::collections::HashMap<_, _>>();
+        let (materials, groups) = (names_of(b"MA"), names_of(b"NT"));
+        for (volume, (index, material, modifier)) in objects[7..12].iter().zip([
+            (1, "First", None), (2, "First", Some("StarBreaker Cloud Dome")), (3, "First", None), (3, "Rest", Some("StarBreaker Cloud Camera")), (4, "First", None),
+        ]) {
+            let at = |field: &str| layout("Object").offset(field);
+            assert_eq!(ptr_at(volume.data, at("parent")), objects[3].old_ptr);
+            assert_eq!(hidden(volume.data) & !usual, HIDE_SHADOW | HIDE_RAYCAST | starbreaker_nodes::HIDE_DIFFUSE | starbreaker_nodes::HIDE_GLOSSY);
+            assert_eq!(i16_at(volume.data, at("index")), index);
+            let mesh = cloudy.block(ptr_at(volume.data, at("data"))).unwrap();
+            let slot = cloudy.block(ptr_at(mesh.data, layout("Mesh").offset("mat"))).unwrap();
+            assert_eq!(materials[&ptr_at(slot.data, 0)], format!("moon1 Clouds {material}"));
+            let modifiers = cloudy.list(volume.data, at("modifiers"));
+            let group = modifiers.first().map(|modifier| groups[&ptr_at(modifier.data, layout("NodesModifierData").offset("node_group"))].as_str());
+            assert_eq!(group, modifier);
         }
-        assert!((radius(7) - 295.0 * 6370.0 / 6360.0).abs() < 1e-2 && radius(8) > 295.0 * 6420.0 / 6360.0 && radius(9) > radius(3), "{:?}", [3, 7, 8, 9].map(radius));
+        assert!((radius(7) - 295.0 * 6370.0 / 6360.0).abs() < 1e-2, "{}", radius(7));
+        assert_eq!(radius(8), 0.0, "its modifier makes the mesh");
+        assert!(radius(9) > 295.0 * 6420.0 / 6360.0 && (radius(10) - radius(9) - 0.003).abs() < 1e-3 && radius(11) > radius(3), "{:?}", [3, 9, 10, 11].map(radius));
         let shell = objects[3];
+        assert_eq!(hidden(shell.data) & !usual, HIDE_RAYCAST);
         assert_eq!(ptr_at(shell.data, layout("Object").offset("parent")), objects[0].old_ptr);
         assert_eq!(hidden(shell.data) & HIDE_SHADOW, 0);
         assert!(cloudy.list(shell.data, layout("Object").offset("constraints")).is_empty(), "its own rotation moves the clouds");
         assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
 
-        // A camera in the air and one outside it have their own switch. The data of a material follows it in the file.
+        // A camera in the air and one outside it have their own switch, in both materials. The data of a material follows it in the file.
         let mut material = String::new();
         let mut switches = Vec::new();
         for block in cloudy.blocks() {
@@ -509,8 +526,8 @@ mod tests {
         }
         switches.sort();
         assert_eq!(switches.iter().map(|(material, path)| (material.as_str(), *path)).collect::<Vec<_>>(), [
-            ("moon1 Clouds", "[\"clouds_3d_space\"]"), ("moon1 Clouds Ceiling", "[\"clouds_3d\"]"), ("moon1 Clouds Floor", "[\"clouds_3d\"]"),
-            ("moon1 Clouds Space", "[\"clouds_3d_space\"]"),
+            ("moon1 Clouds", "[\"clouds_3d_space\"]"), ("moon1 Clouds First", "[\"clouds_3d\"]"), ("moon1 Clouds First", "[\"clouds_3d_space\"]"),
+            ("moon1 Clouds Rest", "[\"clouds_3d\"]"), ("moon1 Clouds Rest", "[\"clouds_3d_space\"]"),
         ]);
 
         // Only clouds that move have a time.
@@ -535,9 +552,9 @@ mod tests {
         let at_index = |indices: &[usize]| indices.iter().map(|index| objects[*index].old_ptr).collect::<Vec<_>>();
         let collections: Vec<_> = cloudy.ids(b"GR").collect();
         assert_eq!(collections.iter().map(|collection| collection.id_name()).collect::<Vec<_>>(), ["moon1 Air", "moon1 Clouds"]);
-        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6, 7, 8, 9])]);
+        assert_eq!([of(collections[0].data), of(collections[1].data)], [at_index(&[2]), at_index(&[3, 4, 5, 6, 7, 8, 9, 10, 11])]);
         let master = cloudy.block(ptr_at(cloudy.ids(b"SC").next().unwrap().data, at("master_collection"))).unwrap();
-        assert_eq!(of(master.data), at_index(&[0, 1, 10]));
+        assert_eq!(of(master.data), at_index(&[0, 1, 12]));
         // EEVEE draws the air first because its collection is the first one, in the scene and in the view layer.
         let in_order: Vec<_> = collections.iter().map(|collection| collection.old_ptr).collect();
         let children = cloudy.list(master.data, layout("Collection").offset("children"));

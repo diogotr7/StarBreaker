@@ -245,6 +245,7 @@ impl Maker<'_> {
             turns_with: 0,
             // The object under it casts the same shadow.
             hidden_from: HIDE_SHADOW | hidden,
+            index: 0,
             wire: false,
             properties,
         };
@@ -370,6 +371,7 @@ fn write_empty(paints: &[FoundDecals], index: usize, ptrs: &mut PtrAlloc, out: &
         scale: frame.scale,
         turns_with: 0,
         hidden_from: 0,
+        index: 0,
         wire: false,
         properties,
     };

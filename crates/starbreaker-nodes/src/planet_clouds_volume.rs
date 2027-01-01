@@ -1,6 +1,6 @@
 //! The clouds of a planet as the volume that they are, for the camera: [`Library::cloud_volume_tree`].
 //!
-//! Three shells have this material, and each sees one piece of the line of sight ([`CloudSide`]). The nodes go through the
+//! There are two materials, and each has one piece of the line of sight ([`crate::planet_clouds_way`]). The nodes go through the
 //! layer in [`STEPS`] steps and keep what comes through. The sum of the light would need the way to the sun at each step. In place of
 //! that they pick [`LIT_POINTS`] of the steps at random, each as often as it adds to the picture, and light only those. So
 //! the material needs no finished sums, and each time of the clouds and each place of the sun works (WOR-4976). The light is the rule
@@ -11,8 +11,8 @@
 //!
 //! [`crate::planet_clouds_density`] has the density. Lengths are kilometres of the game.
 //!
-//! Only Cycles draws this, and only for rays from the camera: the object must be hidden from all others. The flat layer stays for
-//! these, and for EEVEE. The property [`CloudControls::volume`] of the clouds turns the volume off.
+//! Only Cycles draws this, and only for what the camera sees. The flat layer stays for all other rays, and for EEVEE. The properties
+//! [`CloudControls::volume`] and [`CloudControls::space`] of the clouds turn the volume off.
 
 use std::f64::consts::TAU;
 
@@ -28,6 +28,7 @@ use crate::planet_air::AirSeen;
 use crate::planet_air_inside::AirInside;
 use crate::planet_clouds::{extinction_to_sun, CloudPhases};
 use crate::planet_clouds_density::{group_inputs, CloudDensity, CloudView, VIEW_INPUTS};
+use crate::planet_clouds_way::{CloudPart, CloudSight};
 use crate::surface::TextureFile;
 
 /// The steps along the line of sight. Chosen, not game data (WOR-4976).
@@ -44,8 +45,9 @@ const LIT_POINTS: usize = 2;
 const NEAR: f64 = 0.2;
 /// `DensityThreshold`: the game skips a thinner cloud.
 const THINNEST: f64 = 1e-4;
-/// Makes another white noise of the same direction.
+/// Each makes another white noise of the same direction, so that the two materials do not pick the same places.
 const FIRST_NOISE: f64 = 0.37;
+const REST_NOISE: f64 = 0.71;
 /// The direction changes little from one sample to the next, so the noise gets this multiple of it.
 const SPREAD: f64 = 7919.0;
 /// A length between two pixels, for the camera that gives none: the noise is sharp then.
@@ -66,8 +68,10 @@ pub struct CloudEdgeRule {
 pub struct CloudControls<'a> {
     /// The address of that object.
     pub object: u64,
-    /// The name of the property that is 1 if the camera sees the volume, and 0 if it sees the flat layer.
+    /// The name of the property that is 1 if a camera in the air sees the volume, and 0 if it sees no clouds.
     pub volume: &'a str,
+    /// The name of the one that is 1 if a camera outside the air sees the volume, and 0 if it sees the flat layer.
+    pub space: &'a str,
     /// The name of the time in seconds, and the turns of the clouds in a second. `None` for clouds that do not move.
     pub time: Option<(&'a str, f64)>,
 }
@@ -97,41 +101,6 @@ pub struct CloudVolume<'a> {
     pub controls: CloudControls<'a>,
 }
 
-/// What a shell shows: the piece of the line of sight from the camera to the layer behind it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloudSide {
-    /// The outer side of a shell under the layer, for a camera in the air: all in front of it. [`CloudVolume::floor`] is the sphere inside that
-    /// shell which decides if a line meets it.
-    Floor,
-    /// The inner side of a shell over the layer, for a camera in the air: all in front of it that [`Self::Floor`] does not show.
-    Ceiling,
-    /// The outer side of a shell around the air, for a camera outside it.
-    Space,
-}
-
-impl CloudSide {
-    pub const ALL: [Self; 3] = [Self::Floor, Self::Ceiling, Self::Space];
-}
-
-/// A line of sight in the axes of the clouds.
-#[derive(Debug, Clone, Copy)]
-struct CloudSight {
-    camera: SocketRef,
-    sight: SocketRef,
-    /// The distance of the camera from the centre.
-    radius: SocketRef,
-    /// The cosine between the two, times the radius.
-    along: SocketRef,
-}
-
-/// Where a line comes into a sphere and where it goes out, from the camera, and if it meets the sphere.
-#[derive(Debug, Clone, Copy)]
-struct Crossings {
-    enter: SocketRef,
-    leave: SocketRef,
-    hits: SocketRef,
-}
-
 /// What the steps keep: [`STATE`] in the order of the sockets.
 const STATE: [&str; 8] = ["Edge", "Through", "Weight", "Weighted Way", "Way 1", "Share 1", "Way 2", "Share 2"];
 const STATE_VECTORS: [&str; 3] = ["Through", "Share 1", "Share 2"];
@@ -140,63 +109,28 @@ const STEP_INPUTS: [&str; 9] = ["Camera", "Sight", "Noise Seed", "Step", "Edge S
 const LIT_INPUTS: [&str; 8] = ["Camera", "Sight", "To Sun", "Way", "Share", "Jitter", "Pixel Angle", "Pixel Length"];
 
 impl CloudVolume<'_> {
-    /// The radius of the sphere in the shell of [`CloudSide::Floor`], whose mesh has its corners at the bottom of the layer.
-    fn floor(&self) -> f64 {
-        self.density.layer[0] / crate::view::radius_around(1.0)
-    }
-
     fn near(&self) -> f64 {
         NEAR * self.density.thickness()
     }
 }
 
 impl Library {
-    /// The material of one of the three shells, which are children of the object [`CloudControls::object`] with no turn of their own.
-    pub fn cloud_volume_tree(&mut self, ptrs: &mut PtrAlloc, clouds: &CloudVolume, side: CloudSide) -> NodeTree {
+    /// One of the two materials of the meshes ([`crate::CloudMesh`]), which are children of the object [`CloudControls::object`] with no turn of
+    /// their own.
+    pub fn cloud_volume_tree(&mut self, ptrs: &mut PtrAlloc, clouds: &CloudVolume, part: CloudPart) -> NodeTree {
         let mut tree = NodeTree::default();
         let mut builder = Builder { ptrs: &mut *ptrs, tree: &mut tree };
-        let density = &clouds.density;
-        let [bottom, top] = density.layer;
         let sun = builder.way_to_sun(clouds.sun_shell, clouds.sun_axes);
-        let line = builder.cloud_sight(density.ground / clouds.air.ground_radius);
-
-        // The piece of the line, and if this shell has it.
-        let air_top = clouds.air.top * density.ground;
-        let [over, under, floor] = [top, bottom, clouds.floor()].map(|radius| builder.crossings(&line, radius));
-        let meets_floor = builder.number("GREATER_THAN", &[floor.enter.into(), 0.0.into()], "");
-        let meets_floor = builder.number("MULTIPLY", &[meets_floor.into(), floor.hits.into()], "Meets Floor");
-        let is_under = builder.number("LESS_THAN", &[line.radius.into(), bottom.into()], "Camera Under Clouds");
-        let in_air = builder.number("LESS_THAN", &[line.radius.into(), air_top.into()], "Camera In Air");
-        let geometry = builder.add("ShaderNodeNewGeometry");
-        let is_back = builder.output(geometry, "Backfacing");
-        let is_front = builder.number("SUBTRACT", &[1.0.into(), is_back.into()], "");
-        let first = builder.number("MAXIMUM", &[over.enter.into(), 0.0.into()], "");
-        // From under the layer, or past the far side of the floor, the clouds start where the line comes out of the sphere under them.
-        let beyond = builder.number("MAXIMUM", &[under.leave.into(), 0.0.into()], "");
-        let (from, to, shows) = match side {
-            CloudSide::Floor => {
-                let shows = builder.number("MULTIPLY", &[is_front.into(), in_air.into()], "");
-                (first, under.enter, builder.number("MULTIPLY", &[shows.into(), meets_floor.into()], "Shows Clouds"))
-            }
-            CloudSide::Ceiling => {
-                let skips = builder.number("MAXIMUM", &[is_under.into(), meets_floor.into()], "");
-                let skips = builder.number("MULTIPLY", &[skips.into(), under.hits.into()], "Starts Behind Floor");
-                (builder.between(first, beyond, skips.into(), ""), over.leave, builder.number("MULTIPLY", &[is_back.into(), in_air.into()], "Shows Clouds"))
-            }
-            CloudSide::Space => {
-                let outside = builder.number("SUBTRACT", &[1.0.into(), in_air.into()], "");
-                let shows = builder.number("MULTIPLY", &[is_front.into(), outside.into()], "");
-                (first, builder.between(over.leave, under.enter, meets_floor.into(), ""), builder.number("MULTIPLY", &[shows.into(), over.hits.into()], "Shows Clouds"))
-            }
+        let line = builder.cloud_sight(clouds.density.ground / clouds.air.ground_radius);
+        let piece = builder.cloud_piece(clouds, &line, part);
+        let noise = match part {
+            CloudPart::First => FIRST_NOISE,
+            CloudPart::Rest => REST_NOISE,
         };
-        let to = builder.number("MAXIMUM", &[to.into(), from.into()], "End Of Clouds");
-        let is_on = builder.control(&clouds.controls, clouds.controls.volume, None, "Clouds As Volume");
-        let shows = builder.number("MULTIPLY", &[shows.into(), is_on.into()], "Shows Volume");
-
-        let seen = self.clouds_on_way(&mut builder, clouds, &line, sun, [from, to], (side == CloudSide::Space).then_some(air_top));
+        let seen = self.clouds_on_way(&mut builder, clouds, &line, sun, [piece.from, piece.to], noise);
         let lit = builder.shows_air(&seen);
         let clear = (builder.clear(""), 0);
-        let volume = builder.mix_shader(shows, clear, lit, "Clouds Or Nothing");
+        let volume = builder.mix_shader(piece.shows, clear, lit, "Clouds Or Nothing");
         self.cycles_output(&mut builder, volume);
         let nothing = (builder.clear(""), 0);
         self.surface_output(ptrs, &mut tree, nothing, false, false);
@@ -206,12 +140,12 @@ impl Library {
     }
 
     /// The clouds and the air in front of them from the first to the second of two places on the line. The air starts at the
-    /// camera, or where the line comes into the sphere `air_top`.
+    /// camera, or where the line comes into it. `noise`: the white noise of this material.
     fn clouds_on_way(
-        &mut self, builder: &mut Builder, clouds: &CloudVolume, line: &CloudSight, sun: SocketRef, [from, to]: [SocketRef; 2], air_top: Option<f64>,
+        &mut self, builder: &mut Builder, clouds: &CloudVolume, line: &CloudSight, sun: SocketRef, [from, to]: [SocketRef; 2], noise: f64,
     ) -> AirSeen {
         let seed = builder.scaled(line.sight.into(), SPREAD.into(), "Noise Seed");
-        let [_, random] = builder.cloud_random(seed, FIRST_NOISE.into());
+        let [_, random] = builder.cloud_random(seed, noise.into());
         let [edge_shift, random_level, jitter] = builder.split("ShaderNodeSeparateColor", random);
         let turn = clouds.controls.time.map(|(time, rate)| builder.control(&clouds.controls, time, Some(rate), "Turn Of Clouds"));
         let view = builder.cloud_view(&clouds.density, turn, random_level);
@@ -274,14 +208,9 @@ impl Library {
         }
 
         let scale = 1.0 / clouds.density.ground;
-        let enters: Operand = match air_top {
-            Some(radius) => {
-                let enters = builder.crossings(line, radius).enter;
-                builder.number("MAXIMUM", &[enters.into(), 0.0.into()], "Way To Air").into()
-            }
-            None => Operand::from(0.0),
-        };
-        let way = builder.number("SUBTRACT", &[way.into(), enters], "");
+        let enters = builder.crossings(line, clouds.air.top * clouds.density.ground).enter;
+        let enters = builder.number("MAXIMUM", &[enters.into(), 0.0.into()], "Way To Air");
+        let way = builder.number("SUBTRACT", &[way.into(), enters.into()], "");
         let way = builder.number("MAXIMUM", &[way.into(), 0.0.into()], "");
         let way = builder.number("MULTIPLY", &[way.into(), scale.into()], "Way In Air");
         let place = builder.scaled(place.into(), scale.into(), "");
@@ -450,33 +379,6 @@ impl Builder<'_> {
         ["Value", "Color"].map(|name| self.output(noise, name))
     }
 
-    /// The line from the camera through the point of the shell. `scale`: kilometres of the game in one unit of the mesh.
-    fn cloud_sight(&mut self, scale: f64) -> CloudSight {
-        let position = self.position_from(0);
-        let sight = self.sight();
-        let path = self.add("ShaderNodeLightPath");
-        let length = self.output(path, "Ray Length");
-        let back = self.scaled(sight.into(), length.into(), "");
-        let camera = self.vector("SUBTRACT", &[position.into(), back.into()], "");
-        let camera = self.scaled(camera.into(), scale.into(), "Camera");
-        let radius = self.measure("LENGTH", &[camera.into()], "Radius Of Camera");
-        let along = self.measure("DOT_PRODUCT", &[camera.into(), sight.into()], "Along");
-        CloudSight { camera, sight, radius, along }
-    }
-
-    fn crossings(&mut self, line: &CloudSight, radius: f64) -> Crossings {
-        // Not the difference of two squares: a 32-bit number has no room for them.
-        let [less, more] = ["SUBTRACT", "ADD"].map(|operation| self.number(operation, &[line.radius.into(), radius.into()], ""));
-        let over = self.number("MULTIPLY", &[less.into(), more.into()], "");
-        let square = self.number("MULTIPLY", &[line.along.into(), line.along.into()], "");
-        let square = self.number("SUBTRACT", &[square.into(), over.into()], "");
-        let hits = self.number("GREATER_THAN", &[square.into(), 0.0.into()], "Hits Sphere");
-        let half = self.number("SQRT", &[square.into()], "");
-        let middle = self.number("MULTIPLY", &[line.along.into(), (-1.0).into()], "");
-        let [enter, leave] = [("SUBTRACT", "Enter"), ("ADD", "Leave")].map(|(operation, label)| self.number(operation, &[middle.into(), half.into()], label));
-        Crossings { enter, leave, hits }
-    }
-
     /// What the cloud at a point takes, per kilometre. `depth` is the cloud between it and the sun.
     fn cloud_extinction(&mut self, clouds: &CloudVolume, density: SocketRef, occlusion: SocketRef, depth: Operand) -> SocketRef {
         let edge = &clouds.edge;
@@ -511,4 +413,4 @@ impl Builder<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

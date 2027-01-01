@@ -26,7 +26,7 @@
 //! The object can turn, and the clouds drift. For that reason the way to the sun comes from three empties, as in
 //! [`crate::planet_water`].
 //!
-//! In Cycles the camera sees the volume ([`crate::planet_clouds_volume`]) in place of this layer if [`CloudControls::volume`] is on. The cloud time turns
+//! In Cycles the camera sees the volume ([`crate::planet_clouds_volume`]) in place of this layer if [`CloudControls::space`] is on. The cloud time turns
 //! the whole layer. The stencil and the type offset do not turn in the game, so the layer is only about right at other times than 0.
 
 use std::f64::consts::{E, PI};
@@ -165,9 +165,10 @@ impl Library {
         let sum = builder.add("ShaderNodeAddShader");
         builder.link((emission, 0), (sum, 0));
         builder.link((transparent, 0), (sum, 1));
-        let is_camera = builder.output(path, "Is Camera Ray");
-        let is_volume = builder.control(&shell.controls, shell.controls.volume, None, "Clouds As Volume");
-        let hidden = builder.number("MULTIPLY", &[is_camera.into(), is_volume.into()], "Volume Shows Instead");
+        let sees = builder.sees_clouds();
+        // Only a camera outside the air sees the outer side of this shell.
+        let is_volume = builder.control(&shell.controls, shell.controls.space, None, "Clouds As Volume");
+        let hidden = builder.number("MULTIPLY", &[sees.into(), is_volume.into()], "Volume Shows Instead");
         let clear = (builder.clear(""), 0);
         let in_cycles = builder.mix_shader(hidden, (sum, 0), clear, "Flat Clouds");
         self.cycles_output(&mut builder, in_cycles);

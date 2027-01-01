@@ -179,7 +179,7 @@ mod tests {
         let (mut ptrs, mut out) = (PtrAlloc::new(0x1000), BLEND_MAGIC.to_vec());
         for (name, shows) in [("eye", Shows::Camera(0x10)), ("star", Shows::Light(0x20))] {
             let object = SceneObject {
-                name, shows, parent: 0, location: [1.0, 2.0, 3.0], rotation: [0.5, 0.0, 0.25], scale: [1.0; 3], turns_with: 0, hidden_from: 0, wire: false,
+                name, shows, parent: 0, location: [1.0, 2.0, 3.0], rotation: [0.5, 0.0, 0.25], scale: [1.0; 3], turns_with: 0, hidden_from: 0, index: 0, wire: false,
                 properties: Vec::new(),
             };
             object.write(&mut ptrs, &mut out);
