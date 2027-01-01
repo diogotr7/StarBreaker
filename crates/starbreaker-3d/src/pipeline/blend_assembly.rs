@@ -5828,6 +5828,8 @@ mod tests_mesh_steps;
 #[cfg(test)]
 mod tests_part_tree;
 #[cfg(test)]
+mod tests_render_views;
+#[cfg(test)]
 mod tests_rig;
 #[cfg(test)]
 mod tests_interior_rig;
