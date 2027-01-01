@@ -226,7 +226,9 @@ impl PlanetScene<'_> {
         let sunlight = sun.color.map(|channel| channel * sun.strength);
         let images_inside = self.area.map(|area| [area.air.light, area.air.sky].map(|path| self.from_package(path)));
         let inside = self.area.zip(images_inside.as_ref()).map(|(area, [light, sky])| AirInside { light, sky, ..area.air });
-        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes, inside });
+        let clouds = planet.clouds.as_ref().map(|clouds| (clouds, self.write_cloud_object(clouds, objects[0], lamp, ptrs, blocks), self.cloud_images(clouds)));
+        let shade = clouds.as_ref().map(|(clouds, object, images)| images.shade(clouds, object, shell));
+        let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes, inside, clouds: shade });
         let height = planet.sea.map(|sea| self.from_package(sea.height));
         let snow_share = planet.sea.and_then(|sea| match sea.look {
             SeaLook::Ice(ice) => Some(self.from_package(ice.snow_share)),
@@ -272,14 +274,13 @@ impl PlanetScene<'_> {
         let tree = library.air_tree(ptrs, &AirShell {
             rayleigh: &rayleigh, mie: &mie, light: &air_light, ground_radius: units(self.radius).into(), top: air.top, mie_g: air.mie_g,
             sun: sunlight,
-        }, inside.as_ref());
+        }, inside.as_ref(), shade.as_ref());
         let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
         material.hide_from_light_samples(ptrs);
         material.write(blocks, &air_name, air_material_ptr)?;
         write_sphere(ptrs, blocks, air_mesh, &air_name, units(self.radius * air.top), air_material_ptr);
-        if let Some(shell_of_clouds) = &planet.clouds {
-            let cloud_sun = CloudSun { body: objects[0], lamp, air_shell: shell, light: sunlight };
-            let clouds = self.write_clouds(shell_of_clouds, &cloud_sun, ptrs, library, blocks)?;
+        if let Some((clouds, object, images)) = &clouds {
+            let clouds = self.write_clouds(clouds, object, images, &CloudSun { air_shell: shell, light: sunlight }, ptrs, library, blocks)?;
             // EEVEE draws see-through objects with the same centre in the order of the scene: the air must come before the
             // clouds that hide it. Blender takes the objects of child collections first, in the order of these.
             groups.extend([(air_name, vec![shell]), (format!("{} Clouds", self.body), clouds)]);
@@ -515,20 +516,24 @@ mod tests {
         assert_eq!(ptr_at(objects[4].data, layout("Object").offset("parent")), shell.old_ptr);
 
         // A camera in the air and one outside it have their own switch. The data of a material follows it in the file.
-        let mut material = String::new();
-        let mut switches = Vec::new();
-        for block in cloudy.blocks() {
-            if block.code == *b"MA\0\0" {
-                material = block.id_name().to_string();
+        let switches = |file: &BlendFile| {
+            let mut material = String::new();
+            let mut switches = Vec::new();
+            for block in file.blocks() {
+                if block.code == *b"MA\0\0" {
+                    material = block.id_name().to_string();
+                }
+                let path = ["[\"clouds_3d\"]\0", "[\"clouds_3d_space\"]\0"].into_iter().find(|path| block.data.starts_with(path.as_bytes()));
+                switches.extend(path.map(|path| (material.clone(), path.trim_end_matches('\0'))));
             }
-            let path = ["[\"clouds_3d\"]\0", "[\"clouds_3d_space\"]\0"].into_iter().find(|path| block.data.starts_with(path.as_bytes()));
-            switches.extend(path.map(|path| (material.clone(), path.trim_end_matches('\0'))));
-        }
-        switches.sort();
-        assert_eq!(switches.iter().map(|(material, path)| (material.as_str(), *path)).collect::<Vec<_>>(), [
+            switches.sort();
+            switches
+        };
+        let of_clouds = [
             ("moon1 Clouds", "[\"clouds_3d_space\"]"), ("moon1 Clouds Ceiling", "[\"clouds_3d\"]"), ("moon1 Clouds Floor", "[\"clouds_3d\"]"),
             ("moon1 Clouds Space", "[\"clouds_3d_space\"]"),
-        ]);
+        ].map(|(material, path)| (material.to_string(), path));
+        assert_eq!(switches(&cloudy), of_clouds);
 
         // Only clouds that move have a time.
         let times = |file: &BlendFile| {
@@ -580,6 +585,10 @@ mod tests {
         // The faces of the area are no lamps for Cycles.
         assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 1);
         has_images(&on_ground, &["air_sky.exr", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        // The air in front of the sky and of the ground has the shadow of the clouds, if a camera in the air sees them.
+        let under_clouds = BlendFile::parse(&PlanetScene { area: Some(area), surface, ..scene.clone() }.write().unwrap()).unwrap();
+        let in_air = ["moon1", "moon1 Air", "moon1 Area"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
+        assert_eq!(switches(&under_clouds), in_air.into_iter().chain(of_clouds).collect::<Vec<_>>());
         // The images of the ground textures are in the package of the area.
         let textures = GroundTextures {
             image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,

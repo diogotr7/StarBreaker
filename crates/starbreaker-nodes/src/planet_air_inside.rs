@@ -16,6 +16,8 @@
 //!
 //! The steps are short near the lowest point of the way, where the air is dense: the way from there grows with the square
 //! of the step.
+//!
+//! On a body with clouds the three groups are there a second time, with the shadow of the clouds in the air ([`crate::planet_air_shadow`]).
 
 use starbreaker_blend::node_tree::{NodeGroup, SocketRef, SocketValue};
 use starbreaker_blend::PtrAlloc;
@@ -24,6 +26,8 @@ use crate::builder::{group_node_name, Builder, Operand};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet_air::{side_of, AirSeen};
+use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS, START_AFTER};
+use crate::planet_clouds_volume::SPREAD;
 
 /// Chosen, not game data. With 12 steps the light is within about 1 % of the sum with 4000 steps, also from the ground up through all the
 /// air, and with 8 it is within 2.5 %.
@@ -136,36 +140,39 @@ const LIGHT_BEFORE: usize = 12;
 
 impl Library {
     /// The air between the camera and the point `position`, from the centre of the body in units of the mesh. `sight` is
-    /// the direction from the camera and `to_sun` that to the sun, in the same axes.
-    pub(crate) fn air_in_front(&mut self, builder: &mut Builder, air: &AirInside, position: SocketRef, sight: SocketRef, to_sun: Operand) -> AirSeen {
-        let group = self.air_group(builder.ptrs, air);
-        let node = builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[group], [0.0; 2]);
-        builder.tree.node_mut(node).label = "Air In Front".into();
-        for (index, value) in [position.into(), sight.into(), to_sun].into_iter().enumerate() {
-            builder.connect(value, (node, index));
-        }
+    /// the direction from the camera and `to_sun` that to the sun, in the same axes: with a `shade` those of the clouds.
+    pub(crate) fn air_in_front(
+        &mut self, builder: &mut Builder, air: &AirInside, position: SocketRef, sight: SocketRef, to_sun: Operand, shade: Option<&Shade>,
+    ) -> AirSeen {
+        let group = self.air_group(builder.ptrs, air, shade);
+        let label = if shade.is_some() { "Air In Front With Shadow" } else { "Air In Front" };
+        let node = self.group_with(builder, group, label, [position.into(), sight.into(), to_sun].into_iter().chain(Shade::operands(shade)));
         AirSeen { light: (node, 0), through: (node, 1) }
     }
 
     /// The same for a way that is known: from `camera` in the direction `sight`, with the length `way`, all in ground radii.
-    pub(crate) fn air_on_way(&mut self, builder: &mut Builder, air: &AirInside, [camera, sight]: [SocketRef; 2], to_sun: Operand, way: SocketRef) -> AirSeen {
-        let group = self.way_group(builder.ptrs, air);
-        let node = self.group_with(builder, group, "Air On Way", [camera.into(), sight.into(), to_sun, way.into()]);
+    pub(crate) fn air_on_way(
+        &mut self, builder: &mut Builder, air: &AirInside, [camera, sight]: [SocketRef; 2], to_sun: Operand, way: SocketRef, shade: Option<&Shade>,
+    ) -> AirSeen {
+        let group = self.way_group(builder.ptrs, air, shade);
+        let node = self.group_with(builder, group, "Air On Way", [camera.into(), sight.into(), to_sun, way.into()].into_iter().chain(Shade::operands(shade)));
         AirSeen { light: (node, 0), through: (node, 1) }
     }
 
-    /// The group of the way from the camera. A file has one body, so one name is enough.
-    fn air_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
-        const NAME: &str = "SB Air In Front";
-        if let Some(group) = self.group(NAME) {
+    /// The group of the way from the camera. A file has one body, so one name is enough, and one more for the air with the shadow of the clouds.
+    fn air_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside, shade: Option<&Shade>) -> usize {
+        let name = if shade.is_some() { "SB Air In Front With Shadow" } else { "SB Air In Front" };
+        if let Some(group) = self.group(name) {
             return group;
         }
+        const OWN: [&str; 3] = ["Position", "Sight", "To Sun"];
         let vector = SocketValue::Vector([0.0; 3]);
-        let mut group = NodeGroup::new(ptrs, NAME, &[("Position", vector), ("Sight", vector), ("To Sun", vector)], &[("Light", vector), ("Through", vector)]);
+        let mut group = NodeGroup::new(ptrs, name, &Shade::inputs_of(shade, &OWN, &OWN), &[("Light", vector), ("Through", vector)]);
         let input = group.input_node(ptrs, [0.0; 2]);
         let output = group.output_node(ptrs, [0.0; 2]);
         let mut builder = Builder { ptrs, tree: &mut group.tree };
         let [position, sight, to_sun] = [0, 1, 2].map(|index| (input, index));
+        let shade = shade.map(|shade| shade.in_group(input, OWN.len()));
 
         let node = builder.add("ShaderNodeCameraData");
         let distance = builder.output(node, "View Distance");
@@ -180,30 +187,32 @@ impl Library {
         let shows = builder.number("MULTIPLY", &[is_inside.into(), is_camera_ray.into()], "");
         // A way with no length has no light and lets all through.
         let way = builder.number("MULTIPLY", &[distance.into(), shows.into()], "Way");
-        let seen = self.air_on_way(&mut builder, air, [camera, sight], to_sun.into(), way);
+        let seen = self.air_on_way(&mut builder, air, [camera, sight], to_sun.into(), way, shade.as_ref());
         builder.link(seen.light, (output, 0));
         builder.link(seen.through, (output, 1));
         arrange(&mut group.tree);
         self.insert(group, None)
     }
 
-    fn way_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
-        const NAME: &str = "SB Air On Way";
-        if let Some(group) = self.group(NAME) {
+    fn way_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside, shade: Option<&Shade>) -> usize {
+        let name = if shade.is_some() { "SB Air On Way With Shadow" } else { "SB Air On Way" };
+        if let Some(group) = self.group(name) {
             return group;
         }
-        let step = self.step_group(ptrs, air);
+        let step = self.step_group(ptrs, air, shade.is_some());
+        const OWN: [&str; 4] = ["Camera", "Sight", "To Sun", "Way"];
         let vector = SocketValue::Vector([0.0; 3]);
-        let mut group = NodeGroup::new(ptrs, NAME, &[("Camera", vector), ("Sight", vector), ("To Sun", vector), ("Way", SocketValue::Float(0.0))], &[("Light", vector), ("Through", vector)]);
+        let mut group = NodeGroup::new(ptrs, name, &Shade::inputs_of(shade, &OWN, &OWN[..3]), &[("Light", vector), ("Through", vector)]);
         let input = group.input_node(ptrs, [0.0; 2]);
         let output = group.output_node(ptrs, [0.0; 2]);
         let mut builder = Builder { ptrs, tree: &mut group.tree };
-        let [camera, sight, to_sun, way] = [0, 1, 2, 3].map(|index| (input, index));
+        let [camera, sight, sun, way] = [0, 1, 2, 3].map(|index| (input, index));
+        let shade = shade.map(|shade| shade.in_group(input, OWN.len()));
 
         let radius_squared = builder.measure("DOT_PRODUCT", &[camera.into(), camera.into()], "Radius Squared");
         let along = builder.measure("DOT_PRODUCT", &[camera.into(), sight.into()], "Along");
-        let sun_height = builder.measure("DOT_PRODUCT", &[camera.into(), to_sun.into()], "Sun Height");
-        let to_sun = builder.measure("DOT_PRODUCT", &[sight.into(), to_sun.into()], "Sight To Sun");
+        let sun_height = builder.measure("DOT_PRODUCT", &[camera.into(), sun.into()], "Sun Height");
+        let to_sun = builder.measure("DOT_PRODUCT", &[sight.into(), sun.into()], "Sight To Sun");
         let [rayleigh_phase, mie_phase] = builder.phases(to_sun, air.mie_g);
         let ramp = builder.mie_ramp(way, air.mie_ramp);
         let mie_phase = builder.number("MULTIPLY", &[mie_phase.into(), ramp], "Mie Phase");
@@ -216,7 +225,13 @@ impl Library {
         let start = builder.number("MULTIPLY", &[before.into(), (-1.0).into()], "Start");
         let rate = builder.number("ADD", &[before.into(), after.into()], "Rate");
 
+        let seed = shade.map(|_| builder.scaled(sight.into(), SPREAD.into(), "Noise Seed"));
         let mut seen = [Operand::from([0.0; 3]), Operand::from([1.0; 3])];
+        let mut picked: [Operand; PICKED.len()] = picked_sockets(&PICKED).into_iter().map(|(_, start)| match start {
+            SocketValue::Vector(_) => [0.0; 3].into(),
+            _ => 0.0.into(),
+        }).collect::<Vec<_>>().try_into().expect("one for each");
+        let mut start = start;
         for index in 0..STEPS {
             let node = builder.tree.group_node(builder.ptrs, group_node_name(), &self.groups[step], [0.0; 2]);
             builder.tree.node_mut(node).label = format!("Step {}", index + 1);
@@ -228,6 +243,16 @@ impl Library {
             ];
             values.into_iter().enumerate().for_each(|(input, value)| builder.connect(value, (node, input)));
             seen = [(node, 0).into(), (node, 1).into()];
+            if let Some(seed) = seed {
+                let more = [seed.into(), (index as f64).into()].into_iter().chain(picked);
+                more.enumerate().for_each(|(input, value)| builder.connect(value, (node, STEP_INPUTS.len() + input)));
+                picked = std::array::from_fn(|output| (node, 2 + output).into());
+                start = (node, 2 + PICKED.len());
+            }
+        }
+        if let Some(shade) = &shade {
+            let change = self.light_lost_in_shade(&mut builder, shade, [camera, sight, sun], picked);
+            seen[0] = builder.vector("ADD", &[seen[0], change.into()], "Light With Shadow").into();
         }
         let light = builder.vector("MULTIPLY", &[seen[0], air.sun.into()], "Air Light");
         // It adds nothing. Cycles makes all nodes that one shader needs before the next shader. The light of a surface needs
@@ -241,10 +266,17 @@ impl Library {
     }
 
     /// The group of one step: it adds the light of a piece of the way to that of the pieces before it.
-    fn step_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside) -> usize {
+    /// With `picks` it also keeps what the shadow of the clouds needs.
+    fn step_group(&mut self, ptrs: &mut PtrAlloc, air: &AirInside, picks: bool) -> usize {
         let (vector, float) = (SocketValue::Vector([0.0; 3]), SocketValue::Float(0.0));
-        let inputs: Vec<_> = STEP_INPUTS.iter().enumerate().map(|(index, name)| (*name, if index < LIGHT_BEFORE { float } else { vector })).collect();
-        let mut group = NodeGroup::new(ptrs, "SB Air Step", &inputs, &[("Light", vector), ("Through", vector)]);
+        let mut inputs: Vec<_> = STEP_INPUTS.iter().enumerate().map(|(index, name)| (*name, if index < LIGHT_BEFORE { float } else { vector })).collect();
+        let mut outputs = vec![("Light", vector), ("Through", vector)];
+        if picks {
+            inputs.extend([&PICK_INPUTS[..], &PICKED].into_iter().flat_map(picked_sockets));
+            outputs.extend(picked_sockets(&PICKED));
+            outputs.push((START_AFTER, float));
+        }
+        let mut group = NodeGroup::new(ptrs, if picks { "SB Air Step With Shadow" } else { "SB Air Step" }, &inputs, &outputs);
         let input = group.input_node(ptrs, [0.0; 2]);
         let output = group.output_node(ptrs, [0.0; 2]);
         let mut builder = Builder { ptrs, tree: &mut group.tree };
@@ -299,6 +331,21 @@ impl Library {
         let through = builder.vector("MULTIPLY", &[through.into(), lets.into()], "Through After");
         builder.link(light, (output, 0));
         builder.link(through, (output, 1));
+        if picks {
+            // The light of the night is not that of the sun, so this is the band of the Mie part for both.
+            let sun = builder.vector("MULTIPLY", &[weight.into(), mie_light.into()], "");
+            let [direct, even] = [[rayleigh_phase.into(), mie_phase.into()], [1.0.into(), ramp.into()]].map(|parts: [Operand; 2]| {
+                let [rayleigh, mie] = [(rayleigh[0], parts[0]), (mie[0], parts[1])].map(|(scatter, part)| builder.scaled(scatter.into(), part, ""));
+                let scatter = builder.vector("ADD", &[rayleigh.into(), mie.into()], "");
+                builder.vector("MULTIPLY", &[scatter.into(), sun.into()], "")
+            });
+            let [seed, step] = std::array::from_fn(|index| (input, STEP_INPUTS.len() + index));
+            let before = std::array::from_fn(|index| (input, STEP_INPUTS.len() + PICK_INPUTS.len() + index));
+            let picked = builder.pick_step([seed, step], before, &SunlitStep { way, direct, even });
+            picked.into_iter().enumerate().for_each(|(index, value)| builder.link(value, (output, 2 + index)));
+            let start = builder.start_after([light, through], picked, start);
+            builder.link(start, (output, 2 + PICKED.len()));
+        }
         arrange(&mut group.tree);
         self.insert(group, None)
     }

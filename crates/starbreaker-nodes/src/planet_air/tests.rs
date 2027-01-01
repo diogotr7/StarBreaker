@@ -11,7 +11,7 @@ const RADIUS: f64 = 295.0;
 fn shell() -> (Library, NodeTree) {
     let mut library = Library::default();
     let shell = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: RADIUS, top: TOP, mie_g: 0.6, sun: [2.0, 3.0, 4.0] };
-    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, None);
+    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, None, None);
     (library, tree)
 }
 

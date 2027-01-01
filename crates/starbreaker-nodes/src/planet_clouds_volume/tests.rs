@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 use super::*;
 use crate::planet::tests::{Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{picture, sum, AIR_INSIDE, RADIUS};
+use crate::planet_air_shadow::tests::change;
 use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
 
 /// The colour of the extinction is strong, so a mix-up of the channels shows.
@@ -177,7 +178,11 @@ fn the_points_that_get_light_stand_for_all_steps() {
     let (high, day) = ((radius - 1.0) / 0.032, (place[2] / radius + 1.0) / 2.0);
     let sunlight = [day, 0.3, 0.2 + 0.8 * high];
     let even = [0.05, 0.1 * day, 0.2 * (1.0 - high)];
-    let [air, air_through] = sum(camera.map(|axis| axis / RADIUS), sight, middle / 6360.0);
+    let (start, way) = (camera.map(|axis| axis / RADIUS), middle / 6360.0);
+    let [air, air_through] = sum(start, sight, way);
+    // The air in front of the clouds has their shadow.
+    let shadow = change(start, sight, way, EXTINCTION[0]);
+    let air: [f64; 3] = std::array::from_fn(|channel| air[channel] + shadow[channel]);
     let wanted: [f64; 3] = std::array::from_fn(|channel| {
         let color = clouds.sun_color[channel];
         let sun = |power: f64| (sunlight[channel] / color).powf(power) * color;

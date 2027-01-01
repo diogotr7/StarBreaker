@@ -78,7 +78,7 @@ enum Ray {
 fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3]; 2] {
     let mut library = Library::default();
     let shell = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: RADIUS, top: AIR_INSIDE.top, mie_g: 0.5, sun: SUN };
-    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE));
+    let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE), None);
     let way: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
     let length = way.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
     let (inside, sky) = (picture(), sky_picture());

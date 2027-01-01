@@ -126,7 +126,7 @@ impl Library {
 
     /// The density and the occlusion at `position`, from the centre of the body. `level` is the binary logarithm of the
     /// length between two pixels there.
-    pub(crate) fn cloud_density(&mut self, builder: &mut Builder, clouds: &CloudDensity, position: SocketRef, level: SocketRef, view: CloudView) -> [SocketRef; 2] {
+    pub(crate) fn cloud_density(&mut self, builder: &mut Builder, clouds: &CloudDensity, position: SocketRef, level: impl Into<Operand>, view: CloudView) -> [SocketRef; 2] {
         let group = self.density_group(builder, clouds);
         let node = self.group_with(builder, group, "Cloud Density", [position.into(), level.into()].into_iter().chain(view.operands()));
         [(node, 0), (node, 1)]
