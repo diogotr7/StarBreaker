@@ -4055,6 +4055,8 @@ renders and for the 3D views in the rendered mode.
 - **Meter.** Half of it is the picture: the mean log2 luminance of all pixels within 10 stops of the brightest. So the exposure follows the camera, also in a 3D view. The other half is
   `display.light_on_ground`, a number in the file (input `Light On Ground` of the node `Game Display`). For an area it is the sun through the air / 4 + the light of the sky,
   at the height of the ground of its centre. For a whole body it is the sun / 4: the camera is in space. It does **not** follow when you turn the sun or change its strength.
+- **The Auto Exposure button of the add-on** reads `Light On Ground` from this tree for its own meter. It turns the display on and sets the exposure of the view to 0, so
+  that the scene has one exposure (WOR-5018). The add-on finds the tree by the input `Light On Ground` and the label `Game Display or AgX`: a change of these names changes `runtime/view_exposure.py` too.
 - **Chart.** The entities of the game with a `ColorGradientComponentParams` name the charts, each with a `priority` and a `radius` in metres around its container. The package has the one of the
   highest priority whose radius holds the camera: first those in the container of the body, then those in the container of the star. When no chart holds the camera it is the
   one that the program of the game names, `default_hcc.dds`. Stanton has no chart for the system, so the whole bodies there have that one.

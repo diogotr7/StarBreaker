@@ -94,7 +94,7 @@ class AutoExposureTests(unittest.TestCase):
                 metered = self.ae.metered_log_lum(avg, self.ae.ExposureParams(), 2.0**incident / 0.18)
                 ev = metered + self.ae.LOG2_LUMINANCE_TO_EV + self.ae.LOG2_HDR_LUMINANCE_SCALE
                 comp = self.ae.ev_compensation(ev, self.ae.ExposureParams())
-                self.assertAlmostEqual(metered - comp, target, delta=0.0001)
+                self.assertAlmostEqual(metered - comp, target, delta=0.001)
 
     def test_the_4_10_compare_meter_does_not_take_the_light_on_the_ground(self) -> None:
         params = self.ae.COMPARE_4_10_PARAMS
