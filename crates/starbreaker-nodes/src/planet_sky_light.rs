@@ -3,7 +3,7 @@
 //!
 //! The game gives both to each pixel. Here the shell of the air does it, in Cycles only ([`Library::lights_inside`]): each ray
 //! from a surface that finds the sky meets the inner side of the shell. The way back along the ray is the place of that surface,
-//! and the two lower bands of the light image have the two lights for the height of the sun there. So
+//! and two images have the two lights for its height in the air and the height of the sun there ([`Library::light_at_height`]). So
 //!
 //! - a ray for the light from all around gets the light of the sky, equal from all directions. What stands in the way blocks it;
 //! - a ray to the sun lamp loses what the air takes from the sun.
@@ -19,11 +19,12 @@ use starbreaker_blend::node_tree::SocketRef;
 use crate::builder::{Builder, Setting};
 use crate::library::Library;
 use crate::planet_air::{AirSeen, AirShell};
+use crate::planet_air_inside::AirInside;
 
 impl Library {
     /// The inner side of the shell for Cycles. `sky` is the shader that the camera sees. A ray that starts outside the air gets
-    /// nothing. The two lights are those at the ground, at each height in the air.
-    pub(crate) fn lights_inside(&mut self, builder: &mut Builder, shell: &AirShell, sky: SocketRef) -> SocketRef {
+    /// nothing.
+    pub(crate) fn lights_inside(&mut self, builder: &mut Builder, shell: &AirShell, inside: &AirInside, sky: SocketRef) -> SocketRef {
         let geometry = builder.add("ShaderNodeNewGeometry");
         let [position, back] = ["Position", "Incoming"].map(|name| builder.output(geometry, name));
         let path = builder.add("ShaderNodeLightPath");
@@ -38,9 +39,7 @@ impl Library {
         let radius = builder.measure("LENGTH", &[(in_shell, 0).into()], "");
         let starts_inside = builder.number("GREATER_THAN", &[(shell.top * shell.ground_radius).into(), radius.into()], "Starts In Air");
         // +Z of the shell points to the sun.
-        let up = builder.vector("NORMALIZE", &[(in_shell, 0).into()], "Up At Start");
-        let sun_height = builder.split("ShaderNodeSeparateXYZ", up)[2];
-        let [sun, light] = self.light_at(builder, shell.light, sun_height, ["Sun Through Air", "Sky Light"]);
+        let [sun, light] = self.light_at_height(builder, inside, (in_shell, 0));
 
         let light = builder.vector("MULTIPLY", &[light.into(), shell.sun.map(|light| light / PI).into()], "");
         let light = builder.scaled(light.into(), starts_inside.into(), "Sky On All");

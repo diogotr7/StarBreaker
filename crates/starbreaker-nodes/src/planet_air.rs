@@ -153,6 +153,7 @@ pub struct AirShell<'a> {
 /// What the ground reads of its air.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroundAir<'a> {
+    /// Not read with `inside`, which has images of its own.
     pub light: &'a str,
     /// The address of the shell object: its +Z points to the sun.
     pub shell: u64,
@@ -197,9 +198,9 @@ impl Library {
         let geometry = builder.add("ShaderNodeNewGeometry");
         let is_back = builder.output(geometry, "Backfacing");
         let mut both = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
-        if inside.is_some() {
+        if let Some(inside) = inside {
             both = builder.with_no_shadow(both);
-            let inner = self.lights_inside(&mut builder, shell, inner);
+            let inner = self.lights_inside(&mut builder, shell, inside, inner);
             let in_cycles = builder.mix_shader(is_back, outer, inner, "From Outside Or Inside");
             self.cycles_output(&mut builder, in_cycles);
         }
@@ -235,14 +236,19 @@ impl Library {
         })
     }
 
-    /// The light on a ground of the colour `albedo`.
+    /// The light on a ground of the colour `albedo`. With `inside` it is that of the height of each point, else that of the smooth body.
     pub(crate) fn air_on_ground(&mut self, builder: &mut Builder, air: &GroundAir, albedo: SocketRef) -> GroundLight {
         let coordinates = builder.add("ShaderNodeTexCoord");
         builder.tree.node_mut(coordinates).id_ptr = air.shell;
         let position = builder.output(coordinates, "Object");
-        let up = builder.vector("NORMALIZE", &[position.into()], "Up To Sun");
-        let sun_height = builder.split("ShaderNodeSeparateXYZ", up)[2];
-        let [sun, sky] = self.light_at(builder, air.light, sun_height, ["Sun Through Air", "Sky Light"]);
+        let [sun, sky] = match &air.inside {
+            Some(inside) => self.light_at_height(builder, inside, position),
+            None => {
+                let up = builder.vector("NORMALIZE", &[position.into()], "Up To Sun");
+                let sun_height = builder.split("ShaderNodeSeparateXYZ", up)[2];
+                self.light_at(builder, air.light, sun_height, ["Sun Through Air", "Sky Light"])
+            }
+        };
         let sunlit = builder.vector("MULTIPLY", &[albedo.into(), sun.into()], "Sunlit Albedo");
         let sky = builder.vector("MULTIPLY", &[albedo.into(), sky.into()], "");
         let sky = builder.vector("MULTIPLY", &[sky.into(), air.sun.map(|light| light / PI).into()], "Sky On Ground");

@@ -217,8 +217,8 @@ impl PlanetScene<'_> {
 
         let [rayleigh, mie, air_light] = [air.rayleigh, air.mie, air.light].map(|path| self.from_package(path));
         let sunlight = sun.color.map(|channel| channel * sun.strength);
-        let light_inside = self.area.map(|area| self.from_package(area.air.light));
-        let inside = self.area.zip(light_inside.as_deref()).map(|(area, light)| AirInside { light, ..area.air });
+        let images_inside = self.area.map(|area| [area.air.light, area.air.sky].map(|path| self.from_package(path)));
+        let inside = self.area.zip(images_inside.as_ref()).map(|(area, [light, sky])| AirInside { light, sky, ..area.air });
         let (reflectance, ground_air) = (planet.reflectance.map(f64::from), GroundAir { light: &air_light, shell, sun: sunlight, sun_axes, inside });
         let height = planet.sea.map(|sea| self.from_package(sea.height));
         let snow_share = planet.sea.and_then(|sea| match sea.look {
@@ -513,14 +513,14 @@ mod tests {
         let (ground, rest) = (one_face(0.5), one_face(-295.0));
         let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
         let air = AirInside {
-            light: "Data/x/inside.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
+            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3],
         };
         let area = AreaScene { body_position: [0.0, 0.0, -295_500.0], sky_turn: [0.1, 0.2, 0.3], ground: &ground, rest: &rest, colors: AreaColors { fades: GroundFades { middle: [0.06, 0.09], far: [0.05, 0.3] }, textures: None }, air };
         let with_area = PlanetScene { area: Some(area), ..scene.clone() }.write().unwrap();
         let on_ground = BlendFile::parse(&with_area).unwrap();
         // The faces of the area are no lamps for Cycles.
         assert_eq!(samplings(&on_ground), samplings(&BlendFile::parse(&scene.write().unwrap()).unwrap()) + 1);
-        has_images(&on_ground, &["climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
+        has_images(&on_ground, &["air_sky.exr", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr"]);
         // The images of the ground textures are in the package of the area.
         let textures = GroundTextures {
             image: "Data/x/textures.png", bumps: "Data/x/bumps.png", atlas: TextureAtlas { size: 4, levels: 2, textures: 1 }, table: "Data/x/types.png", table_size: 2, bedrock: None,
@@ -528,7 +528,7 @@ mod tests {
         };
         let textured = AreaScene { colors: AreaColors { textures: Some(textures), ..area.colors }, ..area };
         let textured = BlendFile::parse(&PlanetScene { area: Some(textured), ..scene.clone() }.write().unwrap()).unwrap();
-        has_images(&textured, &["bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
+        has_images(&textured, &["air_sky.exr", "bumps.png", "climate.exr", "inside.exr", "l.exr", "m.exr", "mip0.exr", "mip1.exr", "r.exr", "sky.world.exr", "textures.png", "types.png"]);
         let objects: Vec<_> = on_ground.ids(b"OB").collect();
         let names: Vec<_> = objects.iter().map(|object| object.id_name()).collect();
         assert_eq!(names, ["moon1", "Sun", "moon1 Air", "moon1 Sun X", "moon1 Sun Y", "moon1 Sun Z", "moon1 Area", "Camera"]);
