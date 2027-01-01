@@ -494,7 +494,7 @@ mod tests {
                 ground: 6360.0, layer: [6370.0, 6420.0], shift: 0.0, noise_ratio: 0.4, improved_shaping: true, shape_control: 1.0, erosion: 0.5, detail: by_shape, lean_turns: 0.0,
                 lean: by_shape, occlusion_strength: 5.0, occlusion_local: 0.5,
             },
-            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, fog: None, sun: [4.5; 3] },
+            air: AirInside { light: "Data/x/inside.exr", sky: "", ground_radius: 295.0, top: 1.02, rayleigh: thin, mie: thin, mie_g: 0.5, mie_ramp: [0.0; 2], layer: None, fog: None, sun_disc: 0.0, sun: [4.5; 3] },
             edge: CloudEdgeRule { amplitude: 0.5, density_ramp: 1.0, density_falloff: 1.0, depth_falloff: 0.1, occlusion: 0.5 },
             local_length: 1.0,
         };
@@ -607,7 +607,7 @@ mod tests {
         let (ground, rest) = (one_face(0.5), one_face(-295.0));
         let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
         let air = AirInside {
-            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, fog: None, sun: [4.5; 3],
+            light: "Data/x/inside.exr", sky: "Data/x/air_sky.exr", ground_radius: 295.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, fog: None, sun_disc: 0.0, sun: [4.5; 3],
         };
         let noise = StarImage { path: "Data/x/noise.exr", matrix: [[6.0, 0.0], [0.0, 6.0], [0.0, 0.0]] };
         let sun_disc = SunDisc { surface: StarSurface { color: [1.0, 0.5, 0.25], strength: 18.0, image: Some(noise) }, rotation: [0.1, 0.2, 0.3] };
@@ -620,7 +620,8 @@ mod tests {
         // The air in front of the sky and of the ground has the shadow of the clouds, if a camera in the air sees them.
         let under_clouds = BlendFile::parse(&PlanetScene { area: Some(area), surface, ..scene.clone() }.write().unwrap()).unwrap();
         // The air has the switch a second time, for the rays that bring the light from all around.
-        let in_air = ["moon1", "moon1 Air", "moon1 Air", "moon1 Area"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
+        // The flat clouds have it too: they let rays to the sun through where the air shades them (WOR-5082).
+        let in_air = ["moon1", "moon1 Air", "moon1 Air", "moon1 Area", "moon1 Clouds"].map(|material| (material.to_string(), "[\"clouds_3d\"]"));
         assert_eq!(switches(&under_clouds), in_air.into_iter().chain(of_clouds).collect::<Vec<_>>());
         // One map has the low fog for the ground, the sky and the clouds.
         let mist = FogPart { length: 0.001, doublings: 10.0, scatter: [1.0; 3], extinction: [1.0; 3] };

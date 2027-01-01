@@ -3813,7 +3813,7 @@ for the other two layouts of the data (`BetaEx`, and `BetaExScale` in place of `
 line of sight and the sun around the up direction. From the bottom, 64 rows are lines of sight that hit the ground and
 64 rows are those that pass it. The light of the air is `rayleigh` × the Rayleigh phase + `mie` × the phase of
 Cornette and Shanks, times colour and strength of the lamp. `light` is 128 × 48, three bands of 16 equal lines, from the top: what the air lets
-through for each line of sight, the sun on the ground (with `air.sun_color`) and the light of the sky on the ground for each height of the
+through for each line of sight, the sun on the ground (with `air.sun_color` and the soft edge of the day, see below) and the light of the sky on the ground for each height of the
 sun. `AirLayout` in `crates/starbreaker-nodes/src/planet_air.rs` has the exact place of each texel.
 
 **From inside the air** (the package of an area, WOR-4767). A camera inside can see a point at any distance, so there is no finished
@@ -3856,17 +3856,26 @@ the shell gets them for the place where it starts, with its height in the air (W
 - A ray for the light from all around finds, on a body with no clouds, the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
 - On a body with clouds, and while `clouds_3d` is 1, that ray finds **the sky as a camera sees it** (WOR-5073): the air of `air.inside` with the shadow of the clouds in it, and the clouds as a volume in front.
   So snow under clouds gets their white light and not the blue of a clear sky. With `clouds_3d` 0 it finds `air.sky`, as on a body with no clouds.
-- A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`. So this shell casts a shadow; that of a whole body does not.
+- A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`, and what the soft edge of the day takes, see below. So this shell casts a shadow; that of a whole body does not.
+- On a body with clouds, and while `clouds_3d` is 1, that ray also loses **what the volume of the clouds takes on its way to the sun** (WOR-5082), in 32 steps with the noise at the level of 1 km of the game.
+  `<body> Clouds`, the flat layer, lets such a ray through. It has no small holes, and let through only 0.66 and 0.77 of the sun of the game on the ground near the camera in two frames of microTech. With `clouds_3d` 0 it still gives the shadow.
 - A ray that starts outside the air gets no light on its way out and loses nothing there.
 
 Turn the lamp, and both follow. No other material needs a change: do not add the two to one. The materials of `<body>` and `<body> Area` have a second output for
 Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, from the same two images, and the objects have neither.
 The two lower bands of `air.light` are for the package of a whole body: no material of an area reads them.
 
+**The soft edge of the day** (WOR-5082). For the light on a surface the game takes the sun as a disc that the horizon covers in part (`ComputeSunDiscFraction`), with the angular radius `atmoParams.Shading.SunAngularRadius` of the
+body, *R*. That is not the size of the sun that you see: it is 1 on `ellis3`, `pyro3`, `stanton2a`, `stanton3b` and `stanton4`, 0.15 on `stanton1b`, 0.1 on `pyro2` and 0.05 on all others. With the sine *h* of the height of the sun, a place at
+*r* radii of `air.ground_radius` and *e* = 1 / *r*, the part of the sun is smoothstep(−*eR*, *eR*, *h* + √(1 − *e*²)). On the ground of microTech that is 0.5 at the horizon, 0.84 at 30 degrees and 1 only straight above.
+On a body with 0.05 it is 1 from 3 degrees up. It is in the sun on the ground in `air.light`, in what the shell of an area lets through, in the ground in EEVEE, and in the lit ground of `planet.display.light_on_ground`.
+It is not in `air.inside`: the sunlight in the air and on the clouds does not have it. Six GPU frames of microTech and one of Hurston have this factor within 1 %, two of them from space. The one exception is the ground under 2 km from the camera in one frame: 0.60 by this rule and 0.64 in the frame.
+
 To water, and to what a surface reflects, comes the even light of the sky, `air.sky`, also on a body with clouds. That was not compared with the game.
 
 The game does the same with a picture of all directions around the camera (a light probe), which takes the place of its sky light on the ground. It makes that picture from time to time, so
-it can be older than the frame: in one frame of microTech it was from before the shadow of the clouds was there, and was 1.2 to 1.4 times as bright from above as in a frame 7.5 minutes later. The package has no such delay.
+it can be older than the frame. In one frame of microTech the numbers fit a picture from before the shadow of the clouds was there (nobody saw the game make it): from above it was 1.35 (red), 1.23 (green)
+and 1.08 (blue) times as bright as in a frame 7.5 minutes later. The package has no such delay.
 The table for many times scattered light in `air.inside` has the clouds in the air, and that of `air.sky` has not. So also at a clear place of a body with clouds the light from all around is a little less blue than `air.sky`:
 on flat ground 0.060, 0.097, 0.122 and not 0.061, 0.111, 0.179 on microTech.
 
@@ -3928,14 +3937,14 @@ Clouds that do not change, such as those of Crusader, use the file as it is.
 A fixed wind also leans both noises. It does not depend on the time, see [Clouds as a volume](#clouds-as-a-volume), step 4.
 
 In `scene.blend` the object `<body> Clouds` has the custom property `cloud_time`, in seconds and 0 at the start, if its clouds move. Drivers in the materials of the clouds read it: give it keyframes, and the clouds move.
-The volume follows the two steps above. The flat layer, and so the shadow, turns as a whole, which is only close.
+The volume follows the two steps above. The flat layer turns as a whole, which is only close.
 The add-on shows it in its panel, with buttons that move it and a button for a keyframe. It writes only this property.
 
 **Flat or 3D.** Two custom properties of `<body> Clouds` say what a camera in Cycles sees:
 
 | Property | For a camera | Start | 1 | 0 |
 |---|---|---|---|---|
-| `clouds_3d` | in the air | 1 | the volume | no clouds, no shadow of them in the air, and no light from them on the ground: the flat layer shows nothing from inside. Much faster |
+| `clouds_3d` | in the air | 1 | the volume | no clouds, no shadow of them in the air, and no light from them on the ground: the flat layer shows nothing from inside, but gives its shadow on the ground. Much faster |
 | `clouds_3d_space` | outside the air | 1 | the volume | the flat layer. Faster |
 
 **The layer.** For each texel of the property map the exporter goes straight down through the clouds in 32 steps:
@@ -4031,7 +4040,7 @@ On microTech it moves nothing: its part is over 0 only for a shape value under 0
 **In `scene.blend`** (`crates/starbreaker-nodes`, `planet_clouds_way.rs`, `planet_clouds_volume.rs`, `planet_clouds_camera.rs` and `planet_clouds_density.rs`). `<body> Clouds` has five children for the volume.
 The first surface that a camera ray meets draws the clouds from the camera to the first object on the line, which a Raycast node finds. So **a mountain or a ship in the layer has cloud in front of it**.
 Where that surface is depends on the camera, so there are four, and the fifth draws what is behind a hole in the object. Only Cycles shows them, for rays from the camera, also through the glass of a ship, and for the rays that bring the light from all around to a surface in the air.
-Reflections, shadows and EEVEE have the flat layer.
+Reflections and EEVEE have the flat layer, and so has the shadow in the package of a whole body. In an area the volume gives the shadow on surfaces in the air, see [Air](#air).
 
 | Object | What it is | Pass index | Material | It draws for a camera |
 |---|---|---|---|---|
@@ -4056,7 +4065,7 @@ Reflections, shadows and EEVEE have the flat layer.
 - A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
   in Blender's settings: it reads the sharpest level, which needs more samples.
 - Limits: an object that is nearer than the dome has no cloud in front of it. The camera of an area of 4 km has a clip start of 55 m, so there that is 110 m: set a smaller clip start for a flight through the clouds. Far glass or a far leaf in the layer: the ground behind it has only the cloud up to the glass. In a view that is not through the camera, from in the layer,
-  objects and ground have no cloud in front of them; the sky is right. The shadow of the clouds is that of the flat layer.
+  objects and ground have no cloud in front of them; the sky is right.
 
 ### Placed objects
 

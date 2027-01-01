@@ -15,7 +15,7 @@ pub(crate) const AIR_INSIDE: AirInside = AirInside {
     rayleigh: AirPart { scale: 0.0035, scatter: [36.9, 85.9, 210.5], extinction: [36.9, 85.9, 210.5] },
     mie: AirPart { scale: 0.001, scatter: [25.4; 3], extinction: [28.3; 3] },
     mie_g: 0.5, mie_ramp: [0.0, 0.0157],
-    layer: Some(AirLayer { height: 0.004, half_thickness: 0.003, extinction: [5.0, 3.0, 1.0] }), fog: None, sun: [2.0, 3.0, 4.0],
+    layer: Some(AirLayer { height: 0.004, half_thickness: 0.003, extinction: [5.0, 3.0, 1.0] }), fog: None, sun_disc: 0.0, sun: [2.0, 3.0, 4.0],
 };
 
 /// A light that changes with both coordinates of the image.

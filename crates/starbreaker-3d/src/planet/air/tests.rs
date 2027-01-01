@@ -15,7 +15,7 @@ fn atmosphere() -> Atmosphere {
         rayleigh: Rayleigh { height_scale: 4.0, beta: [0.004, 0.009, 0.02] },
         mie: Mie { height_scale: 1.5, beta: [0.005, 0.004, 0.003], g: 0.6, ramp_start: 100.0, ramp_distance: 2000.0 },
         absorption: Absorption { layer_height: 6.0, layer_thickness: 8.0, beta: [0.002, 0.001, 0.0005] },
-        shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8] },
+        shading: Shading { sky_boost: 1.5, night_sky_boost: 3.0, inscatter_tint: [1.0, 0.9, 0.8], sun_radius: 0.0 },
         night_sky: NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.5] },
         solar_irradiance: false,
         new_multiscatter: true,
@@ -111,7 +111,7 @@ fn the_ground_that_you_see_can_be_over_the_ground_of_the_air() {
         rayleigh: Rayleigh { height_scale: 0.5, beta: [0.0006, 0.0007, 0.001] },
         mie: Mie { height_scale: 0.5, beta: [0.014, 0.019, 0.025], g: 0.2, ramp_start: 8.0, ramp_distance: 30.0 },
         absorption: Absorption { layer_height: 0.0, layer_thickness: 0.0, beta: [0.0; 3] },
-        shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3] },
+        shading: Shading { sky_boost: 1.0, night_sky_boost: 2.0, inscatter_tint: [1.0; 3], sun_radius: 0.0 },
         night_sky: NightSky { brightness: 0.009, tint: [0.65, 0.85, 1.0] },
         solar_irradiance: false,
         new_multiscatter: true,
@@ -158,6 +158,24 @@ fn a_cloud_has_the_sun_of_its_height() {
     // Over the ground the sun sets later.
     assert_eq!(air.cloud_light(1.0, -0.05)[0], DVec3::ZERO);
     assert!(air.cloud_light(1.01, -0.05)[0].x > 0.0);
+}
+
+/// The horizon covers a part of a wide sun on a surface only (WOR-5082). At `SunAngularRadius` 1 and the ground the part is the smooth step of 0.5 + sine / 2.
+#[test]
+fn a_wide_sun_is_weaker_on_a_surface_only() {
+    let [hard, narrow, wide] = [0.0, 0.05, 1.0].map(|sun_radius| {
+        let mut atmosphere = atmosphere();
+        atmosphere.shading.sun_radius = sun_radius;
+        Air::new(&atmosphere, RADIUS).unwrap()
+    });
+    for (sun_height, part) in [(0.1, 0.57475), (0.5, 0.84375), (0.8, 0.972), (1.0, 1.0)] {
+        let sun = hard.sun_light(1.0, sun_height);
+        assert_eq!(hard.sun_on_surface(1.0, sun_height), sun);
+        assert!(narrow.sun_on_surface(1.0, sun_height).abs_diff_eq(sun, 1e-12));
+        assert!(wide.sun_on_surface(1.0, sun_height).abs_diff_eq(sun * part, 1e-7), "{sun_height}");
+        assert_eq!(wide.sun_light(1.0, sun_height), sun);
+        assert_eq!(wide.sky_light(1.0, sun_height), hard.sky_light(1.0, sun_height));
+    }
 }
 
 /// The clouds of `planet::tests` in the made-up air. The numbers are those of a copy of the shader with 8192 rays (WOR-4803). They are
