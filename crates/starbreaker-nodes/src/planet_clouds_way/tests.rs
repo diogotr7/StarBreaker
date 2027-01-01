@@ -5,6 +5,7 @@ use starbreaker_blend::PtrAlloc;
 
 use super::*;
 use crate::planet::tests::Reader;
+use crate::planet_clouds_camera::DOME_RADIUS;
 use crate::planet_clouds_density::tests::CLOUDS;
 use crate::planet_clouds_volume::tests::{length, view, volume, SCALE};
 
@@ -22,6 +23,7 @@ struct Hit<'a> {
     is_back: bool,
     objects: &'a [f64],
     active_camera: [f64; 3],
+    dome: f64,
 }
 
 /// What the script draws: if it shows clouds, and from where to where in kilometres. `rad`, `rl` and so on are its names.
@@ -55,7 +57,7 @@ fn script(part: CloudPart, hit: &Hit) -> Option<[f64; 2]> {
             (on && a1 > 0.0, enter, leave.min(object))
         }
         CloudPart::Rest => {
-            let dome = DOME_RADIUS * scale;
+            let dome = hit.dome * scale;
             let apart: [f64; 3] = std::array::from_fn(|axis| o[axis] - hit.active_camera[axis] * scale);
             let miss = inside && length(apart) > dome * 0.98;
             // The script has the shell in space, 0.4 over the air, in place of the air.
@@ -87,6 +89,7 @@ fn nodes(part: CloudPart) -> (NodeTree, CloudPiece) {
 fn drawn((tree, piece): &(NodeTree, CloudPiece), hit: &Hit, switches: [f64; 2], more: &[(&str, f64)], is_camera_ray: bool) -> Option<[f64; 2]> {
     let mut values = vec![
         ("Clouds As Volume", [switches[0]; 3]), ("Clouds As Volume In Space", [switches[1]; 3]), ("Object Index", [f64::from(hit.mesh.index()); 3]), (CLOUD_CAMERA, hit.active_camera),
+        (CLOUD_DOME, [hit.dome; 3]),
     ];
     values.extend(more.iter().map(|(name, value)| (*name, [*value; 3])));
     let point = std::array::from_fn(|axis| hit.start[axis] + hit.sight[axis] * hit.length);
@@ -109,7 +112,7 @@ fn both_materials_draw_the_piece_that_the_script_draws() {
             for objects in [&[][..], &[0.01], &[4.0], &[4.0, 9.0], &[70.0, 150.0], &[250.0, 292.0, 1500.0]] {
                 for (mesh, is_back, ray_length) in MESHES.into_iter().flat_map(|mesh| [(mesh, false, 0.02), (mesh, true, 0.02), (mesh, true, 9000.0)]) {
                     for active_camera in [start, [1.0, 2.0, 3.0]] {
-                        let hit = Hit { start, sight, length: ray_length, mesh, is_back, objects, active_camera };
+                        let hit = Hit { start, sight, length: ray_length, mesh, is_back, objects, active_camera, dome: DOME_RADIUS };
                         for (index, (part, tree)) in trees.iter().enumerate() {
                             let (got, wanted) = (drawn(tree, &hit, [1.0; 2], &[], true), script(*part, &hit));
                             drawn_by[index][usize::from(wanted.is_some())] += 1;
@@ -137,7 +140,7 @@ fn a_camera_at_the_edge_of_the_layer_has_one_first_surface() {
             let (start, sight) = view(edge + 0.02 * f64::from(step), angle);
             let shown = MESHES.into_iter().filter(|mesh| {
                 let is_back = matches!(mesh, CloudMesh::Inner | CloudMesh::Dome);
-                drawn(&tree, &Hit { start, sight, length: 0.02, mesh: *mesh, is_back, objects: &[], active_camera: start }, [1.0; 2], &[], true).is_some()
+                drawn(&tree, &Hit { start, sight, length: 0.02, mesh: *mesh, is_back, objects: &[], active_camera: start, dome: DOME_RADIUS }, [1.0; 2], &[], true).is_some()
             });
             assert_eq!(shown.count(), 1, "{edge} {step}");
         }
@@ -149,7 +152,7 @@ fn a_camera_at_the_edge_of_the_layer_has_one_first_surface() {
 fn each_switch_turns_off_its_own_view() {
     for (height, mesh, length, [with_air, with_space]) in [(6.0, CloudMesh::Dome, 0.02, [true, false]), (300.0, CloudMesh::Space, 1.0, [false, true])] {
         let (start, sight) = view(height, -90.0);
-        let first = Hit { start, sight, length, mesh, is_back: mesh == CloudMesh::Dome, objects: &[], active_camera: start };
+        let first = Hit { start, sight, length, mesh, is_back: mesh == CloudMesh::Dome, objects: &[], active_camera: start, dome: DOME_RADIUS };
         let rest = Hit { length: 4000.0, mesh: CloudMesh::Top, is_back: true, ..first };
         for (part, hit) in [(CloudPart::First, first), (CloudPart::Rest, rest)] {
             let tree = nodes(part);
@@ -162,10 +165,27 @@ fn each_switch_turns_off_its_own_view() {
 #[test]
 fn glass_shows_the_clouds_and_a_reflection_does_not() {
     let (start, sight) = view(6.0, 30.0);
-    let hit = Hit { start, sight, length: 0.02, mesh: CloudMesh::Dome, is_back: true, objects: &[], active_camera: start };
+    let hit = Hit { start, sight, length: 0.02, mesh: CloudMesh::Dome, is_back: true, objects: &[], active_camera: start, dome: DOME_RADIUS };
     let tree = nodes(CloudPart::First);
     let sees = |more: &[(&str, f64)]| drawn(&tree, &hit, [1.0; 2], more, false).is_some();
     assert!(!sees(&[]));
     assert!(sees(&[("Is Transmission Ray", 1.0)]));
     assert!(!sees(&[("Is Transmission Ray", 1.0), ("Diffuse Depth", 1.0)]) && !sees(&[("Is Transmission Ray", 1.0), ("Glossy Depth", 1.0)]));
+}
+
+/// Cycles starts a ray at the clip start of the camera. The dome is twice as far away, and the rest still starts behind it.
+#[test]
+fn a_far_clip_start_keeps_the_dome() {
+    let (camera, sight) = view(6.0, 30.0);
+    let (clip, dome) = (0.055, 0.11);
+    let start = std::array::from_fn(|axis| camera[axis] + sight[axis] * clip);
+    let rest = nodes(CloudPart::Rest);
+    let drawn_behind = |objects: &[f64]| {
+        let hit = Hit { start, sight, length: 4000.0, mesh: CloudMesh::Top, is_back: true, objects, active_camera: camera, dome };
+        drawn(&rest, &hit, [1.0; 2], &[], true).map(|[from, _]| from / SCALE)
+    };
+    assert_eq!(drawn_behind(&[]), None, "the dome drew it all");
+    assert_eq!(drawn_behind(&[0.04]), None, "this object is in the dome");
+    // Just behind the dome, which is 0.055 away.
+    assert!((drawn_behind(&[0.06]).unwrap() - 0.06).abs() < 1e-3);
 }

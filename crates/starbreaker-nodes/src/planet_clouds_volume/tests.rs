@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use super::*;
 use crate::planet::tests::{Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{picture, sum, AIR_INSIDE, RADIUS};
-use crate::planet_clouds_camera::{CLOUD_CAMERA, DOME_RADIUS};
+use crate::planet_clouds_camera::{CLOUD_CAMERA, CLOUD_DOME, DOME_RADIUS};
 use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
 use crate::planet_clouds_way::CloudMesh;
 
@@ -55,7 +55,7 @@ fn see((library, tree): &(Library, NodeTree), camera: [f64; 3], sight: [f64; 3],
     pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &air)));
     let values = [
         ("Clouds As Volume", [1.0; 3]), ("Clouds As Volume In Space", [1.0; 3]), ("Turn Of Clouds", [0.0; 3]), ("Pixel Size (persp, X)", [0.001; 3]), ("Pixel Size (ortho, X)", [0.0; 3]),
-        ("Object Index", [f64::from(mesh.index()); 3]), (CLOUD_CAMERA, camera),
+        ("Object Index", [f64::from(mesh.index()); 3]), (CLOUD_CAMERA, camera), (CLOUD_DOME, [DOME_RADIUS; 3]),
     ];
     let point = std::array::from_fn(|axis| camera[axis] + sight[axis] * ray_length);
     let reader = Reader {

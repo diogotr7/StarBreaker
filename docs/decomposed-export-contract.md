@@ -3992,7 +3992,7 @@ Reflections, shadows and EEVEE have the flat layer.
 | Object | What it is | Pass index | Material | It draws for a camera |
 |---|---|---|---|---|
 | `<body> Clouds Inner` | a sphere at the bottom of the layer | 1 | `<body> Clouds First` | under the layer, with its back faces |
-| `<body> Clouds Dome` | a ball of 20 m around the active camera | 2 | `<body> Clouds First` | in the layer, with its back faces |
+| `<body> Clouds Dome` | a ball around the active camera: 20 m, or two times its clip start if that is more | 2 | `<body> Clouds First` | in the layer, with its back faces |
 | `<body> Clouds Top` | a sphere around the layer | 3 | `<body> Clouds First` | over the layer and in the air, with its front faces |
 | `<body> Clouds Rest` | the same, 3 m further out | 3 | `<body> Clouds Rest` | at any place, with its back faces: the clouds behind the last object |
 | `<body> Clouds Space` | a sphere around the air | 4 | `<body> Clouds First` | outside the air, with its front faces, if `clouds_3d_space` is 1 |
@@ -4000,9 +4000,9 @@ Reflections, shadows and EEVEE have the flat layer.
 - The materials tell the meshes apart by the **pass index** of the object: do not change it.
 - All five are off for shadow, diffuse and glossy rays and **for Raycast** (`visible_raycast`), and so are `<body> Clouds` and `<body> Air`: the clouds would end at them. **A shell of your own around the camera needs that switch off too.**
   Ground, plants, rocks and ships stay on.
-  Blender 5.3.1 has that switch and 5.1.2 does not, so these clouds need the newer one.
+  Blender 5.2.6 and 5.3.1 have that switch and 5.1.2 does not, so these clouds need Blender 5.2 or newer.
 - **The dome follows the active camera with no add-on**, also with keyframes and camera markers: a Geometry Nodes modifier makes it (`StarBreaker Cloud Dome`). Another one (`StarBreaker Cloud Camera`) stores the place of that camera on
-  `Clouds Rest` as the instance attribute `starbreaker_cloud_camera`. A ray that starts in the layer at another place has no dome, and `Clouds Rest` draws all of its clouds.
+  `Clouds Rest` as the instance attribute `starbreaker_cloud_camera`, and the radius of the dome as `starbreaker_cloud_dome`. A ray that starts in the layer at another place has no dome, and `Clouds Rest` draws all of its clouds.
 - A camera within the gap between a flat face and the exact sphere has the dome, so no height is without clouds.
 - There are 32 steps, which get longer with the distance. All edges move by one random part of a step for each render sample. **Cycles has no room for more steps**: the render then ends at once, and only the log says so.
 - Two of the steps, picked at random by what they add to the picture, get the light of the sun, with 8 steps to the sun.
@@ -4010,7 +4010,7 @@ Reflections, shadows and EEVEE have the flat layer.
   The air in front of the clouds ends at the mean place of what you see of them. *T* and the even light are those at that place.
 - A noise is read at the level that belongs to the length between two pixels. Drivers work it out from the lens, the sensor and the picture size of the scene camera at each point, so each camera works. A panoramic camera has no such length
   in Blender's settings: it reads the sharpest level, which needs more samples.
-- Limits: an object nearer than 20 m has no cloud in front of it. Far glass or a far leaf in the layer: the ground behind it has only the cloud up to the glass. In a view that is not through the camera, from in the layer,
+- Limits: an object that is nearer than the dome has no cloud in front of it. The camera of an area of 4 km has a clip start of 55 m, so there that is 110 m: set a smaller clip start for a flight through the clouds. Far glass or a far leaf in the layer: the ground behind it has only the cloud up to the glass. In a view that is not through the camera, from in the layer,
   objects and ground have no cloud in front of them; the sky is right. The shadow of the clouds is that of the flat layer.
 
 ### Placed objects

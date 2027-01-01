@@ -41,7 +41,7 @@ pub const HIDE_RENDER: i16 = 1 << 2;
 pub const HIDE_DIFFUSE: i16 = 1 << 4;
 pub const HIDE_GLOSSY: i16 = 1 << 5;
 pub const HIDE_SHADOW: i16 = 1 << 8;
-/// A Raycast node does not find the object. Blender 5.3 has this bit, and 5.1 has not.
+/// A Raycast node does not find the object. Blender 5.2 and 5.3 have this bit, 5.1 has not.
 pub const HIDE_RAYCAST: i16 = i16::MIN;
 
 /// A mesh that is the same each time.

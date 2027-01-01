@@ -14,7 +14,7 @@
 use starbreaker_blend::node_tree::SocketRef;
 
 use crate::builder::{Builder, Operand, Setting};
-use crate::planet_clouds_camera::{CLOUD_CAMERA, DOME_RADIUS};
+use crate::planet_clouds_camera::{CLOUD_CAMERA, CLOUD_DOME};
 use crate::planet_clouds_volume::CloudVolume;
 use crate::view::radius_around;
 
@@ -268,17 +268,23 @@ impl Builder<'_> {
         // from a view that is not through the camera, or from glass that bends it.
         let back = self.scaled(ray.incoming.into(), ray.length.into(), "");
         let start = self.vector("ADD", &[ray.position.into(), back.into()], "Start Of Ray");
-        let known = self.labelled("ShaderNodeAttribute", "Active Camera");
-        self.set(known, "attribute_type", Setting::Text("INSTANCER"));
-        self.set(known, "attribute_name", Setting::Text(CLOUD_CAMERA));
-        let known = self.output(known, "Vector");
+        let [(known, _), (_, radius)] = [CLOUD_CAMERA, CLOUD_DOME].map(|name| {
+            let node = self.labelled("ShaderNodeAttribute", name);
+            self.set(node, "attribute_type", Setting::Text("INSTANCER"));
+            self.set(node, "attribute_name", Setting::Text(name));
+            (self.output(node, "Vector"), self.output(node, "Fac"))
+        });
         let apart = self.vector("SUBTRACT", &[start.into(), known.into()], "");
         let apart = self.measure("LENGTH", &[apart.into()], "From Active Camera");
-        let has_no_dome = self.number("GREATER_THAN", &[apart.into(), (DOME_RADIUS * DOME_FACES[1]).into()], "");
+        let [nearest, farthest] = DOME_FACES.map(|part| self.number("MULTIPLY", &[radius.into(), part.into()], ""));
+        let has_no_dome = self.number("GREATER_THAN", &[apart.into(), farthest.into()], "");
         let has_no_dome = self.number("MULTIPLY", &[has_no_dome.into(), camera.in_layer.into()], "Has No Dome");
 
         // The surface that drew the first part. An object in front of it did not end that part.
-        let dome = self.number("MULTIPLY", &[camera.in_layer.into(), (DOME_RADIUS * DOME_FACES[0] * scale).into()], "");
+        // A ray of a camera starts at its clip start, which is nearer to the dome.
+        let dome = self.number("SUBTRACT", &[nearest.into(), apart.into()], "Way To Dome");
+        let dome = self.number("MULTIPLY", &[dome.into(), scale.into()], "");
+        let dome = self.number("MULTIPLY", &[dome.into(), camera.in_layer.into()], "");
         let surface = self.number("MAXIMUM", &[way.from.into(), dome.into()], "");
         let enters_air = self.crossings(line, air_top).enter;
         let enters_air = self.number("MAXIMUM", &[enters_air.into(), 0.0.into()], "");
