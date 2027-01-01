@@ -110,7 +110,7 @@ pub async fn planet_area_open(state: State<'_, AppState>, body: String) -> Resul
             })
             .collect();
         let info = AreaBodyDto { radius: planet.radius.into(), widest: Area::widest(&planet), objects_note: OBJECTS_NOTE, places };
-        let ground = GroundView::load(&p4k, &planet)?;
+        let ground = GroundView::load(&p4k, &planet, 0.0)?;
         *view = Some(Arc::new(OpenBody { p4k, planet, ground }));
         Ok(info)
     })

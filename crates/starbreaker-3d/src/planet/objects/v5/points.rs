@@ -160,9 +160,25 @@ impl Cell {
     /// Whether the object of a point stays. A square near a corner of the cube is smaller on the body than one in the middle
     /// of a side, so the game takes some of its objects away (`CubeAreaThinningKeeps`). `at` is on the side, in metres.
     pub(super) fn keeps(self, radius: f64, point: &Point, depth: u32, at: DVec2) -> bool {
-        let area = (1.0 + (at / radius).length_squared()).powf(1.5);
-        part(rank(self.seed(), point.square, depth)) * area < THINNING
+        part(rank(self.seed(), point.square, depth)) * stretch(radius, at) < THINNING
     }
+}
+
+/// How much smaller a square is on the body than in the middle of a side of the cube.
+fn stretch(radius: f64, at: DVec2) -> f64 {
+    (1.0 + (at / radius).length_squared()).powf(1.5)
+}
+
+/// The part of the objects that [`Cell::keeps`] (`CubeAreaThinningKeepFraction`).
+pub(super) fn kept_part(radius: f64, at: DVec2) -> f64 {
+    (THINNING / stretch(radius, at)).min(1.0)
+}
+
+/// The place of a direction on the side of the cube that it goes through, in metres.
+pub(super) fn on_cube(radius: f64, up: DVec3) -> DVec2 {
+    let axis = up.abs().max_position();
+    let side = FACES.iter().position(|(.., own, _)| *own == axis).expect("each axis has two sides");
+    Cell { side, place: [0; 2] }.on_side(radius, up)
 }
 
 fn point_hash(seed: u32, number: u32) -> u32 {

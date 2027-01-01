@@ -43,8 +43,11 @@ pub(super) struct Site {
 impl ObjectRulesV5 {
     /// The point in the direction `up`, for an object of level `depth` of `cell`. `at` is the same place on the side of the cube.
     pub(super) fn site(&self, ground: &GroundV5, cell: Cell, depth: u32, up: DVec3, at: DVec2) -> Site {
-        let site = ground.scatter_site(up);
-        let [humidity, warmth] = self.climate(ground, cell, depth, at);
+        self.site_in(ground.scatter_site(up), self.climate(ground, cell, depth, at), up, at)
+    }
+
+    /// The same for a point whose ground and climate (humidity and temperature of the global map) are known.
+    pub(super) fn site_in(&self, site: ScatterSite, [humidity, warmth]: [f64; 2], up: DVec3, at: DVec2) -> Site {
         let [coldest, warmest] = self.temperature;
         let [driest, wettest] = self.rain;
         let part = |value: f64| value.clamp(0.0, 1.0);

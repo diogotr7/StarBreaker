@@ -47,6 +47,7 @@ use self::choice::{GroundKind, Site};
 use self::ground_cover::Grid;
 pub use self::plan::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, plan_objects};
 pub use self::v5::{ObjectRulesV5, ScatteredObject};
+pub(super) use self::v5::{FarCover, Painted, season_of_latitude};
 use self::presets::Presets;
 pub(crate) use self::presets::kind as kind_of_model;
 use self::spawn::Stand;

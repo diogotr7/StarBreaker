@@ -12,9 +12,13 @@
 //! carry something to mine or to harvest, and areas that keep objects away. The game also skips the species of a mask
 //! (`arrAvailableSpecies`): those that cannot grow near the place. The climate gives them no chance there, so the objects are the
 //! same without it.
+//!
+//! Far away the game paints the plants and the rocks on the ground: `far_cover`, with the plants of `far_plants`.
 
 mod choice;
 mod cover;
+mod far_cover;
+mod far_plants;
 mod points;
 mod rows;
 mod site;
@@ -29,6 +33,7 @@ use starbreaker_p4k::MappedP4k;
 
 use self::choice::{Picked, Plants, Seat};
 use self::cover::Surfaces;
+pub(in crate::planet) use self::far_cover::{FarCover, Painted, season_of_latitude};
 pub(super) use self::points::Cell;
 use self::points::{DEPTHS, Lattice, Point, cell_size, cells_near, chance};
 use self::rows::{Names, Rows};
@@ -53,6 +58,7 @@ const SUN_PART: f64 = 0.4;
 #[derive(Debug)]
 pub struct ObjectRulesV5 {
     pub(super) radius: f64,
+    has_areas: bool,
     has_objects: bool,
     pub(super) has_cover: bool,
     has_snow: bool,
@@ -228,13 +234,19 @@ struct Sphere {
 
 impl ObjectRulesV5 {
     pub fn load(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
+        let rules = Self::read(p4k, planet)?;
+        if rules.has_areas {
+            return Err(planet_error(&planet.container, "it has areas that keep objects away, which are not supported on a body of planet tech v5"));
+        }
+        Ok(rules)
+    }
+
+    /// The same also for a body with areas that keep objects away, which the rule does not know.
+    fn read(p4k: &MappedP4k, planet: &Planet) -> Result<Self, Error> {
         let lacks = |reason: &str| planet_error(&planet.container, reason);
         let settings = planet.ground.v5.as_ref().ok_or_else(|| lacks("its ground is not of planet tech v5"))?;
         let (file, json) = planet_text(p4k, &planet.container)?.ok_or_else(|| lacks("holds no planet data"))?;
         let Data { general, areas, surfaces } = serde_json::from_slice::<Source>(&json).map_err(|error| planet_error(&file, error))?.data;
-        if !areas.is_empty() {
-            return Err(lacks("it has areas that keep objects away, which are not supported on a body of planet tech v5"));
-        }
         if general.seeds.is_empty() {
             return Err(lacks("uniqueSeedSetGUIDs names nothing"));
         }
@@ -248,6 +260,7 @@ impl ObjectRulesV5 {
         Ok(Self {
             plants_at: DEPTHS.map(|depth| rows.plants_with_space(2.0 * cell_size(radius) / f64::from(1_u32 << depth))).collect(),
             radius,
+            has_areas: !areas.is_empty(),
             has_objects: general.sphere.has_objects,
             has_cover: !general.no_ground_cover,
             has_snow: settings.snow_group.is_some(),

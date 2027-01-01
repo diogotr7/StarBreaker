@@ -43,7 +43,7 @@ use starbreaker_p4k::MappedP4k;
 pub use area::{Area, AreaCost, plan_area};
 pub use body::BodyGround;
 pub use v5::{GroundV5, GroundV5Settings};
-pub(super) use v5::{AreaCells, GroundImage, ScatterSite};
+pub(super) use v5::{AreaCells, COVER_FADE, GroundImage, ScatterSite};
 pub(super) use mapping::longitude_latitude_uv;
 pub(super) use rings::{AreaMesh, FULL_RELIEF, Faces, NO_RELIEF};
 pub(super) use texture_atlas::AreaTextures;
@@ -119,6 +119,8 @@ pub struct GroundColors {
     pub rock: [f32; 3],
     /// How much of the ground is the layer of bare rock of a tech v5 body, 0 to 1.
     pub rock_shows: f32,
+    /// How much of the ground of a tech v5 body one sees between the plants and the rocks in `far`, 0 to 1.
+    pub uncovered: f32,
 }
 
 /// The ground of a tech v4 body, ready to answer. It holds the images of all its tiles, up to about 0.7 GB.

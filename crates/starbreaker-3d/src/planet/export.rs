@@ -59,11 +59,13 @@ pub(super) fn package_file(id: &str, file: &str) -> String {
 /// It fails for a body whose system folder has no sky, no star or no placement of the body: the
 /// package has no made-up light.
 pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<DecomposedExport, Error> {
-    export(p4k, db, planet, None, None)
+    export(p4k, db, planet, None, 0.0, None)
 }
 
 /// The files of the package of a body with the real height of `area`. It is a package of its own, beside that of the
 /// body.
+///
+/// `season`, 0 to 1 over a year, is that in the middle of the area: of the scene and of the plants in the colour of the ground far away.
 ///
 /// `objects` are the rocks, trees and plants of the area, with the export root: the models share its index of shader graphs with
 /// the packages that are there. `None`: the area has only its ground.
@@ -71,13 +73,13 @@ pub fn export_planet(p4k: &MappedP4k, db: &Database, planet: &Planet) -> Result<
 /// It fails too for a body whose ground is not known ([`super::Ground`]), for an area with too many points, and for too many
 /// objects or those of another area.
 pub fn export_planet_area(
-    p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, objects: Option<(&ObjectPlan, &Path)>,
+    p4k: &MappedP4k, db: &Database, planet: &Planet, area: &Area, season: f64, objects: Option<(&ObjectPlan, &Path)>,
 ) -> Result<DecomposedExport, Error> {
-    export(p4k, db, planet, Some(area), objects)
+    export(p4k, db, planet, Some(area), season, objects)
 }
 
 fn export(
-    p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>, objects: Option<(&ObjectPlan, &Path)>,
+    p4k: &MappedP4k, db: &Database, planet: &Planet, area: Option<&Area>, season: f64, objects: Option<(&ObjectPlan, &Path)>,
 ) -> Result<DecomposedExport, Error> {
     let sources = GroundSources::of(p4k, planet)?;
     let sky = Sky::of(p4k, db, planet)?;
@@ -86,7 +88,7 @@ fn export(
     let sea = SeaImages::export(p4k, planet, &mut files)?;
     let radius = f64::from(planet.radius);
     let level = sea.as_ref().map(|sea| sea.sea.level);
-    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, level, &mut files)?))).transpose()?;
+    let area = area.map(|area| Ok::<_, Error>((area_package(planet, area), AreaGround::of(p4k, planet, &sky, area, season, level, &mut files)?))).transpose()?;
     let package = area.as_ref().map_or(&planet.id, |(package, _)| package);
     // The scene of an area has the sun and the body in its own axes.
     let (shot, body, sun_direction) = match &area {
@@ -179,7 +181,7 @@ fn export(
         body_rotation: body.rotation,
         area: area.as_ref().zip(inside).zip(star.as_ref()).map(|(((_, area), air), (star, image, turn))| AreaScene {
             body_position: body.position, sky_turn: area.sky_turn(), ground: &area.mesh, rest: &area.rest, colors: area.colors(), air,
-            sun_disc: SunDisc { surface: star.nodes(image.as_deref()), rotation: *turn },
+            sun_disc: SunDisc { surface: star.nodes(image.as_deref()), rotation: *turn }, season: area.season,
         }),
         surface: BodySurface::Planet(PlanetBody {
             ground: images.ground(),

@@ -796,7 +796,7 @@ when the scene has no such property, so the scene always has all of them, as cus
 `crates/starbreaker-nodes/src/scene_value.rs`):
 
 - `starbreaker_game_match`: 0.
-- `starbreaker_season`: 0.
+- `starbreaker_season`: 0. In the package of an area of the ground of a planet it is the season of the export, see `--season` there.
 - `starbreaker_adapted_luminance`: 0.18, and `starbreaker_mean_log_luminance`: its log2, the engine at exposure 1.
 
 They belong to the scene of the file. An object that is appended or linked into another scene reads the values of that
@@ -4255,6 +4255,9 @@ ground and for the objects.
 - `--detail` is the distance from one point to the next in metres. Without it the command takes the finest that fits: the larger of
   the detail of the game's ground tiles and width / 4000. A finer number than that of the tiles is raised to it, for there is nothing more to show.
   On a body of tech `V5` the images of the rock are the finest: 0.06 to 0.13 m.
+- `--season` is the part of the year in the middle of the area, from 0 to 1. Without it the season is 0. The scene has it as `starbreaker_season`, and the plants of the
+  ground far away have the colours of it (bodies of tech `V5`). It is the season that the game has at the camera: the year of the calendar plus 0 at the north pole to 0.5 at
+  the south pole (`0.25 * (1 - sin(latitude))`). So a place in the area north or south of the middle has a little less or more of it.
 
 The command first prints the points, the memory that Blender needs and the size of the file. `plan_area` in
 `crates/starbreaker-3d/src/planet/ground/area.rs` works them out, and the app can call it too. The command stops, says why and writes nothing when:
@@ -4325,7 +4328,28 @@ The height images are not in the package: the game moves the ground by them, by 
 WOR-4946 has none of this and stays valid: its material shows the mean colours. One from before WOR-4947 has the colours and no `bumps`.
 
 A body of tech `V5` has no such tables: its colour comes from its global maps of the soil and of the rock, with the bands of the bare rock, snow and beaches, as the game
-has it from 512 m on. So its three first layers have the same colour.
+has it from 512 m on. `Ground Colour Close` and `Ground Colour Middle` have that colour. `Ground Colour` also has the plants and the rocks.
+
+**Plants and rocks far away** (WOR-4996, bodies of tech `V5`). Far away the game does not draw the plants and the rocks: the colour of the ground has them in it. The exporter has the rule of
+the game (`objects/v5/far_cover.rs`):
+
+- The colour is that of the plants, the scattered rocks and the loose stones, each times the part of the ground that it covers, and the bare ground in the rest. They lie in four layers by
+  their width: 8 m and more, 2 to 8 m, 0.5 to 2 m, and less. A higher layer hides the lower ones.
+- What grows or lies at a point and how much of it comes from the rule that places the objects, so the far ground has the species of the objects near the camera. Each level of points has its
+  mean, not its single plants. Loose stones have the colour of the bare ground.
+- The colours of a species are those of its `farLUTPath`, or of its `farLUTPathGroundCover` for its ground cover if it has one. The image has two years of 32 colours, row by row: the first is
+  that of a healthy plant and the second that of an ill one. Far away the health comes from the temperature, and from the rain only where it is too dry.
+- Where snow lies or the layer of bare rock shows, there is nothing on the ground.
+- From 160 to 200 m (`to_far`) the material lays them over the ground with its textures. The alpha of `Ground Colour Close` is the part of the ground that one sees between them.
+- The season of these colours is that of the export and is part of the points. A change of `starbreaker_season` in Blender changes the plants that are objects, and not the ground: for another
+  season of the ground, export the area again with `--season`. A material cannot do it: a point would need the cover and the colours of each of its species.
+- A package from before WOR-4996 has the bare ground at every distance and stays valid.
+
+Compared with the game on Nyx I, as the mean colour in 255 steps: the plants on four tiles of 488 m, 0.8 to 2 km from the camera, and the whole colour of the ground from 6 to 12 km and from
+12 to 30 km in two seasons are within 5 of 255. **Not proven:** the ground from 160 to 800 m and from 2 to 6 km, for which there was no good picture of the game, and other bodies.
+
+Not in it: the picture with the small plants that the game puts on the ground from 50 to 200 m from the camera. It depends on how far the game draws each
+species, and the rule for that is not known. So without `--objects` the ground nearer than 160 m has no plants.
 
 **Ground textures of tech `V5`** (WOR-4955). The images of the ground that the game adds nearer: stones, sand, soil, rock and snow, with their bumps and gloss. The rule was measured in
 WOR-4949. It is not that of `V4`:
@@ -4339,19 +4363,19 @@ WOR-4949. It is not that of `V4`:
 - An image has no colour of its own. Its blue is the part of rock, which mixes `Ground Colour Stone`, or for the class `rock` `Ground Colour Rock`, into `Ground Colour Bare`. Its green is an
   overlay on the lightness, and its red changes the hue and the saturation (`hue_shift`, `saturation_shift`). Snow has one colour.
 - Where the alpha of `Ground Colour Rock` is over 0.5, the layer of bare rock shows. If none of the four cells has rock there, the point has the image of rough rock.
-- The images fade out where a pixel of the active camera is from 0.25 to 0.5 of a repeat (`fade`). Farther away, and outside the square of the area, the ground has `Ground Colour`, as in a package
+- The images fade out where a pixel of the active camera is from 0.25 to 0.5 of a repeat (`fade`). Farther away, and outside the square of the area, the ground has its plain colour, as in a package
   from before WOR-4955, which has none of this and stays valid.
 
 `ground_textures.png` and `ground_bumps.png` have the form of those of tech `V4`, with the images that the cells of the area have, and no others. They are in the order of their classes: `sand`, `loose`
 (soil and loose rock), `rock`, `snow`. The images of the class `rock` have the blue 255, and those of `snow` are black. The blue of the bumps is the smoothness of the ground, with the
 roughness of the material in it. `ground_cells.png` has a texel for each cell. Red is the image, or `none` outside the area. Green is the side from which the game looks at the cell: 0 from above, 1
 along `v` of the flat mapping, 2 along `u`. Blue is the image that bare rock has for the four cells from this one on, or `none` when one of them has rock. Not in the package: the height of the images (about
-1 cm), the plants that the game paints on the ground far away, the fringe of the snow, and the bumps of the layer of bare rock.
+1 cm), the fringe of the snow, and the bumps of the layer of bare rock.
 
 | Layer of the points | Content |
 | --- | --- |
 | `Ground Colour` | Byte colour, sRGB. Alpha is the share of the colours of the area over that of the body from space: 1 in the area, 0 at the end of the rings. |
-| `Ground Colour Close`, `Ground Colour Middle` | The same for ground closer to the camera. |
+| `Ground Colour Close`, `Ground Colour Middle` | The same for ground closer to the camera. Tech `V5`: the alpha of `Ground Colour Close` is the part of the ground that one sees between the plants and the rocks of `Ground Colour`. |
 | `Ground Colour Bare` | With ground textures only. The near table alone, under the texture. Tech `V5`: the ground without the rock in its images, and without snow. |
 | `Ground Colour Stone` | Ground textures of tech `V5` only. The colour of loose rock. |
 | `Ground Colour Rock` | Ground textures of tech `V5` only. The colour of bare rock. Alpha is how much of the ground around the point is the layer of bare rock. |
@@ -4377,8 +4401,9 @@ area from the south, 25° down, or steeper where a hill is in the way. Both are 
 | `full_relief_to`, `relief_ends_at` | The two angles from the centre between which the ground goes over to the sphere, in degrees. |
 | `day_turn` | Degrees around the north axis that the body has turned since the hour of the system file. |
 | `sun_direction` | To the sun, in the axes of the scene. |
+| `season` | Not in a package from before WOR-4996. The season of the export, 0 to 1. |
 | `layers` | Names of the layers of the points. |
-| `colors` | Not in a package from before WOR-4847. `close`, `middle` and `far` are the names of the three colour layers. `close_to_middle` and `to_far` are the distances from the camera between which the material goes from `close` to `middle`, and from both to `far`. |
+| `colors` | Not in a package from before WOR-4847. `close`, `middle` and `far` are the names of the three colour layers. `close_to_middle` and `to_far` are the distances from the camera between which the material goes from `close` to `middle`, and from both to `far`. On a body of tech `V5` `far` has the plants and the rocks, and the alpha of `close` is the ground between them. |
 | `textures` | Only with ground textures. `image` is the file with the colours of all of them, `bumps` that with their normals and gloss, `size` and `levels` are those of each. `types` has for each texture its `source` and `bumps` in the game data and `places`, the first texel of each level from the top left. `table` is the grey image with the number of the type for each climate (`size` entries on a side, humidity to the right, temperature down; `none` is a type that is not in the package), and `bedrock` the number of the one on bedrock, or null. `repeats`: see the mapping above. `fade` is the distance from the camera, in metres, between which they fade out. `layers` has the names of the layers of the colour (`under`) and of the gloss (`gloss`) under them, and of the climate. On a body of tech `V5` `table`, `bedrock` and `gloss` are not there. `cells` is the image with the cells: its `size`, the `width` of a cell in metres, `none`, and its `faces`, the sides of the cube that the area is on. Each has its `axis`, `negative` for its other end, `mirrored`, the number of its `first` cell, its `size` in cells and the `row` of the image where they start. Each of `types` also has its `class`. `side_repeat`, `hue_shift` and `saturation_shift`: see above. `fade` is in repeats, and `layers` also has `stone` and `rock`. |
 
 In this package `camera` has metres from the origin of the scene, in its axes. `position`, `rotation` and `sun.direction` are as in the system
