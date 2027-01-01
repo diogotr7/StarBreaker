@@ -22,7 +22,7 @@ const PROP_MIP_LEVEL: &str = "starbreaker_mip_level";
 const PROP_MIP_SIZE: &str = "starbreaker_mip_size";
 const PROP_MIP_VERSION: &str = "starbreaker_mip_version";
 /// The version of the group.
-const MIP_GROUP_VERSION: i32 = 1;
+const MIP_GROUP_VERSION: i32 = 2;
 
 impl Library {
     /// Make the mip group of each texture that `graph` reads at a level. `textures` as in
@@ -116,56 +116,57 @@ impl Library {
 }
 
 /// The nodes in a fixed order, which gives their names. `levels`: the image of each level.
+///
+/// Cycles runs the nodes in this order, and each result has a place on its stack until the last node that reads it. So an image comes just
+/// before its mix, the smallest first: then an image of any size needs the same few places (WOR-5028). The mix is one of colours, as the
+/// images are: a link between two types is a node that runs after all others, and all images wait for it.
 fn mip_group(ptrs: &mut PtrAlloc, name: &str, levels: &[u64], width: u32) -> NodeGroup {
     let (vector, float) = (SocketValue::Vector([0.0; 3]), SocketValue::Float(0.0));
     let mut group = NodeGroup::new(ptrs, name, &[("UV", vector), ("Level", float)], &[("Color", vector), ("Alpha", float)]);
     let input = group.input_node(ptrs, [0.0; 2]);
     let output = group.output_node(ptrs, [0.0; 2]);
     let mut builder = Builder { ptrs, tree: &mut group.tree };
-    let mut reads = Vec::new();
-    for (level, image) in levels.iter().enumerate() {
+    let read = |builder: &mut Builder, level: usize| {
         let read = builder.add("ShaderNodeTexImage");
         let node = builder.tree.node_mut(read);
-        node.id_ptr = *image;
+        node.id_ptr = levels[level];
         node.label = format!("Level {level}");
         builder.link((input, 0), (read, 0));
-        reads.push(read);
-    }
-    let last = *reads.last().expect("an image has level 0");
-    let (mut color, mut alpha) = ((last, 0), (last, 1));
-    if reads.len() > 1 {
-        let math = |builder: &mut Builder, operation, clamp| {
-            let node = builder.add("ShaderNodeMath");
-            builder.set(node, "operation", Setting::Text(operation));
-            builder.set(node, "use_clamp", Setting::Bool(clamp));
-            builder.use_sockets(node, &[0, 1], &[0]);
-            node
-        };
+        read
+    };
+    let math = |builder: &mut Builder, operation, clamp| {
+        let node = builder.math(operation, 2, "");
+        builder.set(node, "use_clamp", Setting::Bool(clamp));
+        node
+    };
+    let last = levels.len().checked_sub(1).expect("an image has level 0");
+    let offset = (last > 0).then(|| {
         let offset = math(&mut builder, "ADD", false);
         builder.tree.node_mut(offset).label = "Image level".into();
         builder.link((input, 1), (offset, 0));
         builder.set_input((offset, 1), Constant::Float(f64::from(width).log2()));
-        for level in (0..reads.len() - 1).rev() {
-            // clamp(L - level, 0, 1): the weight of the levels above this one.
-            let fraction = math(&mut builder, "SUBTRACT", true);
-            builder.link((offset, 0), (fraction, 0));
-            builder.set_input((fraction, 1), Constant::Float(level as f64));
-            let mut mix = |data_type, [factor, first, second, result]: [usize; 4], below, above| {
-                let node = builder.add("ShaderNodeMix");
-                builder.set(node, "data_type", Setting::Text(data_type));
-                if data_type == "VECTOR" {
-                    builder.set(node, "factor_mode", Setting::Text("NON_UNIFORM"));
-                }
-                builder.set(node, "clamp_factor", Setting::Bool(false));
-                builder.use_sockets(node, &[factor, first, second], &[result]);
-                builder.link((fraction, 0), (node, factor));
-                builder.link(below, (node, first));
-                builder.link(above, (node, second));
-                (node, result)
-            };
-            color = mix("VECTOR", [1, 4, 5, 1], (reads[level], 0), color);
-            alpha = mix("FLOAT", [0, 2, 3, 0], (reads[level], 1), alpha);
-        }
+        offset
+    });
+    let smallest = read(&mut builder, last);
+    let (mut color, mut alpha) = ((smallest, 0), (smallest, 1));
+    for (level, offset) in (0..last).rev().zip(offset.into_iter().cycle()) {
+        // clamp(L - level, 0, 1): the weight of the levels above this one.
+        let fraction = math(&mut builder, "SUBTRACT", true);
+        builder.link((offset, 0), (fraction, 0));
+        builder.set_input((fraction, 1), Constant::Float(level as f64));
+        let image = read(&mut builder, level);
+        let mut mix = |data_type, [first, second, result]: [usize; 3], below, above| {
+            let node = builder.add("ShaderNodeMix");
+            builder.set(node, "data_type", Setting::Text(data_type));
+            builder.set(node, "clamp_factor", Setting::Bool(false));
+            builder.use_sockets(node, &[0, first, second], &[result]);
+            builder.link((fraction, 0), (node, 0));
+            builder.link(below, (node, first));
+            builder.link(above, (node, second));
+            (node, result)
+        };
+        color = mix("RGBA", [6, 7, 2], (image, 0), color);
+        alpha = mix("FLOAT", [2, 3, 0], (image, 1), alpha);
     }
     builder.link(color, (output, 0));
     builder.link(alpha, (output, 1));
