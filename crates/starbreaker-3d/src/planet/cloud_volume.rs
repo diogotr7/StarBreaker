@@ -63,6 +63,11 @@ impl Volume {
         Ok(Self { levels })
     }
 
+    /// The side and the texels of each level, slice by slice and row by row. `None` if a level is no cube.
+    pub(super) fn cubes(&self) -> Option<Vec<(usize, &[[f32; 2]])>> {
+        self.levels.iter().map(|level| (level.size == [level.size[0]; 3]).then_some((level.size[0], level.texels.as_slice()))).collect()
+    }
+
     /// A volume with this value everywhere.
     #[cfg(test)]
     pub(super) fn even(value: [f32; 2]) -> Self {
@@ -72,8 +77,16 @@ impl Volume {
     /// A volume with one level of `side` texels on each side.
     #[cfg(test)]
     pub(super) fn cube(side: usize, texels: Vec<[f32; 2]>) -> Self {
-        assert_eq!(texels.len(), side.pow(3));
-        Self { levels: vec![Level { size: [side; 3], texels }] }
+        Self::from_cubes(vec![(side, texels)])
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_cubes(levels: Vec<(usize, Vec<[f32; 2]>)>) -> Self {
+        let level = |(side, texels): (usize, Vec<_>)| {
+            assert_eq!(texels.len(), side.pow(3));
+            Level { size: [side; 3], texels }
+        };
+        Self { levels: levels.into_iter().map(level).collect() }
     }
 
     /// Texels along one side of the largest level.

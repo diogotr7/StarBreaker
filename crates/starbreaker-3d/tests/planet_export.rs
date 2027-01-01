@@ -253,6 +253,22 @@ fn the_clouds_are_in_the_package() {
     assert!((turns * 573.732_483 + 0.000_751_913_292).abs() < 1e-8 && wind["speed"] == 180.0 && clouds["drift"] == 0.0, "{clouds}");
     // The game binds the same numbers for this body (WOR-4761).
     assert_eq!(clouds["octaves"], serde_json::json!({ "game_data": 4, "drawn": 4, "attenuation": 1.0 }));
+    // The values of GPU frames of this body (WOR-4761, WOR-4772).
+    let volume = &clouds["volume"];
+    let number = |value: &serde_json::Value| value.as_f64().unwrap();
+    assert!((number(&volume["lean"]["turns"]) * std::f64::consts::TAU + 0.009_881_42).abs() < 1e-7, "{volume}");
+    assert_eq!((number(&volume["lean"]["scale"]), number(&volume["lean"]["bias"]), number(&volume["game_kilometres"])), (-5.0, 1.0, 0.00636));
+    for (name, tiles, side, levels) in [("shape_noise", 0.0125, 128.0, 6), ("erosion_noise", 0.15, 32.0, 4)] {
+        let noise = &volume[name];
+        assert!((number(&noise["tiles"]) - tiles).abs() < 1e-7 && number(&noise["level_bias"]) == -0.5, "{noise}");
+        assert!(noise["levels"][0]["side"] == side && noise["levels"].as_array().unwrap().len() >= levels, "{noise}");
+        let image = image::load_from_memory(file(noise["image"].as_str().unwrap())).unwrap();
+        assert_eq!(serde_json::json!([image.width(), image.height()]), noise["size"]);
+    }
+    for name in ["property_map", "still_map", "type_map"] {
+        assert!(image::load_from_memory(file(volume[name].as_str().unwrap())).is_ok(), "{name}");
+    }
+    assert!(volume["tint_gradient"].is_null() && volume["improved_shaping"] == true, "{volume}");
     // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.
     let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;
     let (place, seen) = (height("radius"), height("light_radius"));

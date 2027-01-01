@@ -40,6 +40,7 @@ fn rule(clouds: &VolumeClouds) -> CloudRule<'_> {
         levels: [0.0; 2],
         local_length: 7.0,
         drift: 0.0,
+        lean: 0.0,
     }
 }
 
@@ -109,7 +110,7 @@ fn a_shift_moves_only_the_property_map_and_the_type_offset_changes_the_type() {
 }
 
 /// What the game binds in GPU frames: `g_Time`, `GlobalPropertyMapUOffset` and the first two numbers of `RotZWindNoise2`, the turn
-/// of the shape noise (WOR-4645, WOR-4761, WOR-4772). That turn has the shift of the file in it, which the rule leaves out.
+/// of the shape noise (WOR-4645, WOR-4761, WOR-4772). That turn has the shift of the file in it.
 #[test]
 fn the_wind_gives_the_shifts_that_the_game_binds() {
     let stanton4 = (0.0_f32, 12.0, 0.4_f32);
@@ -168,6 +169,44 @@ fn the_wind_turns_the_shape_noise_by_its_part_and_not_the_erosion() {
     let [there, here] = [turn * up, up].map(|up| still.density(&place, up, radius)[0]);
     let moved = CloudRule { drift, ..still }.density(&place, up, radius)[0];
     assert!((moved - here).abs() < 1e-9 && (moved - there).abs() > 1e-3, "{moved}, {there} there and {here} here");
+}
+
+/// `RotZWindNoise` in GPU frames of `stanton4`, `stanton1` and `stanton2`, which has no wind (WOR-4761, WOR-4772).
+#[test]
+fn the_lean_is_the_turn_that_the_game_binds() {
+    for (max_offset, top, radius, [cosine, sine]) in [
+        (10.0, 12.0, 1e6, [0.999_951_184, 0.009_881_261_74]),
+        (5.0, 15.0, 1e6, [0.999_987_841, 0.004_926_089_2]),
+        (35.0, 170.0, 7.448e6, [0.999_989_45, 0.004_594_359_55]),
+    ] {
+        let mut clouds = clouds();
+        (clouds.heights[1], clouds.shape.lean.max_offset) = (top, max_offset);
+        let turn = TAU * clouds.lean(radius);
+        assert!((turn.cos() - cosine).abs() < 1e-7 && (-turn.sin() - sine).abs() < 1e-7, "{turn}");
+    }
+}
+
+#[test]
+fn the_lean_turns_both_noises_more_at_the_top_and_by_the_shape_value() {
+    let mut clouds = clouds();
+    (clouds.shape.shape_tiles, clouds.shape.erosion_tiles) = (1e-4, 1e-4);
+    let uneven = || Volume::cube(4, (0..64).map(|texel| [0.75 + 0.2 * (texel as f32).sin(), 0.75 + 0.2 * (texel as f32).cos()]).collect());
+    let up = up_at([0.1, 0.4]);
+    let lean = -0.15;
+    // The type map has the shape value 0.5 at a quarter of the way down for this place, and 0.65 in the middle.
+    for (scale, bias, depth, part) in [(0.0, 1.0, 0.0, 1.0), (0.0, 1.0, 0.25, 0.75), (-1.0, 1.0, 0.25, 0.375), (-1.0, 1.0, 0.5, 0.175), (3.0, 0.7, 0.25, 0.75), (-5.0, 1.0, 0.25, 0.0)] {
+        (clouds.shape.lean.scale, clouds.shape.lean.bias) = (scale, bias);
+        let radius = LAYER[1] - depth * (LAYER[1] - LAYER[0]);
+        for erosion in [false, true] {
+            let noise = || if erosion { CloudRule { erosion_noise: uneven(), ..rule(&clouds) } } else { CloudRule { shape_noise: uneven(), ..rule(&clouds) } };
+            let place = noise().place([0.25, 0.5]);
+            let there = (up * (1.0 - part) + DMat3::from_rotation_z(TAU * lean) * up * part).normalize();
+            let [wanted, still] = [there, up].map(|up| noise().density(&place, up, radius)[0]);
+            let got = CloudRule { lean, ..noise() }.density(&place, up, radius)[0];
+            assert!((got - wanted).abs() < 1e-9, "{got}, not {wanted}");
+            assert!(part == 0.0 || (got - still).abs() > 1e-4, "{got} and {still} with no lean");
+        }
+    }
 }
 
 /// The other tests have the numbers from before the rule knew the wind. The turn at the time 0 is exact: no bit changes.
