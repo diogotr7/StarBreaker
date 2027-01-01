@@ -36,7 +36,7 @@ fn of_clouds(planet: &Planet) -> [usize; 2] {
     planet.volume_clouds.as_ref().map_or([0, 0], |clouds| {
         let is_still = clouds.stencil.is_some() || clouds.type_offset.is_some();
         let noises = 1 + usize::from(clouds.shape_noise.path != clouds.erosion_noise.path);
-        [4 + usize::from(clouds.tint_gradient.is_some()) + 3 + noises + usize::from(is_still), 4 + 3]
+        [4 + usize::from(clouds.tint_gradient.is_some()) + 3 + noises + usize::from(is_still), 4 + 5]
     })
 }
 
