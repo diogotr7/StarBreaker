@@ -16,7 +16,8 @@
 //! `air` works out the light of the air, and `air_images` puts it into images.
 //! `sea` reads the sea, of ice or water, and `sea_snow` works out the snow on its ice.
 //! `chart` finds the colour chart of the game at the camera.
-//! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat and `cloud_export` writes them.
+//! `clouds` has the rule of the clouds, `cloud_volume` their noise, `cloud_map` makes them flat, `cloud_images` has the images
+//! and values to draw them as a volume, and `cloud_export` writes them.
 //!
 //! [`BodyGround`] answers the height and the colour of the ground near the surface, with the ground tiles
 //! of the game: [`Ground`] for a tech v4 body and [`GroundV5`] for a tech v5 body. [`named_places`] lists the places on it and [`find_place`] finds one.
@@ -43,6 +44,7 @@ mod ale;
 mod area_export;
 mod chart;
 mod cloud_export;
+mod cloud_images;
 mod cloud_map;
 mod cloud_volume;
 mod clouds;
@@ -73,7 +75,7 @@ mod tree;
 mod tree_tests;
 
 pub(crate) use detail::Detail;
-pub use clouds::{CloudEdge, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
+pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors, middle_colors};

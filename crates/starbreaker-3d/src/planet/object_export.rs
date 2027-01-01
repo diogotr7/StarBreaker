@@ -40,6 +40,8 @@ impl<'a> ObjectFiles<'a> {
             kind: ExportKind::Decomposed,
             format: ExportFormat::Blend,
             lod_level: 0,
+            // Full size: the shader cuts the leaves at the alpha of a texture, and a smaller one makes a far tree a smooth blob.
+            texture_mip: 0,
             shader_graphs: true,
             decomposed_package_subdir: Some(package.to_owned()),
             decomposed_output_root: Some(root.to_owned()),
