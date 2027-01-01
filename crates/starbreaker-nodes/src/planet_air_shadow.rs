@@ -11,6 +11,8 @@
 //!
 //! All places and directions are in the axes of the clouds here, which are those of their object: [`Library::shade_of`] brings the line of sight into them.
 //! The materials of the sky, the ground and the clouds have the shadow. Placed objects do not: the air in front of them is short.
+//!
+//! The same way to the sun gives the shadow of the clouds on all surfaces in the air: [`Library::sun_under_clouds`].
 
 use std::f64::consts::PI;
 
@@ -131,6 +133,32 @@ impl Library {
         self.air_in_front(builder, air, position, sight, sun.into(), Some(&shade))
     }
 
+    /// The part of the sun that the clouds let through to `start`, a place in the axes of the shell of the air, in whose material this is. `ground_radius` is that of the
+    /// ground of the air in the unit of the mesh. The ray to the lamp has another direction in each render sample, and the steps move with it.
+    pub(crate) fn sun_under_clouds(&mut self, builder: &mut Builder, clouds: &CloudShade, start: SocketRef, ground_radius: f64) -> SocketRef {
+        let axes = builder.axes_in_shell(clouds.sun_shell, clouds.sun_axes);
+        let place = builder.from_shell(start, axes, "Start In Clouds");
+        let place = builder.scaled(place.into(), (clouds.density.ground / ground_radius).into(), "");
+        let sun = builder.way_to_sun(clouds.sun_shell, clouds.sun_axes);
+        let geometry = builder.add("ShaderNodeNewGeometry");
+        let back = builder.output(geometry, "Incoming");
+        let shade = self.shade_of(builder, clouds, back);
+        let depth = self.depth_to_sun(builder, &shade, [place, sun, back]);
+        let depth = builder.number("MINIMUM", &[depth.into(), DEEPEST.into()], "");
+        let depth = builder.number("MULTIPLY", &[depth.into(), (-1.0).into()], "");
+        builder.number("EXPONENT", &[depth.into()], "Sun Through Clouds")
+    }
+
+    /// The depth of the clouds from `place` to the sun, both in the axes of the clouds and in kilometres of the game. `sight` is another direction in each render sample.
+    fn depth_to_sun(&mut self, builder: &mut Builder, shade: &Shade, [place, to_sun, sight]: [SocketRef; 3]) -> SocketRef {
+        let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
+        let [jitter, _] = builder.cloud_random(seed, WALK_NOISE.into());
+        let group = self.over_air_group(builder.ptrs, shade.density);
+        let inputs = [place, to_sun, jitter].map(Operand::from).into_iter().chain(shade.view.operands());
+        let depth = (self.group_with(builder, group, "Clouds To Sun", inputs), 0);
+        builder.number("MULTIPLY", &[depth.into(), extinction_to_sun(shade.extinction).into()], "")
+    }
+
     /// What the light of the air changes by the clouds, on top of its low fog. `camera` is in radii of the ground of the air.
     pub(crate) fn light_lost_in_shade(
         &mut self, builder: &mut Builder, air: &AirInside, shade: &Shade, [camera, sight, to_sun]: [SocketRef; 3], picked: [Operand; PICKED.len()],
@@ -142,8 +170,6 @@ impl Library {
         let height = builder.measure("DOT_PRODUCT", &[place.into(), to_sun.into()], "");
         let sun_height = builder.clamped("DIVIDE", &[height.into(), radius.into()], "Sun Over Horizon");
 
-        let seed = builder.scaled(sight.into(), SPREAD.into(), "Noise Seed");
-        let [jitter, _] = builder.cloud_random(seed, WALK_NOISE.into());
         // The fog has taken its part of the light in the steps already.
         let fog = air.fog.filter(|fog| fog.dims_sun).map(|fog| {
             let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
@@ -153,10 +179,7 @@ impl Library {
             builder.fog_to_sun(&fog, &here, sun_height)
         });
         let place = builder.scaled(place.into(), shade.density.ground.into(), "Picked Place In Clouds");
-        let group = self.over_air_group(builder.ptrs, shade.density);
-        let inputs = [place, to_sun, jitter].map(Operand::from).into_iter().chain(shade.view.operands());
-        let depth = (self.group_with(builder, group, "Clouds To Sun", inputs), 0);
-        let depth = builder.number("MULTIPLY", &[depth.into(), extinction_to_sun(shade.extinction).into()], "");
+        let depth = self.depth_to_sun(builder, shade, [place, to_sun, sight]);
         let depth = builder.number("MULTIPLY", &[depth.into(), shade.is_on], "");
         let both = fog.map_or(depth, |fog| builder.number("ADD", &[depth.into(), fog.into()], "With Fog"));
         let depth = builder.number("MINIMUM", &[both.into(), DEEPEST.into()], "Depth To Sun");

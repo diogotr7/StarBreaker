@@ -174,6 +174,7 @@ impl PlanetScene<'_> {
             sun_shell: sun.air_shell,
             sun_axes,
             controls,
+            air_gives_shadow: self.area.is_some(),
         });
         let mut material = SceneMaterial { blended: true, ..SceneMaterial::plain(ptrs, tree) };
         material.hide_from_light_samples(ptrs);

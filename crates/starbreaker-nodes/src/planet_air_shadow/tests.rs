@@ -8,6 +8,7 @@ use super::*;
 use crate::has_setting;
 use crate::planet::tests::{Picture, Reader, AIR};
 use crate::planet_air_inside::tests::{light_at, picture, AIR_INSIDE, RADIUS};
+use crate::planet_sky_light::tests::{drawn, shaded, sky_picture};
 use crate::planet_clouds_density::{tests::CLOUDS, ByShape};
 use crate::{AirShell, Ground, GroundAir, LightInside, PlanetSurface};
 
@@ -186,6 +187,42 @@ fn the_shell_shows_its_sky_to_a_ray_for_the_light_from_all_around() {
         let reader = Reader { is_camera_ray, instance: &values, ..Reader::of_body(&tree, [0.0; 3], &[]) };
         assert_eq!(reader.input(mix, 0)[0], sees_sky, "{is_camera_ray} {is_diffuse} {is_on}");
     }
+}
+
+/// A surface in the air gets the sun through the volume, and a place outside the air or with the clouds off gets none of their shadow (WOR-5082).
+#[test]
+fn a_ray_to_the_sun_goes_through_the_volume() {
+    let (library, tree) = shell();
+    let (air, sky, of_clouds, empties) = (picture(), sky_picture(), pictures_of_clouds(), empties(AXES, axes(0.2, 0.15)));
+    let mut pictures: Vec<_> = of_clouds.iter().map(|(label, picture)| (*label, picture)).collect();
+    pictures.push(("Sky Light", &sky));
+    pictures.extend(["Sun Through Air", "Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &air)));
+    let gets = |from: [f64; 3], is_on: bool| {
+        let length = (AIR_INSIDE.top.powi(2) - from[0] * from[0]).sqrt() - from[2];
+        let point = along(from, [0.0, 0.0, 1.0], length).map(|axis| axis * RADIUS);
+        let values = [("Clouds As Volume", [f64::from(is_on); 3]), ("Turn Of Clouds", [0.0; 3]), ("Is Diffuse Ray", [0.0; 3])];
+        let reader = Reader {
+            incoming: [0.0, 0.0, -1.0], ray_length: length * RADIUS, view_distance: 7.0, is_back: true, is_camera_ray: false, is_shadow_ray: true, in_shell: point, empties: &empties, instance: &values,
+            library: Some(&library), ..Reader::of_body(&tree, point, &pictures)
+        };
+        shaded(&reader, drawn(&tree, true))[1]
+    };
+    let way = |from: [f64; 3], sphere: f64| (sphere.powi(2) - from[0] * from[0]).sqrt() - from[2];
+    // Under the layer with a high and a low sun, in it, and over it.
+    for (height, sun_height) in [(0.0002, 0.8f64), (0.0002, 0.4), (0.006, 0.8), (0.02, 0.8)] {
+        let from = [(1.0 - sun_height * sun_height).sqrt(), 0.0, sun_height].map(|axis| axis * (1.0 + height));
+        let [bottom, top] = CLOUDS.layer.map(|sphere| if 1.0 + height < sphere / CLOUDS.ground { way(from, sphere / CLOUDS.ground) * CLOUDS.ground } else { 0.0 });
+        let lets = (-(top - bottom) * COVER * EXTINCTION[0]).exp();
+        let [on, off] = [true, false].map(|is_on| gets(from, is_on));
+        let sunlight = light_at(LightInside::Mie, 1.0 + height, sun_height);
+        for channel in 0..3 {
+            assert!((off[channel] - sunlight[channel]).abs() < 1e-3, "{height} {sun_height}: {off:?}, not {sunlight:?}");
+            assert!((on[channel] - off[channel] * lets).abs() < 0.01 * off[channel], "{height} {sun_height}: {on:?} of {off:?}, not {lets}");
+        }
+        assert!((height > 0.015) == (lets == 1.0) && lets > 0.01, "{height} {sun_height}: {lets}");
+    }
+    let outside = [1.02, 0.0, -1.5];
+    assert_eq!(gets(outside, true), [1.0; 3]);
 }
 
 /// The clouds have axes of their own: the user can turn them, and the shell of the air turns with the sun.

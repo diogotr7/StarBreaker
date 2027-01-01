@@ -47,6 +47,11 @@ fn every_body_reads() {
         ids(&planets, |planet| planet.atmosphere.new_multiscatter),
         ["nyx1", "pyro1", "pyro2", "pyro3", "pyro4", "pyro5e", "stanton1", "stanton1b", "stanton3", "stanton4"],
     );
+    // The soft edge of the day on a surface (WOR-5082).
+    let sun_radius = |wanted: f32| ids(&planets, |planet| planet.atmosphere.shading.sun_radius == wanted);
+    assert_eq!(sun_radius(1.0), ["ellis3", "pyro3", "stanton2a", "stanton3b", "stanton4"]);
+    assert_eq!([sun_radius(0.15), sun_radius(0.1)], [["stanton1b"], ["pyro2"]]);
+    assert_eq!(sun_radius(0.05).len(), planets.len() - 7);
     // The ground that you see is over the ground of the air, or as good as at it.
     assert_eq!(ids(&planets, |planet| planet.ocean_offset > 0.0), ["pyro5d"]);
     assert!(planets.iter().all(|planet| planet.ocean_offset <= 0.25));

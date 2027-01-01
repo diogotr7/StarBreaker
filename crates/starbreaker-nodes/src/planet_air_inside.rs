@@ -77,6 +77,8 @@ pub struct AirInside<'a> {
     pub mie_ramp: [f64; 2],
     pub layer: Option<AirLayer>,
     pub fog: Option<GroundFog<'a>>,
+    /// How soft the edge of the day is on a surface, as a sine: see [`Builder::sun_over_edge`]. 0 is a hard edge.
+    pub sun_disc: f64,
     /// The light of the sun lamp times the tint of the air.
     pub sun: [f64; 3],
 }
@@ -422,6 +424,13 @@ impl Library {
         let sun = builder.in_height_band(air, place, LightInside::Mie as usize, BANDS);
         let sky = builder.in_height_band(air, place, 0, 1);
         let [sun, sky] = [(air.light, sun, "Sun Through Air"), (air.sky, sky, "Sky Light")].map(|(path, address, label)| self.air_image(builder, path, address, label));
+        let sun = match air.sun_disc {
+            0.0 => sun,
+            disc => {
+                let part = builder.sun_over_edge(place.over_horizon, radius, disc);
+                builder.scaled(sun.into(), part.into(), "Sun With Soft Edge")
+            }
+        };
         let Some(fog) = air.fog.filter(|fog| fog.dims_sun) else { return [sun, sky] };
         let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
         let height = builder.number("MAXIMUM", &[height.into(), 0.0.into()], "Height");
@@ -434,6 +443,8 @@ impl Library {
 struct PlaceInside {
     u: SocketRef,
     to_horizon: SocketRef,
+    /// The cosine between up and the sun, less that of the horizon.
+    over_horizon: SocketRef,
 }
 
 impl Builder<'_> {
@@ -445,13 +456,23 @@ impl Builder<'_> {
         let to_horizon = self.number("SQRT", &[to_horizon.into()], "Way To Horizon");
         let under = self.number("DIVIDE", &[to_horizon.into(), radius.into()], "");
         let over_horizon = self.number("ADD", &[sun_height.into(), under.into()], "Sun Over Horizon");
-        let over_horizon = self.number("MULTIPLY", &[over_horizon.into(), (1.0 / layout.highest_sun()).into()], "");
-        let u = self.sun_place(over_horizon);
-        PlaceInside { u: self.texel_center(u.into(), SUN_HEIGHTS, SUN_HEIGHTS, "Sun U"), to_horizon }
+        let part = self.number("MULTIPLY", &[over_horizon.into(), (1.0 / layout.highest_sun()).into()], "");
+        let u = self.sun_place(part);
+        PlaceInside { u: self.texel_center(u.into(), SUN_HEIGHTS, SUN_HEIGHTS, "Sun U"), to_horizon, over_horizon }
+    }
+
+    /// The part of the sun that lights a surface, `ComputeSunDiscFraction` of the game (WOR-5082): as if the sun were a disc with the angular radius `disc`
+    /// that the horizon covers. The air and the clouds get the whole sun. `over_horizon` is that of [`PlaceInside`], and `radius` is in ground radii.
+    fn sun_over_edge(&mut self, over_horizon: SocketRef, radius: SocketRef, disc: f64) -> SocketRef {
+        let place = self.number("MULTIPLY", &[over_horizon.into(), radius.into()], "");
+        let place = self.clamped("MULTIPLY_ADD", &[place.into(), (0.5 / disc).into(), 0.5.into()], "");
+        let square = self.number("MULTIPLY", &[place.into(), place.into()], "");
+        let rest = self.number("MULTIPLY_ADD", &[place.into(), (-2.0).into(), 3.0.into()], "");
+        self.number("MULTIPLY", &[square.into(), rest.into()], "Sun Over Edge")
     }
 
     /// The address of the place in a band, from the top, of an image with this number of `bands`.
-    fn in_height_band(&mut self, air: &AirInside, PlaceInside { u, to_horizon }: PlaceInside, band: usize, bands: usize) -> SocketRef {
+    fn in_height_band(&mut self, air: &AirInside, PlaceInside { u, to_horizon, .. }: PlaceInside, band: usize, bands: usize) -> SocketRef {
         let lines = (bands * HEIGHTS) as f64;
         let rate = (HEIGHTS - 1) as f64 / (lines * AirInsideLayout::new(air.top).horizon());
         let first = ((bands - 1 - band) * HEIGHTS) as f64 + 0.5;

@@ -89,7 +89,7 @@ impl Surroundings {
                 let light = ground.as_ref().map_or(sky, |Spot { place, normal, albedo }| {
                     let (up, radius) = (place.normalize(), in_air(place.length()));
                     let sky = air.sky_light(radius, up.dot(sun)) * (1.0 + normal.dot(up)) / 2.0;
-                    *albedo * (air.sun_light(radius, up.dot(sun)) * normal.dot(sun).max(0.0) + sky)
+                    *albedo * (air.sun_on_surface(radius, up.dot(sun)) * normal.dot(sun).max(0.0) + sky)
                 });
                 light * share(to_camera, *direction)
             })

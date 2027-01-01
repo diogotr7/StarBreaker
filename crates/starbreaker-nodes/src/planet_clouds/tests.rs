@@ -3,6 +3,7 @@
 use starbreaker_blend::node_tree::NodeTree;
 
 use super::*;
+use crate::has_setting;
 use crate::planet::tests::{assert_near, Picture, Reader, AIR};
 
 /// The body has the radius 100 and the shell 120: the clouds are at 101, and their light comes from 102.
@@ -15,7 +16,7 @@ fn shell(phases: CloudPhases, tint: Option<&str>) -> CloudShell<'_> {
     let air = AirShell { rayleigh: "//r.exr", mie: "//m.exr", light: "//l.exr", ground_radius: 102.0, top: 1.1, mie_g: 0.5, sun: [2.0, 3.0, 4.0] };
     CloudShell {
         layer: "//layer.exr", tint, air, radius: 101.0, thickness: 0.01, scatter: [0.9, 0.8, 0.7], extinction: [1.0, 0.9, 0.8], light_tint: [1.0, 0.5, 0.9],
-        sun_color: [1.0; 3], phases, sun_shell: AIR.shell, sun_axes: AIR.sun_axes, controls: CloudControls { object: 0xD1, volume: "clouds_3d", space: "clouds_3d_space", time: None },
+        sun_color: [1.0; 3], phases, sun_shell: AIR.shell, sun_axes: AIR.sun_axes, controls: CloudControls { object: 0xD1, volume: "clouds_3d", space: "clouds_3d_space", time: None }, air_gives_shadow: false,
     }
 }
 
@@ -158,5 +159,22 @@ fn the_time_turns_the_layer_and_the_volume_hides_it() {
         let values = [("Clouds As Volume", [volume; 3])];
         let reader = Reader { instance: &values, is_camera_ray, ..reader(&moving, point, [0.0, 0.0, 1.0], &[]) };
         assert_near([reader.output((reader.node("Volume Shows Instead"), 0))[0]], [hidden]);
+    }
+}
+
+/// The shell of the air shades what is in the air, so there the layer must not do it a second time. All else keeps the shadow of the layer (WOR-5082).
+#[test]
+fn the_layer_lets_rays_from_the_air_through_if_the_air_shades_them() {
+    let trees = [true, false].map(|air_gives_shadow| tree_of(&CloudShell { air_gives_shadow, ..shell(PHASES, None) }));
+    // The air ends at 112.2 and the ray at the shell, at 120. The unit of `ray_length` is that of the scene.
+    for (air_gives_shadow, is_shadow_ray, volume, ray_length, hidden) in [
+        (true, true, 1.0, 19.0, 1.0), (true, true, 1.0, 8.0, 1.0), (true, true, 1.0, 7.0, 0.0), (true, true, 0.0, 19.0, 0.0), (true, false, 1.0, 19.0, 0.0), (false, true, 1.0, 19.0, 0.0),
+    ] {
+        let values = [("Clouds As Volume", [volume; 3])];
+        let tree = &trees[usize::from(!air_gives_shadow)];
+        // From below straight up to the sun.
+        let reader = Reader { incoming: [0.0, 0.0, -1.0], is_back: true, is_camera_ray: false, is_shadow_ray, ray_length, instance: &values, ..reader(tree, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], &[]) };
+        let (mix, _) = tree.source((tree.nodes().iter().position(|node| has_setting(node, "target", "CYCLES")).unwrap(), 0)).unwrap();
+        assert_near([reader.input(mix, 0)[0]], [hidden]);
     }
 }

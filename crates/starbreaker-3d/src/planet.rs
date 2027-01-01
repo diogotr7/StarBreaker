@@ -224,6 +224,9 @@ pub struct Shading {
     pub night_sky_boost: f32,
     #[serde(rename(deserialize = "InscatterTint"))]
     pub inscatter_tint: [f32; 3],
+    /// How far the horizon covers the sun, for the light on surfaces only. It is not the size of the sun that you see: 1 on `stanton4`, 0.05 on most bodies.
+    #[serde(rename(deserialize = "SunAngularRadius"))]
+    pub sun_radius: f32,
 }
 
 /// A second light in the air, from the side opposite to the sun.
