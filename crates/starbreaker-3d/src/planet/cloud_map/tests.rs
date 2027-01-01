@@ -224,7 +224,8 @@ fn the_lean_turns_both_noises_more_at_the_top_and_by_the_shape_value() {
             let got = CloudRule { lean, ..noise() }.density(&place, up, radius)[0];
             // The shape value and the bias have 32 bits.
             assert!((got - wanted).abs() < 1e-7, "{got}, not {wanted}");
-            assert!(part == 0.0 || (got - still).abs() > 1e-4, "{got} and {still} with no lean");
+            // In the middle the erosion leaves no cloud, so no lean can show there.
+            assert!(part == 0.0 || wanted == 0.0 || (got - still).abs() > 1e-4, "{got} and {still} with no lean");
         }
     }
 }
