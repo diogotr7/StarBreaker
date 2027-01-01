@@ -893,9 +893,11 @@ In a 3D viewport this meters what the viewport shows; elsewhere, the scene camer
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
         metering = settled.metering
-        stops = apply_view_exposure(context.scene, metering)
-        message = (f"Exposure {stops:+.2f} stops (x{metering.exposure:.3g}), "
+        by_display = apply_view_exposure(context.scene, metering)
+        message = (f"Exposure {math.log2(metering.exposure):+.2f} stops (x{metering.exposure:.3g}), "
                    f"metered log2 luminance {metering.log_lum_metered:.2f}")
+        if by_display:
+            message += "; the game display of this scene sets it, so the view exposure is 0"
         if not settled.settled:
             self.report({"WARNING"}, f"{message}; the screen exposure state did not settle in "
                                      f"{settled.passes} passes, run Auto Exposure again")
