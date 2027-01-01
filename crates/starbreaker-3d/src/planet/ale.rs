@@ -145,6 +145,9 @@ pub(super) struct Atmosphere {
     pub radiometry: Radiometry,
     #[serde(rename = "UnifiedRaymarching")]
     pub raymarching: Raymarching,
+    /// Most files do not have it.
+    #[serde(rename = "ExtendedLightPass", default)]
+    pub extended_light_pass: Option<Enabled>,
     #[serde(rename = "SunIntensityByAltitude")]
     pub sun_by_altitude: SunSwitch,
 }
@@ -226,9 +229,9 @@ pub(super) fn volume_clouds(part: serde_json::Value) -> Result<Option<VolumeClou
 }
 
 #[derive(Deserialize)]
-struct Enabled {
+pub(super) struct Enabled {
     #[serde(rename = "Enabled")]
-    enabled: bool,
+    pub enabled: bool,
 }
 
 #[derive(Deserialize)]

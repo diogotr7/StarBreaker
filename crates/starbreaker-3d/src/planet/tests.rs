@@ -214,11 +214,16 @@ fn a_body_keeps_its_values_and_source_paths() {
     assert_eq!(planet.atmosphere.shading, Shading { sky_boost: 2.0, night_sky_boost: 3.0, inscatter_tint: [0.5, 0.6, 0.7] });
     assert_eq!(planet.atmosphere.night_sky, NightSky { brightness: 0.01, tint: [0.2, 0.3, 0.4] });
     assert!(planet.atmosphere.solar_irradiance);
-    assert!(planet.atmosphere.new_multiscatter);
+    assert!(planet.atmosphere.new_multiscatter && !planet.atmosphere.extended_light_pass);
     assert_eq!(planet.atmosphere.sun_by_altitude, Some(SunByAltitude { intensity: 30.0, high: 80.0, low: 3.0 }));
     let mut off = body_json();
     off["data"]["atmoParams"]["SunIntensityByAltitude"]["Enabled"] = false.into();
     assert_eq!(read(&off).unwrap().atmosphere.sun_by_altitude, None);
+    // Most files do not have this one, and one has it and it is off.
+    for enabled in [true, false] {
+        off["data"]["atmoParams"]["ExtendedLightPass"] = json!({ "Enabled": enabled, "CoverageGain": 1.0 });
+        assert_eq!(read(&off).unwrap().atmosphere.extended_light_pass, enabled);
+    }
 }
 
 #[test]

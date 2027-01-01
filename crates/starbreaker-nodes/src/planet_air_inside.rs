@@ -29,6 +29,7 @@ use crate::layout::arrange;
 use crate::library::Library;
 use crate::planet_air::{side_of, AirSeen};
 use crate::planet_air_fog::{GroundFog, Scatters};
+use crate::planet_air_fog_sky::LightOverFog;
 use crate::planet_air_shadow::{picked_sockets, Shade, SunlitStep, PICKED, PICK_INPUTS, START_AFTER};
 use crate::planet_air_steps::{limits, LimitedStep, LIMITED_INPUTS};
 use crate::planet_clouds_volume::SPREAD;
@@ -439,10 +440,10 @@ impl Library {
         let sun = builder.in_height_band(air, place, LightInside::Mie as usize, BANDS);
         let sky = builder.in_height_band(air, place, 0, 1);
         let [sun, sky] = [(air.light, sun, "Sun Through Air"), (air.sky, sky, "Sky Light")].map(|(path, address, label)| self.air_image(builder, path, address, label));
-        let Some(fog) = air.fog.filter(|fog| fog.dims_sun) else { return [sun, sky] };
+        let Some(fog) = air.fog else { return [sun, sky] };
         let height = builder.number("SUBTRACT", &[radius.into(), 1.0.into()], "");
         let height = builder.number("MAXIMUM", &[height.into(), 0.0.into()], "Height");
-        [self.sun_under_fog(builder, &fog, [position, height, sun_height, sun], shell), sky]
+        self.light_under_fog(builder, &fog, [position, height], LightOverFog { sun, sky, sun_height }, shell)
     }
 }
 

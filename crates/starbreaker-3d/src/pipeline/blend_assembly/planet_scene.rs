@@ -624,7 +624,7 @@ mod tests {
         // One map has the low fog for the ground, the sky and the clouds.
         let mist = FogPart { length: 0.001, doublings: 10.0, scatter: [1.0; 3], extinction: [1.0; 3] };
         let fog = GroundFog {
-            map: "Data/x/fog.exr", bottom: 0.001, height: 0.001, rayleigh: Some(mist), mie: Some(mist), mie_g: 0.5, loss: None, dims_sun: true, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3],
+            map: "Data/x/fog.exr", bottom: 0.001, height: 0.001, rayleigh: Some(mist), mie: Some(mist), mie_g: 0.5, loss: None, dims_sun: true, sky_tint: None, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3],
         };
         let air_with_fog = AirInside { fog: Some(fog), ..air };
         let BodySurface::Planet(mut planet) = surface else { panic!("a planet") };

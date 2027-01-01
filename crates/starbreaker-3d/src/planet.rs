@@ -188,6 +188,8 @@ pub struct Atmosphere {
     /// The light that this air scatters many times is made by the newer rule of the game, with the clouds of the body in it where it has
     /// some. Else the older rule adds it order by order.
     pub new_multiscatter: bool,
+    /// `ExtendedLightPass`: the low fog changes the light of the sky on the ground. `starbreaker-nodes`, `planet_air_fog_sky.rs`, has the rule.
+    pub extended_light_pass: bool,
     /// `None`: the sun near the ground is the light of the star.
     pub sun_by_altitude: Option<SunByAltitude>,
 }
@@ -486,6 +488,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
             night_sky: atmosphere.night_sky,
             solar_irradiance: atmosphere.radiometry.solar_irradiance,
             new_multiscatter: atmosphere.raymarching.new_multiscatter,
+            extended_light_pass: atmosphere.extended_light_pass.is_some_and(|pass| pass.enabled),
             sun_by_altitude: atmosphere.sun_by_altitude.enabled.then_some(atmosphere.sun_by_altitude.rule),
         },
         ocean_offset,

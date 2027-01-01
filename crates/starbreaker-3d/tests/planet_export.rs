@@ -333,7 +333,7 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         // Both bodies have low fog. Only microTech has clouds, and so a shadow of the fog.
         let fog = &scene["planet"]["air"]["ground_fog"];
         assert!(!file(fog["image"].as_str().unwrap()).is_empty() && fog["highest_top"].as_f64().unwrap() > fog["lowest_top"].as_f64().unwrap(), "{fog}");
-        assert_eq!(fog["dims_sun"], id == "stanton4");
+        assert_eq!((&fog["dims_sun"], &fog["dims_sky"]), (&(id == "stanton4").into(), &false.into()));
         let height = record["height"].as_f64().unwrap();
         assert!((length(three(&record["origin"])) - radius - height).abs() < 1e-6);
         let sun = three(&record["sun_direction"]);

@@ -73,6 +73,7 @@ pub mod plan;
 mod planet;
 mod planet_air;
 mod planet_air_fog;
+mod planet_air_fog_sky;
 mod planet_air_inside;
 mod planet_air_shadow;
 mod planet_air_steps;

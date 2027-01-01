@@ -22,7 +22,7 @@ pub(crate) const THIN: GroundFog = GroundFog {
     map: "//fog.exr", bottom: 0.0005, height: 0.001,
     rayleigh: Some(FogPart { length: 0.0005, doublings: 10.0, scatter: [36.9, 85.9, 210.0], extinction: [36.9, 85.9, 210.0] }),
     mie: Some(FogPart { length: 0.0005, doublings: 4.8, scatter: [25.4; 3], extinction: [28.3; 3] }),
-    mie_g: 0.3, loss: None, dims_sun: true, sun_axes: AXES, body_axes: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+    mie_g: 0.3, loss: None, dims_sun: true, sky_tint: None, sun_axes: AXES, body_axes: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
 };
 /// Those of ArcCorp, with the loss of Nyx I.
 pub(crate) const THICK: GroundFog = GroundFog {

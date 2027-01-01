@@ -120,7 +120,9 @@ fn export(
     let ground_radius = units(planet.air_radius()).into();
     // Only a camera in the air sees the low fog, and it starts there in an area.
     let fog = area.as_ref().zip(planet.ground_fog.as_ref()).map(|((_, area), fog)| {
-        let nodes = fog.nodes(planet.air_radius(), planet.volume_clouds.is_some(), area.body_axes()).map_err(|reason| planet_error(&planet.container, reason))?;
+        let atmosphere = &planet.atmosphere;
+        let sky_tint = atmosphere.extended_light_pass.then(|| atmosphere.shading.inscatter_tint.map(f64::from));
+        let nodes = fog.nodes(planet.air_radius(), planet.volume_clouds.is_some(), sky_tint, area.body_axes()).map_err(|reason| planet_error(&planet.container, reason))?;
         let Some(nodes) = nodes else { return Ok(None) };
         let source = normalize_source_path(p4k, &fog.textures.map);
         let image = insert_binary_file(&mut files, replace_extension(&source, ".exr"), values_exr(p4k, &fog.textures.map)?);
@@ -214,7 +216,7 @@ fn export(
     }
     if let Some((source, image, fog)) = &fog {
         let [bottom, height] = [fog.bottom, fog.height].map(|length| length * planet.air_radius());
-        record["air"]["ground_fog"] = json!({ "source": source, "image": image, "lowest_top": bottom, "highest_top": bottom + height, "dims_sun": fog.dims_sun });
+        record["air"]["ground_fog"] = json!({ "source": source, "image": image, "lowest_top": bottom, "highest_top": bottom + height, "dims_sun": fog.dims_sun, "dims_sky": fog.sky_tint.is_some() });
     }
     if let Some((objects, _)) = &objects {
         record["objects"] = objects.record();

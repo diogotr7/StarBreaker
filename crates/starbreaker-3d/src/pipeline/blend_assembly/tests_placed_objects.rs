@@ -155,7 +155,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
     assert_eq!([names(&plain, b"MA"), names(&plain, b"OB")], [names(&hazy, b"MA"), names(&hazy, b"OB")]);
     // The map of the low fog is that of the package.
     let mist = FogPart { length: 0.001, doublings: 10.0, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let fog = GroundFog { map: "", bottom: 0.0, height: 0.001, rayleigh: Some(mist), mie: None, mie_g: 0.5, loss: None, dims_sun: false, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3] };
+    let fog = GroundFog { map: "", bottom: 0.0, height: 0.001, rayleigh: Some(mist), mie: None, mie_g: 0.5, loss: None, dims_sun: false, sky_tint: None, sun_axes: [0; 3], body_axes: [[0.0; 3]; 3] };
     let in_fog = ObjectAir { image: "Data/x/inside.exr".into(), fog_map: Some("Data/x/fog.exr".into()), air: AirInside { fog: Some(fog), ..air }, meters_per_unit: 1.0, shadow_texel: 3.0 };
     let in_fog = write(Some(&in_fog));
     let in_fog = BlendFile::parse(&in_fog).unwrap();
