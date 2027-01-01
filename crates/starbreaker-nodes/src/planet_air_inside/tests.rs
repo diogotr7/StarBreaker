@@ -19,7 +19,7 @@ pub(crate) const AIR_INSIDE: AirInside = AirInside {
 };
 
 /// A light that changes with both coordinates of the image.
-fn light_at(band: LightInside, radius: f64, sun_height: f64) -> [f64; 3] {
+pub(crate) fn light_at(band: LightInside, radius: f64, sun_height: f64) -> [f64; 3] {
     let (height, day) = ((radius - 1.0) / 0.032, (sun_height + 1.0) / 2.0);
     match band {
         LightInside::Rayleigh => [0.5 + 0.5 * height, day, 1.0],

@@ -7,8 +7,8 @@ use starbreaker_blend::PtrAlloc;
 
 use crate::planet_air::side_of;
 use crate::planet::tests::{assert_near, Picture, Reader, AIR};
-use crate::planet_air_inside::tests::{picture, AIR_INSIDE, RADIUS};
-use crate::{has_setting, AirLayout, AirShell, Ground, GroundAir, Library, PlanetSurface, Sea, SeaLook, Water};
+use crate::planet_air_inside::tests::{light_at, picture, AIR_INSIDE, RADIUS};
+use crate::{has_setting, AirInsideLayout, AirShell, Ground, GroundAir, Library, LightInside, PlanetSurface, Sea, SeaLook, Water};
 
 const SUN: [f64; 3] = [PI, 2.0 * PI, 3.0 * PI];
 const TOP: f64 = RADIUS * AIR_INSIDE.top;
@@ -44,15 +44,28 @@ fn shaded(reader: &Reader, (node, _): SocketRef) -> [[f64; 3]; 2] {
     }
 }
 
-/// The light image: what the air lets through of the sun is 0.5 to 1 with the height of the sun, the light of the sky a tenth of that.
-fn light() -> Picture {
-    let [width, lines] = AirLayout::LIGHT_SIZE;
-    let texel = |texel: usize| match (texel / width / AirLayout::LIGHT_BAND, 0.75 + 0.25 * AirLayout::sun_height(texel % width)) {
-        (0, _) => [0.9; 3],
-        (1, day) => [day, 0.5, 0.25],
-        (_, day) => [0.1 * day, 0.05, 0.2],
+/// The light of the sky on flat ground at each height of the air, made up.
+fn sky_at(radius: f64, sun_height: f64) -> [f64; 3] {
+    [0.1 + 0.05 * sun_height, 0.05, 0.2 - 5.0 * (radius - 1.0)]
+}
+
+/// The image with it: one band of the layout.
+fn sky_picture() -> Picture {
+    let size @ [columns, lines] = [AirInsideLayout::SIZE[0], AirInsideLayout::SIZE[1] / 3];
+    let texel = |index: usize| {
+        let (_, radius, sun_height) = AirInsideLayout::new(AIR_INSIDE.top).place([index % columns, index / columns]);
+        sky_at(radius, sun_height)
     };
-    Picture { size: [width, lines], texels: (0..width * lines).map(texel).collect() }
+    Picture { size, texels: (0..columns * lines).map(texel).collect() }
+}
+
+/// Places with the sun over the horizon, on the ground of the air and high over it, in radii: the radius and the height of the sun. They are
+/// texels of the images, so nothing is between two texels.
+fn places() -> [(f64, f64); 3] {
+    [(100, 63), (100, 40), (80, 12)].map(|place| {
+        let (_, radius, sun_height) = AirInsideLayout::new(AIR_INSIDE.top).place(place.into());
+        (radius, sun_height)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,8 +84,8 @@ fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3];
     let tree = library.air_tree(&mut PtrAlloc::new(0x1000), &shell, Some(&AIR_INSIDE));
     let way: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
     let length = way.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
-    let (light, inside) = (light(), picture());
-    let mut pictures = vec![("Sun Through Air", &light), ("Sky Light", &light)];
+    let (inside, sky) = (picture(), sky_picture());
+    let mut pictures = vec![("Sun Through Air", &inside), ("Sky Light", &sky)];
     pictures.extend(["Rayleigh Light Inside", "Mie Light Inside", "Many Light Inside"].map(|label| (label, &inside)));
     let reader = Reader {
         incoming: way.map(|axis| -axis / length), ray_length: length, view_distance: length, is_back: true, is_camera_ray: ray == Ray::Camera,
@@ -81,22 +94,37 @@ fn leaves(from: [f64; 3], to: [f64; 3], ray: Ray, in_cycles: bool) -> [[f64; 3];
     shaded(&reader, drawn(&tree, in_cycles))
 }
 
-/// A plant, a rock or a ship on the ground gets the light that the ground has at its place.
+/// A plant, a rock or a ship gets the light of its place. That is not the light at the ground of the air: a mountain has more sun and a
+/// darker sky (WOR-4995).
 #[test]
 fn a_ray_from_a_place_in_the_air_gets_the_sky_and_the_sun_of_that_place() {
-    // The sun is about 19 degrees over the horizon here: a column of the image, so nothing is between two texels.
-    let sun_height = AirLayout::sun_height(100);
-    let place = [side_of(sun_height) * RADIUS, 0.0, sun_height * RADIUS];
-    let day = 0.75 + 0.25 * sun_height;
-    for to in [[TOP, 0.0, 0.0], [0.6 * TOP, 0.0, 0.8 * TOP], [0.8 * TOP, 0.6 * TOP, 0.0]] {
-        let [sky, through] = leaves(place, to, Ray::Bounce, true);
-        // Times the sun and over pi: 1, 2 and 3.
-        assert_near(sky, [0.1 * day, 0.1, 0.6]);
-        assert_near(through, [1.0; 3]);
-        assert_near(leaves(place, to, Ray::Shadow, true)[1], [day, 0.5, 0.25]);
+    for (radius, sun_height) in places() {
+        let place = [side_of(sun_height), 0.0, sun_height].map(|axis| axis * radius * RADIUS);
+        let [red, green, blue] = sky_at(radius, sun_height);
+        for to in [[TOP, 0.0, 0.0], [0.6 * TOP, 0.0, 0.8 * TOP], [0.8 * TOP, 0.6 * TOP, 0.0]] {
+            let [sky, through] = leaves(place, to, Ray::Bounce, true);
+            // Times the sun and over pi: 1, 2 and 3.
+            assert_near(sky, [red, 2.0 * green, 3.0 * blue]);
+            assert_near(through, [1.0; 3]);
+            assert_near(leaves(place, to, Ray::Shadow, true)[1], light_at(LightInside::Mie, radius, sun_height));
+        }
     }
-    // On another side of the body the sun is straight up.
-    assert_near(leaves([0.0, 0.0, RADIUS], [0.0, 0.0, TOP], Ray::Bounce, true)[0], [0.1, 0.1, 0.6]);
+}
+
+/// In EEVEE the ground has the two lights itself, and those of its height too.
+#[test]
+fn the_ground_of_an_area_has_the_light_of_its_height() {
+    let ground = Ground::Rock { climate: "//c.exr", colors: ["//m0.exr", "//m1.exr"] };
+    let surface = PlanetSurface { ground, sea: None, reflectance: [0.03; 3], air: GroundAir { inside: Some(AIR_INSIDE), ..AIR } };
+    let tree = Library::default().planet_tree(&mut PtrAlloc::new(0x1000), &surface);
+    let (inside, sky) = (picture(), sky_picture());
+    for (radius, sun_height) in places() {
+        let in_shell = [side_of(sun_height), 0.0, sun_height].map(|axis| axis * radius * RADIUS);
+        let pictures = [("Sun Through Air", &inside), ("Sky Light", &sky)];
+        let reader = Reader { in_shell, ..Reader::of_body(&tree, [radius * RADIUS, 0.0, 0.0], &pictures) };
+        assert_near(reader.output((reader.node("Sun Through Air"), 0)), light_at(LightInside::Mie, radius, sun_height));
+        assert_near(reader.output((reader.node("Sky Light"), 0)), sky_at(radius, sun_height));
+    }
 }
 
 /// A ship over the air has the whole sun, and no sky around it.
