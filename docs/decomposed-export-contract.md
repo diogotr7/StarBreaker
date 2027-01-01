@@ -3596,6 +3596,7 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
 | `Data/<container>.air_inside.exr` | The package of an area, and that of a body with clouds. The light at each height of the air, for a camera inside it, for the sun on all that stands in the air and for the clouds as a volume, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.air_sky.exr` | The package of an area only. The light of the sky on flat ground at each height of the air, 32-bit float, linear, see [Air](#air). |
+| `Data/<fog map>.exr` | The package of an area on a body with low fog. The global map of that fog, 32-bit float, linear, see [Air](#air), "The low fog". Red and green are its two values. |
 | `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map as the game reads it, see [Clouds](#clouds). |
 | `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
 | `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
@@ -3643,6 +3644,7 @@ rest. All lengths are in metres.
 | `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
 | `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air, see [Air](#air). |
 | `air.sky` | The package of an area only: the light of the sky at each height, see [Air](#air). |
+| `air.ground_fog` | The package of an area on a body with low fog only, see [Air](#air), "The low fog". `source` and `image` are its map, `lowest_top` and `highest_top` the heights of its top in metres over `air.ground_radius` where red is 0 and 1. `dims_sun`: the fog takes light from the sun, which is so on a body with clouds. |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
@@ -3833,6 +3835,19 @@ Each step of the air waits for the one before it (`Start After`). **Keep that if
 of the 255 numbers that Cycles has room for, and with it 95. With more than 255 Cycles draws nothing, and only the log says so ("out of SVM stack space").
 The shadow follows `cloud_time`, the rotation of `<body> Clouds`, the lamp and the property `clouds_3d`: with 0 there is none. **With the check box of the collection the clouds go, but not their
 shadow in the air:** set `clouds_3d` to 0 too. There is no shadow in EEVEE, where a camera in the air sees no clouds, for a camera outside the air, and in the air in front of placed objects.
+
+**The low fog** (WOR-5030). 15 bodies have a fog near the ground (`groundFogParams`: `nyx1`, `pyro1`, `pyro3`, `pyro4`, `pyro5a`, `pyro5b`, `pyro5d`, `pyro5e`, `pyro5f`, `pyro6`, `stanton1`, `stanton1b`,
+`stanton2b`, `stanton3`, `stanton4`). In the package of an area it is in the air of each step above, in the group `SB Ground Fog`. A map of the whole body (`air.ground_fog`) says how high its top is (red) and how much of it there is (green).
+It has a Rayleigh and a Mie part. With *h* the depth under the top, *L* the `GradientLength` and *n* = `GradientScale` × *L* (at most 10), the density of a part is green × (2^(*n* × clamp(*h* / *L*, 0, 1)) − 1) / (2^*n* − 1). Heights are
+real kilometres, and the coefficients are per kilometre of the planet of 6360 km, as for the air. As in the game:
+
+1. The fog scatters and absorbs light as the air does: its Rayleigh part with the same phase, and its Mie part with its own `G`. It does not scatter the light of the night.
+2. The light that is scattered many times gets weaker under the fog: × exp(−√(3*a*(*a* + *s*))) / (1 + 0.75 *s*). *a* is what the fog straight over the point absorbs, and *s* what it scatters, × (1 − `G`) for the Mie part.
+3. On a body with clouds the fog is in the shadow of the clouds: the depth of the fog to the sun is added to *d* of the paragraph before this one. That depth is the fog straight over the point divided by the sine of the height of
+   the sun, which counts as at least 0.05. So the sunlight on the ground and on all that stands there is dimmed too. On a body with no clouds (`pyro5a` to `pyro6` and `stanton2b` in the list) the fog takes nothing from the sun.
+4. On `nyx1` the sun takes a part of the fog away by day: `Dissipation.Scale` × 2^−(2^(−`Slope` × (*e* + `Bias`))) less green. *e* is the cosine between up and the sun after a turn of `PhaseShift` × 360° around the axis of the body.
+
+The fog follows the sun lamp, as the air does. A camera outside the air sees none of it. The materials of placed objects have it with the turn of the body that the package has: if you turn `<body>`, their fog does not follow.
 
 **The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
@@ -4467,6 +4482,17 @@ Compared in WOR-4651 (Daymar, microTech) and WOR-4666 (Crusader) with the game's
 - Some bodies are nearer to their star than the first point of its curve (`nyx1`, `pyro1`, `pyro2`). They get the brightness of that
   point. The game does that too on `nyx1`, 90 km over the ground (WOR-5001); `pyro1` and `pyro2` were not captured. `sun.curve_covers_distance` is `false`.
 - The lights of the cities on the night side are in the near view of the game only, and are not exported.
+
+The low fog, by the shaders and buffers of the game (WOR-5027, WOR-5030):
+
+- The 12 steps against a fine sum, calculated for all 15 bodies with flat fog at its full amount, over 50 views each from the ground to 300 m over the fog. On 13 bodies the light is 0.3 to 1.6 % off in the mean
+  and at most 16 % in one view. On `stanton1` it is 3.6 % in the mean, and up to 56 % in a view a few degrees down from inside the fog. On `nyx1`, where the fog is up to 30 times as thick, it is 23 % in the
+  mean: a camera in the fog sees up to 2.5 times the light above, and too little a few degrees under the horizon. With less fog the error is smaller.
+- Against a frame of microTech 500 m over its ground air, on the ground 10 km away and more: the fog changes the light × 0.910 / 0.894 / 0.906 (red, green, blue), and in the game × 0.917 / 0.900 / 0.919.
+  That ground is 4 to 8 % too bright with the fog, and 17 to 19 % without it. The sky 1 to 4° over the horizon is 1 to 5 % too bright, and 4 to 13 % without it.
+- `stanton3` can have no package of an area yet, because its ground has the hemisphere mapping. So no package has its fog.
+- On `nyx1` the game has another rule for the light of the sky on the ground, with the clouds and the fog in it (`ExtendedLightPass`). The package has the light of a clear sky there.
+- `planet.display.light_on_ground` does not have the fog, nor the shadow of the clouds.
 
 The sea of ice, compared in WOR-4665 with the colour buffer of a GPU frame of microTech near the planet, same camera. All colours are linear:
 

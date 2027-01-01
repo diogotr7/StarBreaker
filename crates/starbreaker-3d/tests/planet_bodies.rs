@@ -64,6 +64,9 @@ fn every_body_reads() {
     assert_eq!(clouds(|_| true).len(), 12);
     assert_eq!(clouds(|clouds| !clouds.dynamic), ["ellis3", "pyro2", "pyro5", "stanton2"]);
     assert_eq!(clouds(|clouds| clouds.moves()), clouds(|clouds| clouds.dynamic), "the wind moves the clouds that change");
+    let in_fog = ["nyx1", "pyro1", "pyro3", "pyro4", "pyro5a", "pyro5b", "pyro5d", "pyro5e", "pyro5f", "pyro6", "stanton1", "stanton1b", "stanton2b", "stanton3", "stanton4"];
+    assert_eq!(ids(&planets, |planet| planet.ground_fog.is_some()), in_fog);
+    assert_eq!(ids(&planets, |planet| planet.ground_fog.as_ref().is_some_and(|fog| fog.dissipation.scale != 0.0)), ["nyx1"]);
     for planet in &planets {
         // The far pass of a gas giant reads both images.
         let clouds = planet.volume_clouds.as_ref();
