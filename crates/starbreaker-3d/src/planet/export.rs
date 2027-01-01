@@ -16,7 +16,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::Area;
 use super::air::Air;
-use super::air_images::{AirImages, image_inside};
+use super::air_images::{AirImages, image_inside, image_of_sky};
 use super::area_export::{AreaGround, area_package, euler};
 use super::cloud_export::CloudImages;
 use super::images::{color_exr, height_exr, table_exr, values_exr};
@@ -97,16 +97,18 @@ fn export(
     let container = normalize_source_path(p4k, &planet.container);
     let [rayleigh, mie, light] = [("rayleigh", air_images.rayleigh), ("mie", air_images.mie), ("light", air_images.light)]
         .map(|(name, image)| insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image));
-    // The camera of an area can be inside the air, and the clouds are in it.
-    let light_inside = (area.is_some() || clouds.is_some()).then(|| {
-        let image = image_inside(&air).ok_or_else(no_air)?;
-        Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, ".air_inside.exr"), image))
-    }).transpose()?;
+    // The camera of an area can be inside the air, and the clouds are in it. Only an area has ground at more than one height.
+    let mut image_in_air = |name: &str, image: Option<Vec<u8>>| {
+        Ok::<_, Error>(insert_binary_file(&mut files, replace_extension(&container, &format!(".air_{name}.exr")), image.ok_or_else(no_air)?))
+    };
+    let light_inside = (area.is_some() || clouds.is_some()).then(|| image_in_air("inside", image_inside(&air))).transpose()?;
+    let sky_inside = area.is_some().then(|| image_in_air("sky", image_of_sky(&air))).transpose()?;
     let sunlight = DVec3::from_array(sky.sun.color) * sky.sun.lamp_strength();
     let ground_radius = units(planet.air_radius()).into();
-    let inside = light_inside.as_deref().map(|light| air.inside(light, ground_radius, sunlight));
+    // Only the surfaces of an area read the second image.
+    let inside = light_inside.as_deref().map(|light| air.inside([light, sky_inside.as_deref().unwrap_or_default()], ground_radius, sunlight));
     let objects = area.as_ref().zip(light_inside.clone()).zip(objects).map(|(((_, area), image), objects)| {
-        let object_air = ObjectAir { image, air: air.inside("", ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT };
+        let object_air = ObjectAir { image, air: air.inside(["", ""], ground_radius, sunlight), meters_per_unit: METERS_PER_UNIT };
         ObjectFiles::of(p4k, db, planet, area.area, package, objects, object_air).map(|files| (files, area.origin()))
     }).transpose()?;
     let sun_color = air.sun_color.to_array();
@@ -160,8 +162,10 @@ fn export(
     if let Some((_, area)) = &area {
         record["area"] = area.record(&area_object(&planet.id));
     }
-    if let Some(image) = &light_inside {
-        record["air"]["inside"] = image.as_str().into();
+    for (name, image) in [("inside", &light_inside), ("sky", &sky_inside)] {
+        if let Some(image) = image {
+            record["air"][name] = json!(image);
+        }
     }
     if let Some((objects, _)) = &objects {
         record["objects"] = objects.record();

@@ -1,7 +1,11 @@
 //! The rule of the air against numbers of another program: a numpy copy of the game's shaders that
 //! was compared with a frame of the game (WOR-4664). The body is made up.
 
+use starbreaker_nodes::AirInsideLayout;
+
 use super::*;
+use crate::planet::air_images::image_of_sky;
+use crate::planet::images::tests::read;
 use crate::planet::{Absorption, GroundBounce, Mie, NightSky, Rayleigh, Shading, ale, tests::volume_clouds};
 
 fn atmosphere() -> Atmosphere {
@@ -267,4 +271,22 @@ fn the_older_rule_adds_four_orders() {
         }
     }
     assert!(off.is_empty(), "{off:#?}");
+}
+
+/// Each row of the image of the sky is a height of the air. The lowest one is the ground of the air (WOR-4995).
+#[test]
+fn the_image_of_the_sky_has_the_light_of_each_height() {
+    let air = Air::new(&atmosphere(), RADIUS).unwrap();
+    let image = read(image_of_sky(&air).unwrap());
+    let light = |texel: [usize; 2]| {
+        let (radius, sun_height) = AirInsideLayout::new(air.top).sky_place(texel);
+        let first = 3 * (texel[1] * AirInsideLayout::SKY_SIZE[0] + texel[0]);
+        let got = rgb(std::array::from_fn(|channel| image[first + channel]));
+        assert!(got.abs_diff_eq(air.sky_light(radius, sun_height), 1e-6), "{texel:?}: {got}");
+        (radius, got)
+    };
+    // The same column has the sun lower at a height, by the dip of the horizon.
+    let [ground, high] = [63, 30].map(|line| light([110, line]));
+    assert_eq!(ground.0, 1.0);
+    assert!(high.0 > 1.01 && high.1.cmplt(ground.1).all(), "{ground:?} {high:?}");
 }

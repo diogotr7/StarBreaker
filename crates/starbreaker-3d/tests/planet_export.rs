@@ -30,10 +30,14 @@ fn game_data() -> Option<(MappedP4k, Vec<u8>)> {
     Some((p4k, dcb))
 }
 
-/// The images and the objects that the clouds of a body add: their layer, their colour, the three images of the air over them;
-/// the shell and three empties.
+/// The images and the objects that the clouds of a body add. The flat layer: itself, its colour, the three images of the air over it; the shell and
+/// three empties. The volume: the property map, the types, two noises, the light inside the air, the maps that the wind does not turn; three shells.
 fn of_clouds(planet: &Planet) -> [usize; 2] {
-    planet.volume_clouds.as_ref().map_or([0, 0], |clouds| [4 + usize::from(clouds.tint_gradient.is_some()), 4])
+    planet.volume_clouds.as_ref().map_or([0, 0], |clouds| {
+        let is_still = clouds.stencil.is_some() || clouds.type_offset.is_some();
+        let noises = 1 + usize::from(clouds.shape_noise.path != clouds.erosion_noise.path);
+        [4 + usize::from(clouds.tint_gradient.is_some()) + 3 + noises + usize::from(is_still), 4 + 3]
+    })
 }
 
 #[test]
@@ -84,7 +88,7 @@ fn a_package_has_its_files_and_finds_its_images() {
     let (surface, air) = (&planet["surface"], &planet["air"]);
     // The air of this body is 5 km high, over a ground 366 m under the radius.
     assert_eq!(["ground_radius", "top_radius"].map(|key| air[key].as_f64().unwrap().round()), [294_634.0, 299_634.0]);
-    assert_eq!(air["inside"], serde_json::Value::Null, "only for an area and for clouds");
+    assert_eq!([&air["inside"], &air["sky"]], [&serde_json::Value::Null; 2], "only for an area, and the first for clouds too");
     let images = [
         &scene["world"]["environment"], &surface["climate_map"]["image"], &surface["near_colors"][0], &surface["near_colors"][1], &air["rayleigh"], &air["mie"],
         &air["light"],
@@ -268,6 +272,9 @@ fn the_clouds_are_in_the_package() {
     for name in ["property_map", "still_map", "type_map"] {
         assert!(image::load_from_memory(file(volume[name].as_str().unwrap())).is_ok(), "{name}");
     }
+    // The size of the map that the game binds for this body (WOR-4973). The file has 2048 rows.
+    let property = image::load_from_memory(file(volume["property_map"].as_str().unwrap())).unwrap();
+    assert_eq!((property.width(), property.height()), (2048, 1024));
     assert!(volume["tint_gradient"].is_null() && volume["improved_shaping"] == true, "{volume}");
     // From a second copy of the rule in numpy, which gives the clouds of a GPU frame (WOR-4738). It takes a part of the texels.
     let height = |name: &str| (clouds[name].as_f64().unwrap() - 1_000_000.0) / 1000.0;
@@ -293,8 +300,10 @@ fn an_area_stands_on_the_real_ground_and_joins_the_body() {
         let record = &scene["planet"]["area"];
         let three = |value: &serde_json::Value| -> [f64; 3] { serde_json::from_value(value.clone()).unwrap() };
         let length = |[x, y, z]: [f64; 3]| (x * x + y * y + z * z).sqrt();
-        // The light that a camera inside the air needs.
-        assert!(!file(scene["planet"]["air"]["inside"].as_str().unwrap()).is_empty());
+        // The light that a camera inside the air needs, and that of the sky at each height.
+        for image in ["inside", "sky"] {
+            assert!(!file(scene["planet"]["air"][image].as_str().unwrap()).is_empty(), "{image}");
+        }
         let height = record["height"].as_f64().unwrap();
         assert!((length(three(&record["origin"])) - radius - height).abs() < 1e-6);
         let sun = three(&record["sun_direction"]);

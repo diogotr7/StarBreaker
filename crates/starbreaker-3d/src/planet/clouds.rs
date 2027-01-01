@@ -298,6 +298,21 @@ pub(super) struct Map {
 }
 
 impl Map {
+    /// The size of the copy of the property map that the game makes for a `dynamic` body (`GlobalPropertyMapGenCS`).
+    /// It is the size of the bound map in the GPU frames of microTech and Hurston (WOR-4973, WOR-4976), and in no file.
+    const GAME_COPY: [usize; 2] = [2048, 1024];
+
+    /// The copy of a property map that the game makes for a `dynamic` body: a linear read at each texel of the copy, so a file with
+    /// 2048 rows gives the mean of each pair of rows. A smaller file stays as it is: no frame shows what the game does with one.
+    pub(super) fn game_copy(self) -> Self {
+        let size @ [width, height] = Self::GAME_COPY;
+        if self.size[0] < width || self.size[1] < height {
+            return self;
+        }
+        let texel = |index: usize| self.at([((index % width) as f64 + 0.5) / width as f64, ((index / width) as f64 + 0.5) / height as f64]);
+        Self { size, texels: (0..width * height).map(|index| texel(index).map(|value| value as f32)).collect(), repeats: self.repeats }
+    }
+
     pub(super) fn at(&self, [u, v]: [f64; 2]) -> [f64; 4] {
         let [(left, right, across), (top, bottom, down)] = [0, 1].map(|axis| {
             let size = self.size[axis] as i64;

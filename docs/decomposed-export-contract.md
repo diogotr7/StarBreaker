@@ -3594,8 +3594,9 @@ With `--at` and `--width` the command writes another package, with the real grou
 | `Data/<tint gradient>.exr` | Gas giants. The tint gradient with all its rows, 32-bit float, linear. |
 | `Data/<container>.air_rayleigh.exr`, `…air_mie.exr` | The light of the air to the viewer, 32-bit float, linear, see [Air](#air). |
 | `Data/<container>.air_light.exr` | What the air lets through, and the light on the ground, 32-bit float, linear. |
-| `Data/<container>.air_inside.exr` | The package of an area, and that of a body with clouds. The light at each height of the air, for a camera inside it and for the clouds as a volume, 32-bit float, linear, see [Air](#air). |
-| `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map, see [Clouds](#clouds). |
+| `Data/<container>.air_inside.exr` | The package of an area, and that of a body with clouds. The light at each height of the air, for a camera inside it, for the sun on all that stands in the air and for the clouds as a volume, 32-bit float, linear, see [Air](#air). |
+| `Data/<container>.air_sky.exr` | The package of an area only. The light of the sky on flat ground at each height of the air, 32-bit float, linear, see [Air](#air). |
+| `Data/<container>.clouds.exr` | Bodies with clouds. The layer of the clouds, 16-bit float, linear, with the size of the property map as the game reads it, see [Clouds](#clouds). |
 | `Data/<container>.cloud_tint.exr` | Bodies whose clouds have a tint gradient. The colour of the clouds, 16-bit float, linear, same size. |
 | `Data/<container>.cloud_air_rayleigh.exr`, `…cloud_air_mie.exr`, `…cloud_air_light.exr` | Bodies with clouds. The air over the clouds, 32-bit float, linear. |
 | `Data/<container>.cloud_property.png`, `…cloud_still.png`, `…cloud_types.png` | Bodies with clouds (`cloud_still.png`: only those with a stencil or a type offset map). The maps of the clouds as a volume, 8-bit, linear, see [Clouds as a volume](#clouds-as-a-volume). |
@@ -3639,7 +3640,8 @@ rest. All lengths are in metres.
 | `air.mie_g` | How far the Mie part scatters forward (`G` of the game data). |
 | `air.rayleigh`, `air.mie`, `air.light` | The three images of the air, see [Air](#air). |
 | `air.sun_color` | The colour of the sunlight in the air, red, green and blue: 1, 1, 1 on a body with `Radiometry.UseSolarIrradiance` off. The images have it, the lamp does not, see [Air](#air). |
-| `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air. |
+| `air.inside` | The package of an area, and that of a body with clouds: the image with the light inside the air, see [Air](#air). |
+| `air.sky` | The package of an area only: the light of the sky at each height, see [Air](#air). |
 | `clouds` | Bodies with clouds only, see [Clouds](#clouds). |
 | `clouds.sources` | The game files that the clouds come from. `null` for a map that the body does not have or that the game does not use for it. |
 | `clouds.changes_in_game` | The game changes the clouds while it runs. The package has them at the cloud time 0, and `drift` is 0. |
@@ -3813,28 +3815,37 @@ shows. Only what the camera sees directly has this air: a reflection of the sky 
 
 **The light on everything in an area** (WOR-4936). In the package of an area the shell `<body> Air` also lights what is inside the air, in Cycles: the ground,
 the rocks, trees and plants, and a ship that you add. The game gives both lights to each pixel. A ray that starts at a surface in the air and meets the inner side of
-the shell gets them for the place where it starts:
+the shell gets them for the place where it starts, with its height in the air (WOR-4995): a mountain has more sun and a darker sky than the land under it.
 
-- A ray for the light from all around finds the light of the sky, the lowest band of `light`, equal from all directions. What stands in the way blocks it, such as leaves.
-- A ray to the sun lamp loses what the air takes from the sun, the middle band of `light`. So this shell casts a shadow; that of a whole body does not.
+- A ray for the light from all around finds the light of the sky, `air.sky`, equal from all directions. What stands in the way blocks it, such as leaves.
+- A ray to the sun lamp loses what the air takes from the sun, the middle band of `air.inside`. So this shell casts a shadow; that of a whole body does not.
 - A ray that starts outside the air gets no light on its way out and loses nothing there.
 
 Turn the lamp, and both follow. No other material needs a change: do not add the two to one. The materials of `<body>` and `<body> Area` have a second output for
-Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, and the objects have neither.
+Cycles without their own sky and their own loss of the sun. In EEVEE no ray meets the shell, so the ground keeps both there, from the same two images, and the objects have neither.
+The two lower bands of `air.light` are for the package of a whole body: no material of an area reads them.
 
 The even light of the sky also comes to water, and to what a surface reflects. That was not compared with the game.
 
 `air.inside` is 128 × 192, three bands of 64 rows, from the top: the light for the Rayleigh part (the sun and the light of the night), that for the Mie part (the sun)
 and the light that is scattered many times. A column is a height of the sun over the horizon and a row a height over `air.ground_radius`. `AirInsideLayout` in
-`crates/starbreaker-nodes/src/planet_air_inside.rs` has the exact place of each texel.
+`crates/starbreaker-nodes/src/planet_air_inside.rs` has the exact place of each texel. `air.sky` is 128 × 64, one band with the same columns and rows: the light
+of the sky on flat ground, without the clouds in the air. Heights are in the air of the game, whose ground has a radius of 6360 km: on `nyx1` a place at 1741 m
+is at 11.07 km there.
+
+Light for a sun of 1 in front of the air, red, green and blue, on `nyx1` at 1741 m, in a GPU frame and in the package:
+
+| | Sun | Sky |
+| --- | --- | --- |
+| Game | 0.741, 0.557, 0.365 | 0.120, 0.167, 0.322 |
+| Package, at the height of the place | 0.743, 0.557, 0.366 | 0.121, 0.168, 0.325 |
+| At height 0 | 0.659, 0.455, 0.265 | 0.165, 0.209, 0.359 |
 
 **Limits**
 
 - In the package of a whole body the camera must be outside the air. From the inside the shell shows nothing.
 - The strength and colour of the lamp are also numbers in the two materials (`Air Light` and `Sky On Ground`), and in the package of an area in the
   node before `Sky On All` in that of the air. Change them there too when you change the lamp.
-- In the package of an area the light of the sky and the loss of the sun are those at the ground, at each height in the air: a ship high in the air has a little
-  too much sky and too little sun.
 - An object between the shell and the ground gets the full air of the line of sight behind it. With the camera inside the air it gets no air at all: its
   own material needs the group `SB Air In Front`. The [objects of an area](#objects-of-an-area) have it, a ship that you add does not.
 - EEVEE shows the air as Cycles does, but around a body with thin air the outline can have a line of one pixel that is
@@ -3858,6 +3869,11 @@ comes from the maps and the noise of the game.
 **Which state it shows.** In the game the clouds of `nyx1`, `pyro1`, `pyro3`, `pyro4`, `stanton1`, `stanton1b`, `stanton3` and `stanton4` change while it runs: the wind moves the
 property map, and a stencil map and a type map that stay at their place change it. The package shows the start: the maps of the game files with no drift.
 No sun and no weather come into it: the wind map is empty on each body. `ellis3`, `pyro2`, `pyro5` and `stanton2` have clouds that do not change.
+
+**The size of the property map.** For a body whose clouds change (`changes_in_game`) the game makes its own copy of the property map with 2048 x 1024 texels (`GlobalPropertyMapGenCS`). A file of
+2048 x 2048 loses half of its rows: each pair becomes its mean. The package does the same before the stencil and the type offset, in `clouds.exr` and in `clouds.volume.property_map`.
+This is seen in GPU frames of microTech and Hurston. ArcCorp and Pyro I have a file of 1024 x 1024 and no frame shows their copy: the package leaves such a file as it is.
+Clouds that do not change, such as those of Crusader, use the file as it is.
 
 **Cloud time.** The clouds at *t* seconds, where 0 is the start of the game (its engine clock, not the time of day), with *turn* = `clouds.wind.turns_per_second` × *t*:
 
@@ -3931,7 +3947,7 @@ The images are PNG files with 8 bits. Each channel is a linear number, **alpha t
 
 | Key | What it is |
 |---|---|
-| `property_map` | By longitude and latitude, it repeats. Red: type, green: place on the tint gradient, blue: cover. The stencil is not in it. |
+| `property_map` | By longitude and latitude, it repeats. Red: type, green: place on the tint gradient, blue: cover. The stencil is not in it. Its size is that of "The size of the property map" above. |
 | `still_map` | By longitude and latitude, it repeats. Red: type offset, green: stencil. `null`: 0 and 1. |
 | `type_map` | The type across, the depth in the layer down, held at its edges. Red: density, green: shape, blue: kind of noise, alpha: occlusion. |
 | `tint_gradient` | EXR, linear: its first row is the colour by the place on the gradient. `null` for a body with no tint. |

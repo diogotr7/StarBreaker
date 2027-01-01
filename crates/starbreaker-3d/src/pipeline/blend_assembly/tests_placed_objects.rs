@@ -130,7 +130,7 @@ fn the_models_of_a_planet_are_behind_its_air() {
     let files = package_files(GRAPH, vec![record("bark", 1), record("leaf", 2)]);
     let write = |air: Option<&ObjectAir>| write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot("bark", 1), slot("leaf", 2)])]);
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let (plain, hazy) = (write(None), write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })));
     assert_eq!(hazy, write(Some(&ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 })), "the file is the same each time");
 
@@ -162,7 +162,7 @@ fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
     image::DynamicImage::new_rgb8(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
     files.iter_mut().filter(|file| file.relative_path.ends_with(".png")).for_each(|file| file.bytes = png.get_ref().clone());
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1000.0 };
     let groups = |air: Option<&ObjectAir>, name: &str, id: u32| {
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(air), &[instance(vec![slot(name, id)])]);
@@ -176,7 +176,7 @@ fn a_rock_of_a_planet_has_smaller_textures_for_far_away() {
 #[test]
 fn grass_is_not_dimmed_by_the_angle_of_its_face() {
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let air = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit: 1.0 };
     let mut grass: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
     grass["outputs"]["grass"] = serde_json::json!(1.0);
@@ -196,7 +196,7 @@ fn the_models_of_a_planet_know_the_unit_of_its_scene() {
     graph["outputs"]["smoothness"] = serde_json::json!({"op": "fade"});
     let files = package_files(&graph.to_string(), vec![record("leaf", 1)]);
     let part = AirPart { scale: 0.002, scatter: [1.0; 3], extinction: [1.0; 3] };
-    let air = AirInside { light: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
+    let air = AirInside { light: "", sky: "", ground_radius: 5.0, top: 1.02, rayleigh: part, mie: part, mie_g: 0.5, mie_ramp: [0.0, 0.1], layer: None, sun: [4.5; 3] };
     let conversions = |meters_per_unit: f64| {
         let scene = ObjectAir { image: "Data/x/inside.exr".into(), air, meters_per_unit };
         let bytes = write_scene_of(&PackageFiles::new(&files, None, None, None).with_object_air(Some(&scene)), &[instance(vec![slot("leaf", 1)])]);

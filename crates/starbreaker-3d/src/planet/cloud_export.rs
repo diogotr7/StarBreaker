@@ -177,11 +177,12 @@ impl<'a> CloudImages<'a> {
     }
 }
 
-/// The rule with its images, for a map with the texels of the property map. `radius` is that of the ground of the air in metres,
+/// The rule with its images, for a map with the texels of the property map that the game reads. `radius` is that of the ground of the air in metres,
 /// `time` the cloud time in seconds.
 fn rule<'a>(p4k: &MappedP4k, clouds: &'a VolumeClouds, radius: f64, time: f64) -> Result<CloudRule<'a>, Error> {
     let changed = |path: &Option<String>| path.as_deref().map(|path| read_map(p4k, path, true)).transpose();
-    let property = read_map(p4k, &clouds.property_map, true)?;
+    let file = read_map(p4k, &clouds.property_map, true)?;
+    let property = if clouds.dynamic { file.game_copy() } else { file };
     let [shape_noise, erosion_noise] = [Volume::load(p4k, &clouds.shape_noise.path)?, Volume::load(p4k, &clouds.erosion_noise.path)?];
     let levels = CloudRule::levels(clouds, &shape_noise, &erosion_noise, texel_length(property.size, GAME_RADIUS));
     let types: Map = read_map(p4k, &clouds.type_map, false)?;
