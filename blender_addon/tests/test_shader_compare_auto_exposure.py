@@ -58,7 +58,7 @@ class AutoExposureTests(unittest.TestCase):
         self.assertEqual(params.slopes, (0.25, 0.5, 0.125, 0.25))
         self.assertEqual(params.intercepts, (-4.0, -5.0, -2.0, -3.5))
         self.assertEqual((params.discard_dark, params.discard_bright), (0.01, 0.01))
-        self.assertEqual((params.dynamic_range, params.incident_stops), (10.0, 1.0))
+        self.assertEqual((params.dynamic_range, params.incident_blend), (10.0, 0.5))
         self.assertEqual((params.min_exposure, params.max_exposure), (1e-4, 20.0))
 
     def test_the_meter_reads_one_stop_above_the_picture(self) -> None:
@@ -70,6 +70,36 @@ class AutoExposureTests(unittest.TestCase):
         ev = centre + 1.0 + 3.0 + math.log2(1000.0)  # between 4 and 8
         self.assertAlmostEqual(result.ev, ev)
         self.assertAlmostEqual(result.exposure, 0.18 / 2.0 ** (centre + 1.0 - (0.5 * ev - 5.0)))
+
+    def test_the_light_on_the_ground_is_half_of_the_meter(self) -> None:
+        # Mode 3: clamp(mix(avg, incident, 0.5), avg - 1.5, avg + 1), incident = log2(0.18 x light).
+        centre = self.centre(-2.0)
+        for above, moved in ((0.0, 0.0), (1.0, 0.5), (-2.0, -1.0), (5.0, 1.0), (-9.0, -1.5)):
+            light = 2.0 ** (centre + above) / 0.18
+            result = self.ae.auto_exposure(self.flat(-2.0), fov_deg=60.0, light_on_ground=light)
+            self.assertAlmostEqual(result.log_lum_avg, centre)
+            self.assertAlmostEqual(result.log_lum_metered, centre + moved)
+
+    def test_the_rule_gives_the_exposure_of_the_planet_frames_of_5_0(self) -> None:
+        # The stored ExposureState: logLumAvg, logLumIncident, log2 of the luminance that it aims at (WOR-5018).
+        frames = {
+            "Daymar, ground": (-2.29915, -3.45077, -2.13655),
+            "microTech, ground": (-1.72794, -3.77707, -2.02917),
+            "Nyx I, ground": (0.79281, 1.05371, 0.95102),
+            "Crusader, space": (-5.65238, -3.00777, -3.69156),
+            "Hurston, space": (-7.27711, -3.21993, -4.62145),
+        }
+        for name, (avg, incident, target) in frames.items():
+            with self.subTest(frame=name):
+                metered = self.ae.metered_log_lum(avg, self.ae.ExposureParams(), 2.0**incident / 0.18)
+                ev = metered + self.ae.LOG2_LUMINANCE_TO_EV + self.ae.LOG2_HDR_LUMINANCE_SCALE
+                comp = self.ae.ev_compensation(ev, self.ae.ExposureParams())
+                self.assertAlmostEqual(metered - comp, target, delta=0.001)
+
+    def test_the_4_10_compare_meter_does_not_take_the_light_on_the_ground(self) -> None:
+        params = self.ae.COMPARE_4_10_PARAMS
+        plain, lit = (self.ae.auto_exposure(self.flat(-2.0), 60.0, params, light) for light in (None, 9.0))
+        self.assertEqual(plain, lit)
 
     def test_only_light_within_ten_stops_of_the_brightest_counts(self) -> None:
         # ExposureAdaptationCS drops the buckets below floor((max - range + 14) / 30 x 256).
