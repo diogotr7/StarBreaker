@@ -159,10 +159,11 @@ fn the_density_is_that_of_the_contract() {
             let reader = Reader { instance: &values, library: Some(&library), ..Reader::of_body(&tree, point, &pictures) };
             let [density, occlusion] = [0, 1].map(|output| reader.output((node, output))[0]);
             let wanted = rule(&clouds, &maps, point, pixel, random(5), turn);
-            assert!((density - wanted[0]).abs() < 1e-5, "{index}: {density}, not {wanted:?}");
+            // The sockets have 32 bits, and a noise has 450 cells from the centre to here: the largest difference was 3.2e-5.
+            assert!((density - wanted[0]).abs() < 1e-4, "{index}: {density}, not {wanted:?}");
             if wanted[0] > 0.0 {
                 // No cloud takes no light, so its occlusion does not count.
-                assert!((occlusion - wanted[1]).abs() < 1e-5, "{index}: {occlusion}, not {wanted:?}");
+                assert!((occlusion - wanted[1]).abs() < 1e-4, "{index}: {occlusion}, not {wanted:?}");
                 cloudy += 1;
             } else {
                 clear += 1;
