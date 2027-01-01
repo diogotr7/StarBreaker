@@ -1,5 +1,4 @@
-//! How much cloud is at a point in the air of a planet, as nodes: [`Library::cloud_density`], and how much of it is between
-//! a point and the sun: [`Library::cloud_sun_depth`].
+//! How much cloud is at a point in the air of a planet, as nodes: [`Library::cloud_density`].
 //!
 //! The rule is that of `starbreaker-3d`, `planet/clouds.rs`. The export contract has it in steps, with the layout of the
 //! images ("Clouds as a volume"). All lengths here are kilometres of the game: the ground of the air has the radius
@@ -16,13 +15,6 @@ use crate::builder::{group_node_name, Builder, Operand, Setting};
 use crate::layout::arrange;
 use crate::library::Library;
 use crate::surface::TextureFile;
-
-/// The steps to the sun. Chosen, not game data. With a sun of 1 or 6 degrees 8 steps let 1.5 to 1.8 times the light of 192 steps through, and 24 steps 1.04 to
-/// 1.08 times (WOR-5077).
-const SUN_STEPS: usize = 24;
-/// The longest way to the sun that counts, in thicknesses of the layer. Chosen, not game data: with a low sun the clouds further
-/// away than that are between the sun and the point only in thin parts of the layer (WOR-4976).
-const LONGEST_WAY: f64 = 4.0;
 
 /// A noise volume as one image with all its levels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,16 +123,6 @@ impl Library {
         let group = self.density_group(builder, clouds);
         let node = self.group_with(builder, group, "Cloud Density", [position.into(), level.into()].into_iter().chain(view.operands()));
         [(node, 0), (node, 1)]
-    }
-
-    /// The density times the length from `position` to the top of the layer in the direction `to_sun`. Each step has its point at the part
-    /// `jitter` of its length, and the steps get longer.
-    pub(crate) fn cloud_sun_depth(
-        &mut self, builder: &mut Builder, clouds: &CloudDensity, [position, to_sun, level, jitter]: [SocketRef; 4], view: CloudView,
-    ) -> SocketRef {
-        let group = self.sun_depth_group(builder, clouds);
-        let inputs = [position, to_sun, level, jitter].map(Operand::from).into_iter().chain(view.operands());
-        (self.group_with(builder, group, "Cloud To Sun", inputs), 0)
     }
 
     /// A file has one body, so one name is enough.
@@ -272,45 +254,6 @@ impl Library {
         let [red, green, blue] = builder.split("ShaderNodeSeparateColor", texel);
         let alpha = builder.output(texel.0, "Alpha");
         [(red, blue), (green, alpha)].map(|(here, next)| builder.between(here, next, between, ""))
-    }
-
-    fn sun_depth_group(&mut self, outer: &mut Builder, clouds: &CloudDensity) -> usize {
-        const NAME: &str = "SB Cloud To Sun";
-        if let Some(group) = self.group(NAME) {
-            return group;
-        }
-        let inputs = group_inputs(&["Position", "To Sun", "Level", "Jitter"], &["Position", "To Sun"]);
-        let mut group = NodeGroup::new(outer.ptrs, NAME, &inputs, &[("Depth", SocketValue::Float(0.0))]);
-        let input = group.input_node(outer.ptrs, [0.0; 2]);
-        let output = group.output_node(outer.ptrs, [0.0; 2]);
-        let mut builder = Builder { ptrs: &mut *outer.ptrs, tree: &mut group.tree };
-        let [position, to_sun, level, jitter] = std::array::from_fn(|index| (input, index));
-        let view = CloudView::of_group(input, 4);
-
-        let top = clouds.layer[1];
-        let along = builder.measure("DOT_PRODUCT", &[position.into(), to_sun.into()], "");
-        let radius_squared = builder.measure("DOT_PRODUCT", &[position.into(), position.into()], "");
-        let square = builder.number("MULTIPLY", &[along.into(), along.into()], "");
-        let square = builder.number("SUBTRACT", &[square.into(), radius_squared.into()], "");
-        let square = builder.number("ADD", &[square.into(), (top * top).into()], "");
-        let root = builder.number("SQRT", &[square.into()], "");
-        let way = builder.number("SUBTRACT", &[root.into(), along.into()], "");
-        let way = builder.number("MINIMUM", &[way.into(), (LONGEST_WAY * clouds.thickness()).into()], "Way To Sun");
-        let mut depth = Operand::from(0.0);
-        for index in 0..SUN_STEPS {
-            let [from, to] = [index, index + 1].map(|edge| (edge as f64 / SUN_STEPS as f64).powi(2));
-            let jitter = builder.after(depth, jitter);
-            let place = builder.number("MULTIPLY_ADD", &[jitter.into(), (to - from).into(), from.into()], "");
-            let place = builder.number("MULTIPLY", &[place.into(), way.into()], "");
-            let place = builder.scaled(to_sun.into(), place.into(), "");
-            let place = builder.vector("ADD", &[position.into(), place.into()], "");
-            let [density, _] = self.cloud_density(&mut builder, clouds, place, level, view);
-            depth = builder.number("MULTIPLY_ADD", &[density.into(), (to - from).into(), depth], "").into();
-        }
-        let depth = builder.number("MULTIPLY", &[depth, way.into()], "Depth");
-        builder.link(depth, (output, 0));
-        arrange(&mut group.tree);
-        self.insert(group, None)
     }
 }
 

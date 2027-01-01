@@ -9,7 +9,7 @@
 //! The edges of all steps move by one random part of a step for each render sample. Without that they show as stripes from
 //! inside the layer.
 //!
-//! [`crate::planet_clouds_density`] has the density. Lengths are kilometres of the game.
+//! [`crate::planet_clouds_density`] has the density, and [`crate::planet_clouds_sun`] the way to the sun. Lengths are kilometres of the game.
 //!
 //! Only Cycles draws this, and only for what the camera sees. The flat layer stays for all other rays, and for EEVEE. The properties
 //! [`CloudControls::volume`] and [`CloudControls::space`] of the clouds turn the volume off.
@@ -27,15 +27,16 @@ use crate::planet::LINEAR;
 use crate::planet_air::AirSeen;
 use crate::planet_air_inside::AirInside;
 use crate::planet_air_shadow::Shade;
-use crate::planet_clouds::{extinction_to_sun, CloudPhases};
+use crate::planet_clouds::CloudPhases;
 use crate::planet_clouds_density::{group_inputs, CloudDensity, CloudView, VIEW_INPUTS};
+use crate::planet_clouds_sun::CloudSunMap;
 use crate::planet_clouds_way::{CloudPart, CloudPiece, CloudSight};
 use crate::surface::TextureFile;
 
 /// The steps along the line of sight. Chosen, not game data (WOR-4976).
 const STEPS: usize = 32;
 /// Cycles has room for 255 numbers of the nodes. If there are more, it draws the material as nothing, and only the log says so. A step that
-/// waits for the one before it takes no more room with more steps: the peak is 88 with four octaves of light and the shadow in the air (WOR-5019, `--log cycles --log-level trace`). The
+/// waits for the one before it takes no more room with more steps: the peak is 109 with the waves of the depth to the sun (WOR-5100, `--log cycles --log-level trace`). The
 /// limit stays as the guard for the time of a render.
 const MOST_STEPS: usize = 32;
 const _: () = assert!(STEPS <= MOST_STEPS);
@@ -89,6 +90,7 @@ pub struct CloudVolume<'a> {
     pub scatter: [f64; 3],
     pub extinction: [f64; 3],
     pub edge: CloudEdgeRule,
+    pub sun_map: CloudSunMap,
     /// The cloud around a point dims the forward part over this length.
     pub local_length: f64,
     /// `forward_through` is not read: each lit point has its own.
@@ -321,8 +323,7 @@ impl Library {
         let view = CloudView::of_group(input, LIT_INPUTS.len());
 
         let ([place, level], [density, occlusion]) = self.density_on_way(&mut builder, clouds, [camera, sight, way, angle, length], view);
-        let to_sun = self.cloud_sun_depth(&mut builder, &clouds.density, [place, to_sun, level, jitter], view);
-        let to_sun = builder.number("MULTIPLY", &[to_sun.into(), extinction_to_sun(clouds.extinction).into()], "Depth To Sun");
+        let to_sun = self.cloud_sun_depth(&mut builder, clouds, [place, to_sun, level, jitter], view);
         let extinction = builder.cloud_extinction(clouds, density, occlusion, to_sun.into());
         let scatter = builder.scaled(clouds.scatter.into(), density.into(), "");
         let scatter = builder.vector("DIVIDE", &[scatter.into(), extinction.into()], "");

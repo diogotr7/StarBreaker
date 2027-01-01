@@ -8,7 +8,7 @@
 //! - `<noise>.slices.png`, beside the noise in the game data: all levels of a noise volume, see [`Atlas`].
 
 use serde_json::{Value as Json, json};
-use starbreaker_nodes::{ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, extinction_to_sun};
+use starbreaker_nodes::{ByShape, CloudDensity, CloudEdgeRule, CloudNoiseImage, CloudSunMap, NearSteps, extinction_to_sun};
 use starbreaker_p4k::MappedP4k;
 
 use super::air::GAME_RADIUS;
@@ -191,6 +191,7 @@ impl VolumeImages {
         let clouds = planet.volume_clouds.as_ref()?;
         let (shape, scattering) = (&clouds.shape, &clouds.scattering);
         let [shape_noise, erosion_noise] = self.noises.each_ref().map(NoiseFile::record);
+        let sunlight = sun_map(clouds, planet);
         Some(json!({
             "property_map": self.property,
             "still_map": self.still,
@@ -208,6 +209,14 @@ impl VolumeImages {
             "edge": scattering.edge,
             "occlusion": scattering.occlusion,
             "extinction_to_sun": extinction_to_sun(extinction),
+            "sun_map": {
+                "weight": clouds.sun_map.weight,
+                "deepest": sunlight.deepest,
+                "to_ground": sunlight.to_ground,
+                "near": clouds.sun_map.near.enabled.then(|| json!({
+                    "steps": clouds.sun_map.near.steps, "length": f64::from(clouds.sun_map.near.length) * 1000.0, "growth": clouds.sun_map.near.growth,
+                })),
+            },
             "local_length": f64::from(scattering.local_length) * 1000.0,
             "phases": {
                 "forward": scattering.forward,
@@ -220,6 +229,18 @@ impl VolumeImages {
                 "air_octaves": scattering.air_octaves,
             },
         }))
+    }
+}
+
+/// `Shadows` for the nodes.
+pub(super) fn sun_map(clouds: &VolumeClouds, planet: &Planet) -> CloudSunMap {
+    let map = &clouds.sun_map;
+    CloudSunMap {
+        weight: map.weight.into(),
+        deepest: -f64::from(map.darkest).ln(),
+        // Rain counts as cloud too. Each body with rain volumes has the low fog.
+        to_ground: planet.ground_fog.is_some(),
+        near: map.near.enabled.then(|| NearSteps { count: map.near.steps, length: CloudRule::game_length(map.near.length, planet.air_radius()), growth: map.near.growth.into() }),
     }
 }
 

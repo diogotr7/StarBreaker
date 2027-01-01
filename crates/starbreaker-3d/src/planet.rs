@@ -79,7 +79,7 @@ mod tree_tests;
 
 pub(crate) use detail::Detail;
 use detail::shadow_texel;
-pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, VolumeClouds};
+pub use clouds::{CloudEdge, CloudLean, CloudNoise, CloudOcclusion, CloudScattering, CloudShape, CloudWind, CloudsInAir, SunMap, SunMapNear, VolumeClouds};
 pub use color_table::{ColorMip, ColorTable};
 pub use export::{area_scene_path, export_planet, export_planet_area, planet_scene_path};
 pub use far_colors::{ObjectPresets, far_colors, middle_colors};
@@ -428,7 +428,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
     }).transpose()?;
     let volume_clouds = ale::volume_clouds(volume_clouds).map_err(|error| planet_error(file, format!("volCloudParams: {error}")))?
         .map(|clouds| {
-            let ale::VolumeClouds { general, scattering, shape, animation, textures, in_air } = clouds;
+            let ale::VolumeClouds { general, scattering, shape, animation, textures, in_air, sun_map } = clouds;
             // The game adds these two only where it changes the property map.
             let changed = |field: &str, authored: &str| if animation.dynamic { optional_image(field, authored) } else { Ok(None) };
             Ok::<_, Error>(VolumeClouds {
@@ -453,6 +453,7 @@ fn build(p4k: &MappedP4k, container: &str, file: &str, source: ale::Source, v5: 
                 scattering,
                 shape,
                 in_air,
+                sun_map,
                 wind: CloudWind { speed: animation.wind_speed, noise_ratio: animation.noise_ratio },
             })
         })

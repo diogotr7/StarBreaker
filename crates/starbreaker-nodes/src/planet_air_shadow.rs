@@ -264,8 +264,8 @@ impl Builder<'_> {
     }
 
     /// In the group of a step of the air: the `start` of the next step, which waits for all that this step gives on. It adds nothing. Without it
-    /// Cycles leaves the picks of all steps to the end and holds the numbers of each: 219 for the ground of an area of microTech, and it has room for 255. With too many
-    /// it draws the material as nothing, and only the log says so. With it the peak is 95 (WOR-5026, `--log cycles --log-level trace`).
+    /// Cycles leaves the picks of all steps to the end and holds the numbers of each: more than the 255 that it has room for, for the ground of an area of microTech and for its clouds. Then
+    /// it draws the material as nothing, and only the log says so. With it the peak is 113 (WOR-5100, `--log cycles --log-level trace`).
     pub(crate) fn start_after(&mut self, [light, through]: [SocketRef; 2], [sum, way, direct, even]: [SocketRef; PICKED.len()], start: SocketRef) -> SocketRef {
         let seen = self.measure("DOT_PRODUCT", &[light.into(), through.into()], "");
         let picked = self.measure("DOT_PRODUCT", &[direct.into(), even.into()], "");

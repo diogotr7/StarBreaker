@@ -15,7 +15,7 @@ fn clouds() -> VolumeClouds {
     let noise = |range| CloudNoise { path: String::new(), range, level_bias: -1.0 };
     let mut clouds = VolumeClouds {
         heights: [part.general.bottom, part.general.top], property_map: String::new(), u_offset: 0.0, type_map: String::new(), tint_gradient: None, dynamic: true,
-        stencil: None, type_offset: None, shape_noise: noise([0.1, 1.1]), erosion_noise: noise([0.0, 1.0]), scattering: part.scattering, shape: part.shape, in_air: part.in_air,
+        stencil: None, type_offset: None, shape_noise: noise([0.1, 1.1]), erosion_noise: noise([0.0, 1.0]), scattering: part.scattering, shape: part.shape, in_air: part.in_air, sun_map: part.sun_map,
         wind: CloudWind { speed: part.animation.wind_speed, noise_ratio: part.animation.noise_ratio },
     };
     clouds.scattering.scatter = Some([0.05, 0.04, 0.03]);

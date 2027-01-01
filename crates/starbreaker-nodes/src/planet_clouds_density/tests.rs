@@ -18,7 +18,7 @@ pub(crate) const CLOUDS: CloudDensity = CloudDensity {
     occlusion_strength: 5.0, occlusion_local: 0.5,
 };
 
-fn wave(seed: f64, x: usize, y: usize, z: usize) -> f64 {
+pub(crate) fn wave(seed: f64, x: usize, y: usize, z: usize) -> f64 {
     let number = (seed + 12.9 * x as f64 + 78.2 * y as f64 + 37.7 * z as f64).sin() * 43758.5;
     number - number.floor()
 }
@@ -29,7 +29,7 @@ fn noise_texel(seed: f64, level: usize, [x, y, z]: [usize; 3]) -> [f64; 2] {
 }
 
 /// The image of a noise and its alpha.
-fn atlas(seed: f64) -> [Picture; 2] {
+pub(crate) fn atlas(seed: f64) -> [Picture; 2] {
     let (mut colors, mut alphas) = (vec![[f64::NAN; 3]; SIZE[0] * SIZE[1]], vec![[f64::NAN; 3]; SIZE[0] * SIZE[1]]);
     for (level, [side, top]) in LEVELS.into_iter().enumerate() {
         let cell = side + 2;
@@ -43,13 +43,21 @@ fn atlas(seed: f64) -> [Picture; 2] {
     [colors, alphas].map(|texels| Picture { size: SIZE, texels })
 }
 
-fn maps() -> [Picture; 4] {
+pub(crate) fn maps() -> [Picture; 4] {
     let map = |size: [usize; 2], texel: &dyn Fn(usize, usize) -> [f64; 3]| Picture { size, texels: (0..size[0] * size[1]).map(|index| texel(index % size[0], index / size[0])).collect() };
     [
         map([8, 4], &|x, y| [0.2 + 0.5 * wave(1.0, x, y, 0), 0.5, 0.5 + 0.5 * wave(2.0, x, y, 0)]),
         map([8, 4], &|x, y| [0.2 * wave(3.0, x, y, 0), 0.6 + 0.4 * wave(4.0, x, y, 0), 0.0]),
         map([4, 4], &|x, y| [0.6 + 0.4 * wave(5.0, x, y, 0), 0.6 * wave(6.0, x, y, 0), wave(7.0, x, y, 0)]),
         map([4, 4], &|x, y| [0.2 + 0.7 * wave(8.0, x, y, 0); 3]),
+    ]
+}
+
+/// These images by the labels of their nodes.
+pub(crate) fn pictures<'p>(maps: &'p [Picture; 4], shape: &'p [Picture; 2], erosion: &'p [Picture; 2]) -> [(&'static str, &'p Picture); 8] {
+    [
+        ("Cloud Property", &maps[0]), ("Cloud Still", &maps[1]), ("Cloud Types", &maps[2]), ("Cloud Types Alpha", &maps[3]), ("Cloud Shape Noise", &shape[0]),
+        ("Cloud Shape Noise Alpha", &shape[1]), ("Cloud Erosion Noise", &erosion[0]), ("Cloud Erosion Noise Alpha", &erosion[1]),
     ]
 }
 
@@ -86,7 +94,7 @@ fn turned([x, y, z]: [f64; 3], turns: f64) -> [f64; 3] {
 }
 
 /// The contract, step by step. `turn` is the turn by the wind.
-fn rule(clouds: &CloudDensity, maps: &[Picture; 4], p: [f64; 3], pixel: f64, random: f64, turn: f64) -> [f64; 2] {
+pub(crate) fn rule(clouds: &CloudDensity, maps: &[Picture; 4], p: [f64; 3], pixel: f64, random: f64, turn: f64) -> [f64; 2] {
     let mix = |a: f64, b: f64, part: f64| a + (b - a) * part;
     let radius = p.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
     let [bottom, top] = clouds.layer;
@@ -139,10 +147,7 @@ fn tree(clouds: &CloudDensity) -> (Library, NodeTree, usize) {
 #[test]
 fn the_density_is_that_of_the_contract() {
     let (maps, shape, erosion) = (maps(), atlas(20.0), atlas(40.0));
-    let pictures = [
-        ("Cloud Property", &maps[0]), ("Cloud Still", &maps[1]), ("Cloud Types", &maps[2]), ("Cloud Types Alpha", &maps[3]), ("Cloud Shape Noise", &shape[0]),
-        ("Cloud Shape Noise Alpha", &shape[1]), ("Cloud Erosion Noise", &erosion[0]), ("Cloud Erosion Noise Alpha", &erosion[1]),
-    ];
+    let pictures = pictures(&maps, &shape, &erosion);
     let plain = CloudDensity { still_map: None, improved_shaping: false, lean_turns: 0.0, shift: 0.0, ..CLOUDS };
     for clouds in [CLOUDS, plain] {
         let (library, tree, node) = tree(&clouds);
