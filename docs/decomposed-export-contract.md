@@ -4017,7 +4017,7 @@ the slope of its small bumps, so each far pixel was a mix of snow and rock: grey
 - The group `SB Texture Level` has the part that is the same for all textures. Drivers read the active camera, its lens and the size of the picture, so
   the sizes follow a camera that moves. Between two levels the images mix, where the game has whole levels.
 - **Distance.** That of each point. The game takes one distance for the object.
-- An image that the export made smaller (`_TEX2`) starts with that size.
+- `planet export` writes the full image (`_TEX0`), so the sizes start with that of the game. In a package from before WOR-5028 (`_TEX2`) they start at a quarter of it.
 - A scene with no camera, and a panorama, read the full images.
 
 ### Sun, world and camera
@@ -4180,7 +4180,7 @@ Without it, the package is the one of the chapter above. A body whose ground or 
   the largest width that fits, and the largest ground cover that fits in the area as it is, unless the large objects alone seem too many. The count stops at the limit, so it does not say how many objects there are. It never leaves out a part of the objects.
   `plan_objects` in `crates/starbreaker-3d/src/planet/objects/plan.rs` counts them and has the limits. The app has the same three switches and the same width, and shows what this function says.
 
-**Package.** The models and their simpler levels are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX2/`. Its files in `Data/` are those of
+**Package.** The models and their simpler levels are a package of their own in the folder of the area: `Packages/<area>/models_LOD0_TEX0/`, with each texture at the full size of the game: the shader cuts the leaves of a plant at the alpha of a texture, and a smaller one makes a far tree a smooth blob (WOR-5028; before, a quarter of the size, in `models_LOD0_TEX2`). Its files in `Data/` are those of
 each static object. `scene.blend` links the models from there ([Placed objects](#placed-objects)). The points are in metres from the origin of the scene,
 and the object has the turn from the axes of the body to `area.axes`.
 
