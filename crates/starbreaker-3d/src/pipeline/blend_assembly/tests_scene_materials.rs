@@ -35,7 +35,7 @@ pub(super) fn slot(name: &str, id: u32) -> BlendMaterialSlot {
 }
 
 fn slot_at(name: &str, id: u32, place: u32) -> BlendMaterialSlot {
-    BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id), host_slot: None }
+    BlendMaterialSlot { name: material_slot_name("seat", name, place), source_id: Some(id), host_slot: None, is_cards: false }
 }
 
 pub(super) fn file(path: &str, bytes: impl Into<Vec<u8>>) -> ExportedFile {

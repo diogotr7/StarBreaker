@@ -256,7 +256,7 @@ impl Library {
         let shader = sheet.map_or((lighting, 0), |colour| body.builder.light_through_sheet(lighting, colour));
         let on_box = is_picture_box(graph);
         let is_blade = graph.outputs.grass.is_some() || (on_box && sheet.is_none());
-        let shader = if is_blade { body.builder.light_from_both_sides(shader, lighting) } else { shader };
+        let shader = if is_blade { body.builder.light_from_both_sides(shader, lighting, false) } else { shader };
         self.surface_output(ptrs, &mut tree, shader, material.casts_no_shadow, material.cull_back || on_box);
         arrange(&mut tree);
         tree

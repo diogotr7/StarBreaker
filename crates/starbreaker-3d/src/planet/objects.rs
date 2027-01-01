@@ -48,6 +48,7 @@ use self::ground_cover::Grid;
 pub use self::plan::{OBJECTS_NOTE, ObjectChoice, ObjectCount, ObjectPlan, plan_objects};
 pub use self::v5::{ObjectRulesV5, ScatteredObject};
 use self::presets::Presets;
+pub(crate) use self::presets::kind as kind_of_model;
 use self::spawn::Stand;
 use self::surface::SurfaceGroups;
 use super::far_colors::NO_PRESET;

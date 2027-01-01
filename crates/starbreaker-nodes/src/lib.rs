@@ -44,6 +44,7 @@
 
 mod builder;
 mod card;
+mod card_light;
 mod controls;
 mod data;
 mod display;
@@ -91,6 +92,7 @@ mod python_json;
 mod raised_sheet;
 mod relief;
 mod scene_value;
+mod shadow_gap;
 mod shared_receiver;
 mod skin_medium;
 mod skybox;

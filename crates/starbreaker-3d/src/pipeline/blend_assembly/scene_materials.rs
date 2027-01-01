@@ -44,6 +44,7 @@ use super::relief_hosts::Bindings;
 use super::scene_ui::{missing_with_ui, MaterialUi, ObjectUis};
 use super::{scene_library_blend_path, LinkedMeshInstance};
 use crate::error::Error;
+use crate::planet::{kind_of_model, ObjectKind};
 use crate::shader_graph::{missing_data, takes_cover_with};
 
 /// The schema of `starbreaker_material_identity`.
@@ -225,6 +226,8 @@ struct MaterialKey {
     source_id: u32,
     palette: Option<String>,
     ui: MaterialUi,
+    /// It draws the cards of a far tree of a planet.
+    is_cards: bool,
 }
 
 /// What became of the slots of one [`MaterialKey`].
@@ -342,6 +345,7 @@ impl SceneMaterials {
                     source_id,
                     palette: palette.map(str::to_string),
                     ui: record.map(|record| MaterialUi::new(record, uis.of(instance))).unwrap_or_default(),
+                    is_cards: slot.is_cards && package.files.object_air.is_some() && kind_of_model(&instance.mesh_asset) == ObjectKind::Tree,
                 };
                 if !self.planned.contains_key(&key) {
                     let about = format!("{} ({}", record.and_then(|r| text(r, "blender_material_name")).unwrap_or(&slot.name), shader(record));
@@ -633,6 +637,9 @@ impl SceneMaterials {
         if let Some(picture) = &key.ui.picture {
             identity += &format!("|ui:{picture}");
         }
+        if key.is_cards {
+            identity += "|cards";
+        }
         let about = About { record: &stored, sidecar: &sidecar.path, palette, scope: &scope, identity: identity.clone() };
         let material = match surface {
             Surface::NoDraw(template_key) => {
@@ -655,8 +662,19 @@ impl SceneMaterials {
                 SceneMaterial { counted: Counted::MissingData(cause.to_string(), example), properties, ..SceneMaterial::plain(ptrs, tree) }
             }
             Surface::Translated { template, translation, graph } => {
-                let tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));
-                let material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                let mut tree = self.library.material_tree(ptrs, graph, translation.inputs(translation.palette(&scope)));
+                // Grass keeps its exact shadows, and has its light on both sides already.
+                let cards = package.files.object_air.filter(|_| key.is_cards && graph.outputs.grass.is_none());
+                if let Some(scene) = cards {
+                    if !lit_by_normal_alone(graph) {
+                        self.library.light_cards_by_normal(ptrs, &mut tree);
+                    }
+                    self.library.add_shadow_gap(ptrs, &mut tree, scene.shadow_texel);
+                }
+                let mut material = SceneMaterial::translated(ptrs, tree, &translation, graph, template, about);
+                if cards.is_some() {
+                    material.set_in_cycles(ptrs, "use_bump_map_correction", IdPropValue::Bool(false));
+                }
                 SceneMaterial { counted: missing_on_screen.unwrap_or(Counted::Translated), ..material }
             }
         };
