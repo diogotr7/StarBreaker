@@ -79,6 +79,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) view_depth: f64,
     pub(crate) window: [f64; 2],
     pub(crate) is_camera_ray: bool,
+    /// How far from the start of the ray there are objects on its line, for a Raycast node.
+    pub(crate) objects: &'a [f64],
     /// The groups of the tree, and for the tree of a group the values of its inputs.
     pub(crate) library: Option<&'a Library>,
     pub(crate) group_inputs: Vec<[f64; 3]>,
@@ -92,7 +94,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn of_body(tree: &'a NodeTree, point: [f64; 3], pictures: &'a [(&'a str, &'a Picture)]) -> Self {
         Self {
             tree, point, in_shell: [f64::NAN; 3], sun: [f64::NAN; 3], empties: &[], incoming: [f64::NAN; 3], is_back: false, is_shadow_ray: false, in_body: [f64::NAN; 3], near_color: [f64::NAN; 4], close_colors: [[f64::NAN; 3]; 2], height: f64::NAN, pictures,
-            view_distance: f64::NAN, ray_length: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, library: None, group_inputs: Vec::new(), in_32_bits: false, known: RefCell::default(),
+            view_distance: f64::NAN, ray_length: f64::NAN, view_depth: f64::NAN, window: [f64::NAN; 2], instance: &[], is_camera_ray: true, objects: &[], library: None, group_inputs: Vec::new(), in_32_bits: false, known: RefCell::default(),
         }
     }
 
@@ -189,6 +191,7 @@ impl<'a> Reader<'a> {
                     "Is Shadow Ray" => [f64::from(self.is_shadow_ray); 3],
                     "Is Camera Ray" => [f64::from(self.is_camera_ray); 3],
                     "Ray Length" => [self.ray_length; 3],
+                    flag @ ("Is Transmission Ray" | "Diffuse Depth" | "Glossy Depth") => self.instance.iter().find(|(name, _)| *name == flag).map_or([0.0; 3], |(_, value)| *value),
                     name => panic!("{name}"),
                 }
             }
@@ -205,6 +208,23 @@ impl<'a> Reader<'a> {
                 None if data.outputs().nth(output).unwrap().name == "Value" => [white_noise(a(), b()[0])[0]; 3],
                 None => white_noise(a(), b()[0]),
             },
+            "ShaderNodeObjectInfo" => {
+                let name = &*data.outputs().nth(output).unwrap().name;
+                self.instance.iter().find(|(given, _)| *given == name).unwrap_or_else(|| panic!("no {name}")).1
+            }
+            "ShaderNodeRaycast" => {
+                assert_eq!(a(), self.point, "from the point on the mesh");
+                let (direction, reach) = (b(), c()[0]);
+                let is_back = direction == self.incoming;
+                assert!(is_back || direction == self.incoming.map(|axis| -axis), "along the ray");
+                let ways = self.objects.iter().map(|object| if is_back { self.ray_length - object } else { object - self.ray_length });
+                let way = ways.filter(|way| *way > 0.0 && *way <= reach).fold(f64::INFINITY, f64::min);
+                match &*data.outputs().nth(output).unwrap().name {
+                    "Is Hit" => [f64::from(way.is_finite()); 3],
+                    "Hit Distance" => [if way.is_finite() { way } else { 0.0 }; 3],
+                    name => panic!("{name}"),
+                }
+            }
             "ShaderNodeTangent" => MESH_AXES[0],
             "ShaderNodeNormalMap" => MESH_AXES[1],
             "NodeGroupInput" => self.group_inputs[output],
@@ -271,7 +291,7 @@ impl<'a> Reader<'a> {
                     () if is("LESS_THAN") => f64::from(a < b),
                     () if is("MODULO") => if b == 0.0 { 0.0 } else { a % b },
                     () if is("GREATER_THAN") => f64::from(a > b),
-                    () if is("FRACT") => a - a.floor(),
+                    () if is("COMPARE") => f64::from((a - b).abs() <= c()[0]),
                     () if is("COSINE") => a.cos(),
                     () if is("SINE") => a.sin(),
                     () => panic!("node {}", data.name()),

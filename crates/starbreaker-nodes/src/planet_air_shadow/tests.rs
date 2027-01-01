@@ -18,7 +18,7 @@ const COVER: f64 = 0.5;
 fn clouds() -> CloudShade<'static> {
     // The noise does not count: the cloud is as dense as the maps say.
     let density = CloudDensity { erosion: 0.0, shape_control: 1e6, detail: ByShape { scale: 1.0, bias: 0.0 }, ..CLOUDS };
-    CloudShade { density, extinction: EXTINCTION, sun_shell: AIR.shell, sun_axes: AXES, controls: CloudControls { object: 0xD1, volume: "clouds_3d", time: Some(("cloud_time", 0.25)) } }
+    CloudShade { density, extinction: EXTINCTION, sun_shell: AIR.shell, sun_axes: AXES, controls: CloudControls { object: 0xD1, volume: "clouds_3d", space: "clouds_3d_space", time: Some(("cloud_time", 0.25)) } }
 }
 
 fn shell() -> (Library, NodeTree) {

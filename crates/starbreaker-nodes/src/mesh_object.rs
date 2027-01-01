@@ -41,6 +41,8 @@ pub const HIDE_RENDER: i16 = 1 << 2;
 pub const HIDE_DIFFUSE: i16 = 1 << 4;
 pub const HIDE_GLOSSY: i16 = 1 << 5;
 pub const HIDE_SHADOW: i16 = 1 << 8;
+/// A Raycast node does not find the object. Blender 5.2 and 5.3 have this bit, 5.1 has not.
+pub const HIDE_RAYCAST: i16 = i16::MIN;
 
 /// A mesh that is the same each time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +142,7 @@ impl MeshObject<'_> {
             scale: self.scale,
             turns_with: 0,
             hidden_from: self.hidden_from,
+            index: 0,
             wire: self.wire,
             properties: self.properties,
         };
@@ -181,6 +184,8 @@ pub struct SceneObject<'a> {
     pub turns_with: u64,
     /// `HIDE_*` bits.
     pub hidden_from: i16,
+    /// The pass index, which a material can read.
+    pub index: i16,
     /// Blender draws only the edges in the viewport.
     pub wire: bool,
     pub properties: Vec<(String, IdPropValue)>,
@@ -204,7 +209,8 @@ impl SceneObject<'_> {
             .floats("loc", &self.location)
             .floats("rot", &self.rotation)
             .floats("size", &self.scale)
-            .i16("restrictflag", new_flags | self.hidden_from);
+            .i16("restrictflag", new_flags | self.hidden_from)
+            .i16("index", self.index);
         if self.wire {
             object.number("dt", DRAW_WIRE);
         }
@@ -340,7 +346,7 @@ mod tests {
     fn an_empty_shows_a_box_and_an_object_shows_a_mesh_from_elsewhere() {
         let write = |shows: Shows| {
             let object = SceneObject {
-                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], turns_with: 0, hidden_from: 0,
+                name: "thing", shows, parent: 0x20, location: [1.0, 2.0, 3.0], rotation: [0.0; 3], scale: [4.0; 3], turns_with: 0, hidden_from: 0, index: 3,
                 wire: false, properties: Vec::new(),
             };
             let mut out = BLEND_MAGIC.to_vec();

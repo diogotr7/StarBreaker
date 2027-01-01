@@ -28,6 +28,9 @@ To record the files again, use a worktree of the tag. The script writes into the
 `last-material-builder.patch` holds each change to that code since the tag. To change a group, apply it, change the code
 in that worktree, record again and write the patch again (`git diff > <this folder>/last-material-builder.patch`).
 
+The code at the tag does not name `GeometryNodeGeometryToInstance`, `GeometryNodeMeshIcoSphere` and `ShaderNodeObjectInfo` (WOR-5019). The same script recorded them with
+Blender 5.1.2: give these names to its `build_catalogue_trees`, and add them again after a new recording.
+
 One field is edited by hand: `emitter_version` in `node_catalogue.json`. Give it a new number when the Rust code makes
 other nodes for the same graph, and keep that number when you record again. It is 6 since WOR-4109.
 
