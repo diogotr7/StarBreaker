@@ -441,7 +441,7 @@ fn layout_node(
     // Two-pass resolve: a `PercentOfX` height or `PercentOfY` width is a
     // percentage of THIS NODE's OTHER axis, not the parent's other axis.
     // First compute each axis using parent's other-axis as cross_dim (naïve);
-    // then re-resolve any cross-axis behaviour using the node's own naïve
+    // then re-resolve any cross-axis behaviour using the node's own bounded
     // opposite dimension. This handles the common "square icon" idiom
     // (e.g. `width: Percent(0.8), height: PercentOfX(1.0)`) correctly while
     // remaining a no-op for non-cross-axis sizing.
@@ -454,20 +454,22 @@ fn layout_node(
     let base_outer_w = if fills_body_background_surface {
         parent_inner.w
     } else if matches!(width_value, BbValue::Other { ref behavior, .. } if behavior == "PercentOfY") {
-        resolve_value_for_node(node, &width_value, parent_inner.w, naive_h, csx, true)
+        let h = clamp_axis(node, false, naive_h, parent_inner.h, csy);
+        resolve_value_for_node(node, &width_value, parent_inner.w, h, csx, true)
     } else {
         naive_w
     };
     let base_outer_h = if fills_body_background_surface {
         parent_inner.h
     } else if matches!(height_value, BbValue::Other { ref behavior, .. } if behavior == "PercentOfX") {
-        resolve_value_for_node(node, &height_value, parent_inner.h, naive_w, csy, false)
+        let w = clamp_axis(node, true, naive_w, parent_inner.w, csx);
+        resolve_value_for_node(node, &height_value, parent_inner.h, w, csy, false)
     } else {
         naive_h
     };
     let (scale_x, scale_y) = authored_node_scale(node, scene);
-    let mut outer_w = base_outer_w * scale_x;
-    let mut outer_h = base_outer_h * scale_y;
+    let mut outer_w = clamp_axis(node, true, base_outer_w, parent_inner.w, csx) * scale_x;
+    let mut outer_h = clamp_axis(node, false, base_outer_h, parent_inner.h, csy) * scale_y;
 
     // A parent's explicit padding defines its content box and the engine fits
     // fixed-size children into it (the modular-kit ghost button's 64px icon
@@ -1008,10 +1010,9 @@ fn layout_flex_children(
     let items: Vec<GrowItem> = flex_children
         .iter()
         .map(|c| {
-            let (min, max) = scene
-                .nodes
-                .get(&c.id)
-                .map_or((None, None), |node| main_limits(node, is_row, main_extent, main_scale));
+            let (min, max) = scene.nodes.get(&c.id).map_or((None, None), |node| {
+                size_limits(node, is_row, main_extent, main_scale)
+            });
             GrowItem { grow: c.grow, min, max }
         })
         .collect();
@@ -1031,7 +1032,15 @@ fn layout_flex_children(
                     .filter_map(|&(i, _)| scene.nodes.get(&flex_children[i].id))
                     .map(|node| {
                         let v = if is_row { &node.sizing.height } else { &node.sizing.width };
-                        resolve_value_for_node(node, v, cross_extent, main_extent, cross_scale, !is_row)
+                        let size = resolve_value_for_node(
+                            node,
+                            v,
+                            cross_extent,
+                            main_extent,
+                            cross_scale,
+                            !is_row,
+                        );
+                        clamp_axis(node, !is_row, size, cross_extent, cross_scale)
                     })
                     .fold(0.0f32, f32::max)
             })
@@ -1056,7 +1065,7 @@ fn layout_flex_children(
             cursor += main_size + item_spacing;
             layout_node_with_rect(
                 flex_children[i].id,
-                child_rect,
+                bound_flex_rect(scene, flex_children[i].id, child_rect, container, csx, csy),
                 scene,
                 csx,
                 csy,
@@ -1134,10 +1143,12 @@ fn layout_flex_no_grow_children(
         let mut h = resolve_value_for_node(node, &node.sizing.height, container.h, container.w, csy, false);
         if matches!(node.sizing.width, BbValue::Other { ref behavior, .. } if behavior == "PercentOfY")
         {
+            let h = clamp_axis(node, false, h, container.h, csy);
             w = resolve_value_for_node(node, &node.sizing.width, container.w, h, csx, true);
         }
         if matches!(node.sizing.height, BbValue::Other { ref behavior, .. } if behavior == "PercentOfX")
         {
+            let w = clamp_axis(node, true, w, container.w, csx);
             h = resolve_value_for_node(node, &node.sizing.height, container.h, w, csy, false);
         }
         // A padded flex container's content box caps fixed-size items (the
@@ -1218,6 +1229,7 @@ fn layout_flex_no_grow_children(
                 } if behavior == "Auto" && value > 0.0 && value < 1.0
             );
         if auto_main {
+            let wrap_width = Some(clamp_axis(node, true, w, container.w, csx));
             let normalized_auto = if is_row {
                 match &node.sizing.width {
                     BbValue::Other { value, behavior } if behavior == "Auto" && *value > 0.0 && *value < 1.0 => Some(*value),
@@ -1233,7 +1245,9 @@ fn layout_flex_no_grow_children(
             if let Some(auto_ratio) = normalized_auto {
                 if is_row {
                     w = container.w * auto_ratio;
-                } else if let Some(intrinsic) = auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w)) {
+                } else if let Some(intrinsic) =
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
+                {
                     // A COLUMN child authored non-zero `Auto` sizes to its TEXT
                     // content, exactly like the 0.0 (pure-hint) case below: "Auto"
                     // means fit-to-content, and the value is only the NO-CONTENT
@@ -1376,7 +1390,7 @@ fn layout_flex_no_grow_children(
                     BbValue::Other { value, ref behavior } if behavior == "Auto" && value == 0.0
                 )
                 && let Some(intrinsic) =
-                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w))
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
             {
                 // Text-backed Auto ZERO-hint (value 0.0 = pure content hint)
                 // children in a COLUMN stack at measured text heights — the
@@ -1397,7 +1411,7 @@ fn layout_flex_no_grow_children(
                                 || (value >= 1.0 && matches!(node.ty, BbNodeType::WidgetCard)))
                 )
                 && let Some(intrinsic) =
-                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w))
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
             {
                 // Text-backed Auto-hint children in a CENTER-justified column fit
                 // their measured TEXT content, like the 0.0 pure-hint case above
@@ -1430,7 +1444,8 @@ fn layout_flex_no_grow_children(
                     node.sizing.height,
                     BbValue::Other { ref behavior, .. } if behavior == "Auto"
                 )
-                && let Some(intrinsic) = auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, Some(w))
+                && let Some(intrinsic) =
+                    auto_text_intrinsic_main_wrapped(child_id, scene, csy, false, wrap_width)
             {
                 // A materialised LIST ENTRY (cloned per array element, flagged
                 // `_MaterialisedEntry_` by `apply_array_variable_lists`) with Auto
@@ -1494,6 +1509,10 @@ fn layout_flex_no_grow_children(
         if (node.anchor.x >= 0.99 && node.pivot.x >= 0.99) || right_edge_auto_hint {
             right_aligned_flow_items += 1;
         }
+        if !auto_main {
+            w = clamp_axis(node, true, w, container.w, csx);
+            h = clamp_axis(node, false, h, container.h, csy);
+        }
         total_main += if is_row { w.max(0.0) } else { h.max(0.0) };
         sizes.push((child_id, w.max(0.0), h.max(0.0), auto_main));
     }
@@ -1519,6 +1538,9 @@ fn layout_flex_no_grow_children(
         &mut sizes, scene, container, is_row, item_spacing, total_main,
         container_scrollable, wrap_enabled,
     );
+    for item in sizes.iter_mut().filter(|s| !s.3) {
+        total_main += bound_flow_main(scene, item, container, is_row, csx, csy);
+    }
     // Reverse-direction flex lays authored order from the container's far
     // end: lay the REVERSED order top-down/left-right with the block aligned
     // to the end (Start justification means the far edge there).
@@ -1578,6 +1600,7 @@ fn layout_flex_no_grow_children(
                 let share = slack / stretchable as f32;
                 for s in sizes.iter_mut().filter(|s| !s.3) {
                     if is_row { s.1 += share } else { s.2 += share }
+                    bound_flow_main(scene, s, container, is_row, csx, csy);
                 }
             }
         }
@@ -1646,7 +1669,7 @@ fn layout_flex_no_grow_children(
                     };
                     layout_node_with_rect(
                         id,
-                        rect,
+                        bound_flex_rect(scene, id, rect, container, csx, csy),
                         scene,
                         csx,
                         csy,
@@ -1723,7 +1746,7 @@ fn layout_flex_no_grow_children(
         };
         layout_node_with_rect(
             id,
-            rect,
+            bound_flex_rect(scene, id, rect, container, csx, csy),
             scene,
             csx,
             csy,
@@ -1883,7 +1906,7 @@ fn layout_flex_wrap_children(
                 };
                 layout_node_with_rect(
                     id,
-                    rect,
+                    bound_flex_rect(scene, id, rect, container, csx, csy),
                     scene,
                     csx,
                     csy,

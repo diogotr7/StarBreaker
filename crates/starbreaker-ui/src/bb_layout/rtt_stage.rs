@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 
+use super::size_bounds::scale_fixed_bounds;
 use crate::bb_scene::{BbCoordinateMethod, BbNode, BbNodeId, BbScene, BbValue};
 
 /// The RTT camera of a world-root preview scene whose cards use the stage
@@ -119,6 +120,7 @@ fn scale_outer_geometry(node: &mut BbNode, k: f32) {
             *v *= k;
         }
     }
+    scale_fixed_bounds(node, k, k);
     let m = &mut node.margin;
     for v in [&mut m.top, &mut m.right, &mut m.bottom, &mut m.left] {
         *v *= k;

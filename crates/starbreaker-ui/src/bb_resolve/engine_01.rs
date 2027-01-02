@@ -2594,6 +2594,7 @@ fn scale_node_from_child_canvas(node: &mut crate::bb_scene::BbNode, sx: f32, sy:
     node.position_offset.y *= sy;
     scale_bb_value(&mut node.sizing.width, sx);
     scale_bb_value(&mut node.sizing.height, sy);
+    crate::bb_layout::scale_fixed_bounds(node, sx, sy);
     node.padding.left *= sx;
     node.padding.right *= sx;
     node.padding.top *= sy;

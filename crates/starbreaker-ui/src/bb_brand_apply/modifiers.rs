@@ -156,6 +156,10 @@ pub(super) fn apply_modifier(
         | "BuildingBlocks_FieldModifierEnumeratedTypeImageScalingBehavior"
         | "BuildingBlocks_FieldModifierEnumeratedTypeWidthBehavior"
         | "BuildingBlocks_FieldModifierEnumeratedTypeHeightBehavior"
+        | "BuildingBlocks_FieldModifierEnumeratedTypeMinWidthBehavior"
+        | "BuildingBlocks_FieldModifierEnumeratedTypeMinHeightBehavior"
+        | "BuildingBlocks_FieldModifierEnumeratedTypeMaxWidthBehavior"
+        | "BuildingBlocks_FieldModifierEnumeratedTypeMaxHeightBehavior"
         | "BuildingBlocks_FieldModifierEnumeratedTypeFlexDirection"
         | "BuildingBlocks_FieldModifierEnumeratedTypeFlexAxisJustification"
         | "BuildingBlocks_FieldModifierEnumeratedTypeFlexCrossAxisJustification" => {
@@ -209,6 +213,18 @@ fn modifier_parts(modifier: &serde_json::Value) -> Option<(&str, &str, Option<&s
                     "BuildingBlocks_FieldModifierRecordRefTypeFontStyleRecord" => Some("FontStyleRecord"),
                     "BuildingBlocks_FieldModifierEnumeratedTypeWidthBehavior" => Some("WidthBehavior"),
                     "BuildingBlocks_FieldModifierEnumeratedTypeHeightBehavior" => Some("HeightBehavior"),
+                    "BuildingBlocks_FieldModifierEnumeratedTypeMinWidthBehavior" => {
+                        Some("MinWidthBehavior")
+                    }
+                    "BuildingBlocks_FieldModifierEnumeratedTypeMinHeightBehavior" => {
+                        Some("MinHeightBehavior")
+                    }
+                    "BuildingBlocks_FieldModifierEnumeratedTypeMaxWidthBehavior" => {
+                        Some("MaxWidthBehavior")
+                    }
+                    "BuildingBlocks_FieldModifierEnumeratedTypeMaxHeightBehavior" => {
+                        Some("MaxHeightBehavior")
+                    }
                     "BuildingBlocks_FieldModifierEnumeratedTypeImageScalingBehavior" => Some("ImageScalingBehavior"),
                     "BuildingBlocks_FieldModifierEnumeratedTypeFlexDirection" => Some("FlexDirection"),
                     "BuildingBlocks_FieldModifierEnumeratedTypeFlexAxisJustification" => Some("FlexAxisJustification"),
