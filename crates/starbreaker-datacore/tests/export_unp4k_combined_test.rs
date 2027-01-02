@@ -74,6 +74,7 @@ fn combined_document_holds_every_record_in_table_order() {
         let element = &xml[at(&format!("<{name} "))..];
         let element = &element[..element.find('>').unwrap()];
         assert!(element.contains(&format!("value=\"{value}\"")), "{element}");
+        assert!(element.contains(&format!("__recordName=\"{name}\"")), "{element}");
         assert!(element.contains(&format!("__ref=\"{}\"", CigGuid::from_bytes(guid))), "{element}");
         assert!(element.contains(&format!("__path=\"{path}\"")), "{element}");
     }
@@ -91,9 +92,7 @@ fn combined_document_writes_the_given_records() {
     assert!(xml.contains("<Thing.C ") && !xml.contains("<Thing.A ") && !xml.contains("<Thing.B "), "{xml}");
 }
 
-/// unforge names a record's element after the record, with every character
-/// outside `[a-zA-Z0-9.]` replaced by `_`, so record names with spaces or
-/// brackets still make well-formed XML.
+/// Unp4k element names match Unforge while retaining the original.
 #[test]
 fn record_elements_use_unforges_clean_names() {
     let data = build_db();
@@ -101,5 +100,5 @@ fn record_elements_use_unforges_clean_names() {
     let record = &db.records()[3];
     let xml = String::from_utf8(starbreaker_datacore::export::to_unp4k_xml(&db, record).unwrap()).unwrap();
     assert!(xml.starts_with("<Thing.Genmod_Seeds__2_ "), "{xml}");
-    assert!(!xml.contains("Genmod Seeds"), "{xml}");
+    assert!(xml.contains("__recordName=\"Thing.Genmod Seeds (2)\""), "{xml}");
 }

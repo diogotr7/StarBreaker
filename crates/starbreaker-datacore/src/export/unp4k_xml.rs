@@ -5,8 +5,8 @@
 //! - Arrays → child elements named by data type (`<Int32>`, `<Bool>`, etc.)
 //! - `__type` on struct elements; `__polymorphicType` on polymorphic pointers
 //! - Root element: record name (as unforge cleans it: every character outside
-//!   `[a-zA-Z0-9.]` becomes `_`), with `__type`, `__ref`, `__path` appended
-//!   as attributes
+//!   `[a-zA-Z0-9.]` becomes `_`), with `__type`, `__ref`, `__path`, and the
+//!   original name as `__recordName` appended as attributes
 //! - Strong pointers: inlined (cycle-protected)
 //! - References: inlined up to depth 1, then GUID attribute
 //! - Weak pointers: `"StructName[XXXX]"` format
@@ -45,7 +45,8 @@ pub fn write_unp4k_xml(
         struct_stack: FxHashSet::default(),
     };
 
-    let record_name = element_name(db.resolve_string2(record.name_offset));
+    let original_name = db.resolve_string2(record.name_offset);
+    let record_name = element_name(original_name);
     let record_name = record_name.as_str();
     let struct_name = db.resolve_string2(db.struct_def(record.struct_index).name_offset);
     let file_name = db.resolve_string(record.file_name_offset);
@@ -54,7 +55,7 @@ pub fn write_unp4k_xml(
     let attrs_and_children =
         walk_struct_at_index(&mut ctx, record.struct_index, record.instance_index as u32)?;
 
-    // Write root element with all attributes + __type, __ref, __path
+    // Write root element with all attributes + __type, __ref, __path, __recordName
     let mut start = BytesStart::new(record_name);
     for (name, value) in &attrs_and_children.attrs {
         start.push_attribute((name.as_str(), value.as_str()));
@@ -62,6 +63,7 @@ pub fn write_unp4k_xml(
     start.push_attribute(("__type", struct_name));
     start.push_attribute(("__ref", record.id.to_string().as_str()));
     start.push_attribute(("__path", file_name));
+    start.push_attribute(("__recordName", original_name));
 
     if attrs_and_children.children.is_empty() {
         ctx.writer.write_event(Event::Empty(start))?;
