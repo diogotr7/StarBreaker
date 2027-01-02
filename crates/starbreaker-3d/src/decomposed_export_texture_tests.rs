@@ -97,6 +97,66 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
 mod assembly_fixture;
 
 #[test]
+fn graph_free_exports_publish_the_scalar_pass_opacity() {
+    let bytes = assembly_fixture::database_bytes();
+    let db = Database::from_bytes(&bytes).unwrap();
+    let root = db.records()[0];
+    let tree = starbreaker_datacore::loadout::LoadoutTree {
+        root: assembly_fixture::node(root, "synthetic_fps_weapon"),
+    };
+    let opts = ExportOptions {
+        kind: crate::ExportKind::Decomposed,
+        material_mode: MaterialMode::Textures,
+        lod_level: 0,
+        include_interior: false,
+        include_lights: false,
+        shader_graphs: false,
+        ..Default::default()
+    };
+    for (shader, authored, parsed, effective) in [
+        ("DisplayScreen", "", 0.0, 1.0),
+        ("HardSurface", "", 0.0, 1.0),
+        ("MeshDecal", "", 0.0, 1.0),
+        ("Illum", "", 0.0, 0.0),
+        ("Illum", r#"Opacity="0.625""#, 0.625, 0.625),
+        ("Illum", r#"Opacity="1""#, 1.0, 1.0),
+    ] {
+        let mesh = assembly_fixture::mesh_bytes();
+        let material = crate::test_xml::encode(&format!(
+            r#"<Material Name="synthetic" Shader="{shader}" {authored}/>"#
+        ));
+        let fixture = fixture::archive_with_extra(vec![
+            ("Data\\Test\\synthetic.cgf", mesh.clone()),
+            ("Data\\Test\\synthetic.cgfm", mesh),
+            ("Data\\Test\\synthetic.mtl", material),
+        ]);
+        let package =
+            crate::pipeline::assemble_glb_with_loadout(&db, &fixture.p4k, &root, &tree, &opts)
+                .unwrap()
+                .decomposed
+                .unwrap();
+        let sidecar = package
+            .files
+            .iter()
+            .find(|f| f.relative_path.ends_with(".materials.json"))
+            .expect("material sidecar");
+        let value: serde_json::Value = serde_json::from_slice(&sidecar.bytes).unwrap();
+        let sub = &value["submaterials"][0];
+        assert!(sub.get("shader_graph").is_none());
+        assert_eq!(
+            sub["alpha_config"]["opacity"],
+            serde_json::json!(parsed),
+            "{shader}"
+        );
+        assert_eq!(
+            sub["alpha_config"]["pass_opacity"],
+            serde_json::json!(effective),
+            "{shader}"
+        );
+    }
+}
+
+#[test]
 fn weapon_assembly_entry_skips_bundled_texture_loading_for_root_and_attachment() {
     // A dedicated worker also runs nested Rayon prewarm jobs, isolating the
     // thread-local observation from other concurrently running unit tests.
