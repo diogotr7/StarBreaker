@@ -1243,12 +1243,13 @@ pub struct LightStateInfo {
     /// Resolved colour temperature in Kelvin; None when neither source supplies it.
     pub temperature: Option<f32>,
     /// Mirrors the `useTemperature` flag on the parent component.
-    /// When true, consumers should derive RGB from `temperature` instead
-    /// of reading `color` directly.
     pub use_temperature: Option<bool>,
-    /// Authored linear RGB triple (0..1) from the `<color>` child. When
-    /// `use_temperature` is true this is usually `[1,1,1]`.
+    /// Authored linear RGB triple (0..1) from the `<color>` child.
     pub color: Option<[f32; 3]>,
+    /// State color using the exporter's temperature approximation when
+    /// enabled and supplied, or the authored RGB when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_color: Option<[f32; 3]>,
     /// CryEngine authored light style id (e.g. strobe patterns).
     pub light_style: Option<i32>,
     /// Optional authored preset tag (e.g. ``fast`` / ``slow``).

@@ -1589,6 +1589,11 @@ Each `states` entry carries `intensity_raw`, `intensity_unit`, `intensity_cd`,
 `light_style` (the authored CryEngine light-style id, e.g. strobe patterns;
 its curve is in the top-level `light_styles` table, below),
 and `preset_tag` (an optional authored preset tag such as `fast` / `slow`).
+When available, `effective_color` gives the RGB for that state using the same
+conversion as the flat active-light `color`. It uses Kelvin when
+`use_temperature` is true and `temperature` is present, and uses the state's
+authored `color` otherwise. Older exports may omit `effective_color`.
+The state field `color` always preserves the authored RGB.
 `temperature` and `use_temperature` exist only per state, not on the flat
 record. Background on the light data: `docs/star-citizen-lighting-research.md`.
 
